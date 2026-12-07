@@ -7,7 +7,8 @@ Product: a browser dashboard (Rust axum server on localhost) where a mall operat
 
 Professional operations software: the feel of an airport/mall operations centre, a building digital twin, Palantir / Linear / Stripe-dashboard polish. Calm, precise, trustworthy; built for a supervisor making real decisions.
 
-- Scene: an architectural **digital twin**: clean isometric 3D of the concourse in soft matte "clay" materials (light warm greys on dark, or white model on dark ground), subtle ambient occlusion and soft shadows, accurate floor plan proportions, thin precise lines. No cel shading, no ink outlines, no film grain, no scanlines, no anime.
+- **Scene layout follows the organisers' sample** (`design/reference/challenge-scene.png`): an indoor shop interior as an isometric cutaway diorama (two walls removed, back wall with windows), shelving units and a display table in the middle, a checkout counter with stanchion queue barriers at the right, the **entry at the front-left corner**, and the **passage as a dashed strip along the front edge** from the entry. The queue spills out of its barriers into the passage. Zone labels sit outside the model with leader lines: 01 ENTRY, 02 QUEUE, 03 PASSAGE. A subtle dithered texture on walls and floor is welcome (it matches the Ultramarine dots).
+- Scene rendering: an architectural **digital twin**: clean isometric 3D of the concourse in soft matte "clay" materials (light warm greys on dark, or white model on dark ground), subtle ambient occlusion and soft shadows, accurate floor plan proportions, thin precise lines. No cel shading, no ink outlines, no film grain, no scanlines, no anime.
 - People: small neutral pins/dots with soft glow, density heat as a subtle gradient on the floor, never faces.
 - Zones: crisp translucent floor overlays with thin borders and small labels (Entry, Queue: Checkout A, Passage).
 - Alerts: restrained: a red border and hatch on the overlap area only; no pulsing glow.
