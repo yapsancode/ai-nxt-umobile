@@ -190,11 +190,18 @@ mod tests {
         let get = |id| w.options.iter().find(|o| o.id == id).unwrap().clone();
         let nothing = get(WhatIfId::DoNothing);
         let lane2 = get(WhatIfId::OpenLane2);
+        // At a steady 12/min two 10 s tills only just keep up, so the backlog may not clear within
+        // the horizon; lane 2 must still never be worse on the walkway and clearly better otherwise.
         assert!(
-            nothing.blocked_s > lane2.blocked_s,
+            nothing.blocked_s >= lane2.blocked_s,
             "nothing {nothing:?} vs lane2 {lane2:?}"
         );
-        assert!(nothing.avg_wait_s > lane2.avg_wait_s);
+        assert!(
+            nothing.avg_wait_s > lane2.avg_wait_s + 30.0,
+            "nothing {nothing:?} vs lane2 {lane2:?}"
+        );
+        assert!(nothing.peak_queue > lane2.peak_queue);
+        assert!(nothing.entrance_los >= lane2.entrance_los);
         assert!(w.options.iter().filter(|o| o.recommended).count() == 1);
     }
 }

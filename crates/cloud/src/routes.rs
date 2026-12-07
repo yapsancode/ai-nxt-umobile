@@ -74,6 +74,7 @@ pub fn router(state: Shared, dist: Option<PathBuf>) -> Router {
         .route("/settings", get(get_settings).post(post_settings))
         .route("/settings/test", post(test_settings))
         .route("/data-kept", get(data_kept))
+        .route("/plan", post(post_plan))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "unknown endpoint".into()) });
     let app = Router::new().nest("/api", api).with_state(state);
     let app = match dist {
@@ -174,6 +175,38 @@ async fn compute_whatif(s: &Shared) -> Result<(sim::Snapshot, WhatIf), ApiError>
         .await
         .map_err(|e| internal(format!("what-if failed: {e}")))?;
     Ok((snap, w))
+}
+
+/// Owner planning: run the next N minutes with no action and with each response, side by side.
+/// CPU-bound (~0.2-3 s), so it runs on the blocking pool against a clone of the live floor.
+async fn post_plan(State(s): State<Shared>, Json(req): Json<sim::plan::PlanRequest>) -> ApiResult<Value> {
+    if !(5.0..=30.0).contains(&req.minutes) {
+        return Err(bad("minutes must be between 5 and 30"));
+    }
+    let live = s.lock().sim.clone();
+    let space = s.space.clone();
+    let r = tokio::task::spawn_blocking(move || sim::plan::plan(&space, Some(&live), &req))
+        .await
+        .map_err(|e| internal(format!("plan failed: {e}")))?;
+    // action ids on the wire use the contract spelling
+    let mut v = serde_json::to_value(&r).map_err(|e| internal(e.to_string()))?;
+    for run in ["baseline", "suggested"] {
+        v[run]["action"] = Value::from(r_action(&r, run).id_str());
+    }
+    if let Some(others) = v.get_mut("others").and_then(Value::as_array_mut) {
+        for (o, src) in others.iter_mut().zip(&r.others) {
+            o["action"] = Value::from(src.action.id_str());
+        }
+    }
+    Ok(Json(v))
+}
+
+fn r_action(r: &sim::plan::PlanResult, run: &str) -> proto::WhatIfId {
+    if run == "baseline" {
+        r.baseline.action
+    } else {
+        r.suggested.action
+    }
 }
 
 async fn get_whatif(State(s): State<Shared>) -> ApiResult<Value> {

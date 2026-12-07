@@ -611,6 +611,48 @@ impl Sim {
             .collect()
     }
 
+    /// Staff a till immediately (a plan that starts with two tills open).
+    pub fn open_lane_now(&mut self, i: usize) {
+        if i >= self.tills.len() || self.tills[i].open {
+            return;
+        }
+        let mut c = self.controls.clone();
+        if i == 1 {
+            c.lane2 = true;
+            self.controls = c;
+        }
+        let post = self.layout.staff_posts[i];
+        if self.tills[i].staff.is_none() {
+            let id = self.spawn(post, PersonKind::Staff, Goal::Staff(i), 1.0);
+            self.tills[i].staff = Some(id);
+        }
+        self.tills[i].wanted = true;
+        self.tills[i].open = true;
+        self.tills[i].opens_at = None;
+    }
+
+    /// Compact positions for replays: [x, y, code] with 0 shopper, 1 passer-by, 2 staff, 3 group,
+    /// 4 waiting in line.
+    pub fn people_codes(&self) -> Vec<[f64; 3]> {
+        self.agents
+            .iter()
+            .map(|a| {
+                let code = match (a.kind, a.goal) {
+                    (_, Goal::Queue) => 4.0,
+                    (PersonKind::Staff, _) => 2.0,
+                    (PersonKind::Group, _) => 3.0,
+                    (PersonKind::Passer, _) => 1.0,
+                    _ => 0.0,
+                };
+                [
+                    (a.pos[0] * 100.0).round() / 100.0,
+                    (a.pos[1] * 100.0).round() / 100.0,
+                    code,
+                ]
+            })
+            .collect()
+    }
+
     /// Waits of people who joined the line at or after `t0`: served ones plus those still waiting
     /// (time so far). This is the fair comparison between responses; averaging only the people
     /// served would reward a slow till for serving fewer of the long-waiting backlog.
@@ -1086,6 +1128,11 @@ impl Sim {
             );
             let mut rep = [0.0, 0.0];
             let mut gap = f64::INFINITY;
+            // Squeeze through: staff move behind counters and through their own colleagues, and anyone
+            // stuck for more than 3 s edges past (people do in real crowds). Without this, a called
+            // customer wedged in the line holds the till forever and the run is meaningless.
+            let ghost = a.kind == PersonKind::Staff || a.stuck_s > 3.0;
+            let ghost_k = if ghost { 0.0 } else { 1.0 };
             for yy in by.saturating_sub(1)..=(by + 1).min(bh - 1) {
                 for xx in bx.saturating_sub(1)..=(bx + 1).min(bw - 1) {
                     for &j in &buckets[yy * bw + xx] {
@@ -1099,7 +1146,7 @@ impl Sim {
                         if d > 1.5 {
                             continue;
                         }
-                        let k = if near_goal { 0.25 } else { 1.0 } * REP_A * ((L - d) / REP_D).exp();
+                        let k = ghost_k * if near_goal { 0.25 } else { 1.0 } * REP_A * ((L - d) / REP_D).exp();
                         rep[0] += k * dx / d;
                         rep[1] += k * dy / d;
                     }
@@ -1122,6 +1169,9 @@ impl Sim {
                 for xx in bx.saturating_sub(1)..=(bx + 1).min(bw - 1) {
                     for &j in &buckets[yy * bw + xx] {
                         if j == i {
+                            continue;
+                        }
+                        if ghost {
                             continue;
                         }
                         let b = &self.agents[j];

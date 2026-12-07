@@ -47,6 +47,48 @@ fn main() {
             "--whatif" => do_whatif = true,
             "--eval" => do_eval = true,
             "--json" => json = true,
+            "--plan" => {
+                // --plan lunch_rush:30:1   (situation : crowd % : tills at start)
+                let v = val(&mut i);
+                let mut it = v.split(':');
+                let situation =
+                    serde_json::from_value(serde_json::Value::String(it.next().unwrap_or("lunch_rush").to_string()))
+                        .unwrap_or_else(|_| usage());
+                let crowd_pct = it.next().map(|x| x.parse().unwrap_or_else(|_| usage())).unwrap_or(0.0);
+                let lanes = it.next().map(|x| x.parse().unwrap_or_else(|_| usage())).unwrap_or(1);
+                let r = sim::plan::plan(
+                    &Space::demo_concourse(),
+                    None,
+                    &sim::plan::PlanRequest {
+                        from: sim::plan::From::Fresh,
+                        situation,
+                        crowd_pct,
+                        lanes,
+                        minutes,
+                        service_s: None,
+                    },
+                );
+                println!(
+                    "{} ({} ms)\n{}\n{}",
+                    r.situation_label, r.computed_ms, r.demand_note, r.verdict
+                );
+                for (name, s) in [("do nothing", &r.baseline.summary), ("suggested", &r.suggested.summary)]
+                    .into_iter()
+                    .chain(r.others.iter().map(|o| (o.label.as_str(), &o.summary)))
+                {
+                    println!(
+                        "  {name:<28} blocked {:>5.1} min · first {:>8} · wait {:>4.0} s · peak {:>3} · entrance {:?} · gave up {} · extra staff {} min",
+                        s.blocked_min,
+                        s.first_block_clock.clone().unwrap_or("-".into()),
+                        s.avg_wait_s,
+                        s.peak_queue,
+                        s.worst_entrance,
+                        s.gave_up,
+                        s.extra_staff_min
+                    );
+                }
+                return;
+            }
             "--event" => {
                 let v = val(&mut i);
                 let (name, at) = v.split_once('@').unwrap_or((v.as_str(), "60"));

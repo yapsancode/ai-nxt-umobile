@@ -224,4 +224,71 @@ Endpoints (all JSON; dev server proxies /api to http://localhost:8080):
   POST /api/settings  Partial<Settings> & { api_key?: string } → Settings
   POST /api/settings/test                 → SettingsTest
   GET  /api/data-kept                     → DataKept
+  POST /api/plan      PlanRequest         → PlanResult      (~1-3 s; runs several futures side by side)
 */
+
+// ---------------------------------------------------------------------------------------------
+// Owner-facing planning: "what if it gets busier?" and "will the suggestion help?"
+// ---------------------------------------------------------------------------------------------
+
+/** Owner words for the walkway/entrance grade: A-B clear, C busy, D crowded, E-F blocked. */
+export type Level = 'clear' | 'busy' | 'crowded' | 'blocked'
+
+export type Situation =
+  | 'as_now' // keep today's live demand (only with from: 'live')
+  | 'normal' // quiet weekday, ~5 customers/min to the till
+  | 'lunch_rush' // builds to 12/min between minutes 5 and 20
+  | 'weekend' // steady 9/min
+  | 'sale_day' // 11/min with a 14/min peak
+  | 'bus_group' // normal, then a tour group: 25/min for 2 minutes at minute 8
+  | 'staff_break' // lunch-rush demand and the only cashier takes a 2 min break at minute 6
+
+export interface PlanRequest {
+  from: 'live' | 'fresh' // start from the current floor, or an empty shop at 12:00
+  situation: Situation
+  crowd_pct: number // -50..100: scales customers and passers-by (+30 = 30% busier)
+  lanes: 1 | 2 // tills staffed from the start
+  minutes: number // 10..30
+  service_s?: number // seconds per customer, default 10
+}
+
+/** people: [x, y, code] with code 0 shopper, 1 passer-by, 2 staff, 3 group, 4 waiting in line. */
+export interface PlanSample {
+  t: number // seconds from the start of the plan
+  clock: string // "12:06:30"
+  queue: number
+  walkway: number // people per m², smoothed
+  walkway_level: Level
+  entrance_level: Level
+  wait_s: number // estimated wait for someone joining now
+  lanes_open: number
+  people: [number, number, number][]
+}
+
+export interface PlanSummary {
+  blocked_min: number // minutes the walkway was crowded or blocked (LOS D or worse)
+  first_block_clock: string | null // when it first got crowded or blocked
+  avg_wait_s: number // for people who joined during the plan
+  peak_queue: number
+  worst_entrance: Level
+  extra_staff_min: number // staff-minutes beyond one cashier
+  gave_up: number // people who left the line
+}
+
+export interface PlanRun {
+  label: string // "Do nothing" / "Open lane 2 at 12:04"
+  action: WhatIfId
+  action_at_s: number | null // when the action is taken (s from start); null = never
+  samples: PlanSample[] // one every 2 s
+  summary: PlanSummary
+}
+
+export interface PlanResult {
+  situation_label: string // "Lunch rush, 30% busier, 1 till"
+  demand_note: string // "Customers to the till: 6 → 16 per min; one till serves 6 per min"
+  baseline: PlanRun // do nothing
+  suggested: PlanRun // the best response, taken when Flowline would raise it
+  others: { action: WhatIfId; label: string; summary: PlanSummary }[] // the remaining responses
+  verdict: string // one plain sentence: "Opening lane 2 at 12:04 keeps the walkway clear: blocked 9 min → 1 min; waits 4:10 → 1:20."
+  computed_ms: number
+}

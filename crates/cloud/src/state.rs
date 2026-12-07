@@ -175,6 +175,9 @@ impl Inner {
 
     pub fn reset(&mut self) {
         self.sim.reset();
+        // a reset starts a new story: drop the old history (and the sim's own start-up note)
+        let _ = self.sim.take_history();
+        self.history.clear();
         self.tasks.clear();
         self.link.clear();
         self.alert_since = None;
