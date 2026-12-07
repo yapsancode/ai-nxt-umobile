@@ -2,6 +2,8 @@
 
 **One line:** queue spillover management for shared spaces. Flowline spots when a checkout queue starts blocking the through-passage, forecasts it before it happens, tests responses, and gets staff acting in time; then checks the passage *and* the entrance actually cleared.
 
+**Floor plan:** the organisers gave a layout, not dimensions. Our 20 × 14 m unit, 2.00 m passage and 5.5 × 3 m queue zone are **assumed** example sizes; label them as such in the demo, and ask the organisers whether a reference size exists. Real deployments load the mall's tenancy plan or a phone LiDAR scan.
+
 **Who for:** the mall's property operations supervisor (decides) and the floor team (acts, confirms on site). Challenge 01, AI NXT 2026.
 
 **Positioning:** existing products (V-Count, Xovis, Axis…) count the queue and alert when it is long. Flowline manages the queue's effect on the shared space, acts *before* the spill, and shows the trade-off of each response.
