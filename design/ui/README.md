@@ -25,4 +25,8 @@ Prompt: Revised high-fidelity 16:9 Flowline operator dashboard preserving the ex
 
 ## `flowline-screens-v3.png`
 
+## `05-scenario-lab.png`
+
+High-fidelity 16:9 Flowline Scenario Lab supervisor screen. It uses the organisers' shop-scene geometry with a queue spilling into the front passage, a red hatched overlap, playback controls, and a right-side control drawer for the active `2 Spot a queue` preset, flow sliders, lane/barrier controls, events, network mode, HY4 scenario input, and live capacity readout. The `SCENARIO` badge makes the simulated source explicit while preserving the dark Ultramarine dashboard chrome.
+
 Generated 3×2 landscape contact sheet of six Flowline product states using Art direction v2: `01 LIVE`, `02 HEATMAP`, `03 SIMULATE`, `04 FLOOR TEAM`, `05 RESOLVED`, and `06 EVALUATION`. It keeps the organisers’ shop-scene geometry, dark Ultramarine dashboard chrome, matte-grey digital twin, and compact IBM Plex Mono state labels. The sheet covers the queue-overlap alert, LOS heatmap, HY4-assisted response simulation, staff dispatch loop, resolved lane-opening state, and evaluation metrics.
