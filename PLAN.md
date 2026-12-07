@@ -80,6 +80,8 @@ Scene: the brief's **pop-up counter beside the entrance** (Concourse pop-up temp
 1. **Observe flow**: 6/min, queue in its zone, passage LOS B.
 2. **Spot a queue**: rush to 12/min; forecast warns before the spill; alert with reason, data age, confidence.
 3. **Respond**: what-if shows options; HY4 recommends open lane 2; dispatch; floor team taps done; lane opens; passage clears; entrance checked.
+
+Simulator as built (`crates/sim`, verified with `cargo run -p sim -- --preset spot --event respond@300 --minutes 10`): lane 2 is a separate counter with its own line on the entrance side. When it opens, people at the back of line 1 move to it, so the line can briefly push toward the entrance (the brief's trap), which the post-action check reports. Preset 3 = lane 2 + rush easing to 8/min (labelled): at a steady 12/min, two 10 s tills only just keep up and the backlog does not drain. Seed 42 run: alert at 12:02:34, lane 2 open 12:05:20 (12 people moved), passage clear about 12:07:50.
 4. **Proof**: evaluation vs the simple rule; toggle 5G vs crowded Wi-Fi to show stale data and a late alert.
 
 ## Pitch (max 10 slides, 8 required sections)
