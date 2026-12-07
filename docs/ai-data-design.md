@@ -52,6 +52,23 @@ The dashboard draws these as floor layers with a time slider. HY4 receives them 
 
 Routing: **hy4-flash** for the alert sentence and staff message (fast). **hy4** for the recommendation: it calls the tools, compares simulations with past outcomes, and returns a structured card (move, reason, evidence, confidence, caveats). The supervisor decides.
 
+## Snap & suggest (floor photo → count → arrangement)
+
+Floor staff or the supervisor takes a live photo on a phone; Flowline counts people and suggests how to sort the queue.
+
+1. Phone uploads the photo over 5G to the edge.
+2. **Count with the detector** (RF-DETR on ort): boxes, people count, positions mapped to the floor plan via the camera's known view or the phone's selected zone. Detectors count crowds far more reliably than an LLM reading a picture.
+3. **Faces blurred** at the edge before anything else sees the image.
+4. **HY4 (vision) interprets**: given the blurred photo, the detector's count and positions, and the live zone data, it describes the queue shape and suggests an arrangement (e.g. "fold the line into the barrier lane, move the stanchion 1 m back, open lane 2"), with a sketch overlay of where people should stand. hy4-flash for a quick read, hy4 for the full suggestion.
+5. The result is a card plus overlay on the photo; the photo is discarded after processing, only the count, positions and suggestion are kept.
+
+Uses:
+- **Confirm on site**: the brief's "floor team confirms what they see" with evidence.
+- **Fill gaps**: zones with no camera, a pop-up counter, or a zone marked uncertain.
+- **Ground truth**: snaps double as labelled samples for the accuracy evaluation.
+
+Check the AI's count against the detector's; if they disagree by more than 2, show both and flag for review.
+
 ## Why this gives better suggestions
 
 - Grounded: every claim in the card points to a number the operator can check.
