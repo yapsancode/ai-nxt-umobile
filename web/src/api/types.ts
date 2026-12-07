@@ -1,0 +1,227 @@
+// Flowline API contract. The Rust server (crates/cloud) serialises exactly these shapes (snake_case).
+// All coordinates are metres on the floor plan: origin = inside back-left corner, x → right, y → front.
+
+export type Los = 'A' | 'B' | 'C' | 'D' | 'E' | 'F'
+export type Pt = [number, number]
+
+export interface Space {
+  id: string
+  name: string
+  width_m: number
+  depth_m: number
+  assumed_dimensions: boolean
+  walls: { a: Pt; b: Pt; thickness_m: number }[]
+  openings: { kind: 'door' | 'window'; a: Pt; b: Pt; label?: string }[]
+  fixtures: { id: string; kind: 'shelf' | 'table' | 'counter' | 'store' | 'barrier'; label: string; poly: Pt[] }[]
+  zones: { id: string; kind: 'entry' | 'queue' | 'passage' | 'service' | 'open'; label: string; poly: Pt[] }[]
+  service_points: { id: string; label: string; lanes: { id: string; pos: Pt }[] }[]
+  cameras: { id: string; pos: Pt; dir_deg: number; fov_deg: number; range_m: number }[]
+}
+
+export interface Person {
+  id: number
+  x: number
+  y: number
+  kind: 'shopper' | 'passer' | 'staff' | 'group'
+  state: 'walking' | 'queuing' | 'serving' | 'standing'
+}
+
+/** The brief's sample record, one per zone. */
+export interface ZoneRecord {
+  window: string // "12:05-12:06"
+  zone: string
+  waiting_est: number | null // null = unknown
+  arrivals_per_min: number | null
+  passing_per_min: number | null
+  passage_overlap_s: number
+  frame_ts: string // "12:05:58.6"
+  confidence: number // 0..1
+  status: 'ok' | 'uncertain' | 'unknown'
+  last_obs_age_s: number
+}
+
+export interface Grade {
+  density: number // people per m², smoothed over a 2 × 2 m window and ~20 s
+  los: Los
+  worst_x?: number // where along the passage it is worst
+}
+
+export type AlertLevel = 'ok' | 'watch' | 'review' | 'alert' | 'critical'
+
+export interface Alert {
+  level: AlertLevel
+  title: string
+  reason: string
+  zone: string
+  since: string | null
+  overlap_s: number
+  confidence: number
+  frame_age_s: number
+  ai_text?: string | null
+}
+
+export interface Forecast {
+  arrivals_per_min: number
+  capacity_per_min: number
+  queue_now: number
+  queue_in_3min: number
+  spill_in_s: number | null // null = not expected
+  passage_los_in_3min: Los
+}
+
+export interface Task {
+  id: number
+  action: WhatIfId
+  title: string
+  zone: string
+  status: 'sent' | 'acknowledged' | 'done' | 'declined'
+  created: string
+  ack: string | null
+  done: string | null
+}
+
+export interface Frame {
+  t: number // sim seconds since start
+  clock: string // "12:06:14"
+  scenario: boolean
+  paused: boolean
+  speed: number
+  people: Person[]
+  lanes_open: number
+  barrier: 'straight' | 'folded'
+  reroute: boolean
+  records: ZoneRecord[]
+  passage: Grade
+  entrance: Grade
+  alert: Alert
+  forecast: Forecast
+  queue: { length: number; est_wait_s: number; abandoned: number }
+  link: { mode: '5g' | 'wifi'; latency_ms: number; frame_age_s: number; dropped_pct: number }
+  trend: { clock: string; queue: number; passage_density: number }[] // last 10 min, one point per 10 s
+  heat: { cell_m: number; cols: number; rows: number; values: number[] } // density p/m², row-major, row 0 at y=0
+  tasks: Task[]
+}
+
+export interface ScenarioControls {
+  checkout_per_min: number // arrivals joining the checkout queue (organisers' slider, default 6)
+  passers_per_min: number // people walking through the passage
+  service_s: number // seconds per customer (default 10)
+  walk_speed: number // m/s
+  lane2: boolean
+  barrier: 'straight' | 'folded'
+  reroute: boolean
+  link: '5g' | 'wifi'
+  speed: number // 1, 2, 5
+  paused: boolean
+  seed: number
+}
+
+export type Preset = 'observe' | 'spot' | 'respond'
+export type ScenarioEvent = 'rush' | 'stationary_group' | 'camera_drop' | 'staff_break'
+
+export type WhatIfId = 'do_nothing' | 'open_lane_2' | 'fold_line' | 'reroute'
+
+export interface WhatIfOption {
+  id: WhatIfId
+  label: string
+  blocked_s: number // passage at LOS D or worse during the horizon
+  avg_wait_s: number
+  peak_queue: number
+  passage_los: Los // worst
+  entrance_los: Los // worst
+  staff_delta: number
+  note: string
+  recommended: boolean
+}
+
+export interface WhatIf {
+  horizon_s: number
+  computed_ms: number
+  options: WhatIfOption[]
+}
+
+export interface Recommendation {
+  move: WhatIfId
+  title: string
+  reason: string
+  evidence: string[]
+  confidence: number
+  caveats: string[]
+  source: 'hy4' | 'codebuddy' | 'fallback'
+  model?: string | null
+  latency_ms: number
+  error?: string | null
+}
+
+export interface HistoryEvent {
+  clock: string
+  t: number
+  kind: 'alert' | 'review' | 'dispatch' | 'ack' | 'done' | 'check' | 'scenario' | 'link'
+  text: string
+  passage_los?: Los | null
+  entrance_los?: Los | null
+}
+
+export interface EvalPolicy {
+  policy: 'none' | 'rule' | 'flowline'
+  label: string
+  blocked_s: number
+  obstruction_to_alert_s: number | null
+  missed_alerts: number
+  false_alerts: number
+  avg_wait_s: number
+  abandoned: number
+  staff_min: number
+}
+
+export interface Evaluation {
+  runs: number
+  scenario: string
+  policies: EvalPolicy[]
+  operator_decision_s: number | null // measured from live use: alert shown → dispatch pressed
+  notes: string[]
+}
+
+export interface Settings {
+  provider: 'tokenhub' | 'workbuddy' | 'custom'
+  base_url: string
+  api_key_set: boolean
+  api_key_hint: string // e.g. "sk-…a9F2", never the full key
+  fast_model: string // hy4-flash
+  deep_model: string // hy4
+  engine: 'api' | 'codebuddy' | 'off'
+  codebuddy_cmd: string
+  timeout_s: number
+}
+
+export interface SettingsTest {
+  ok: boolean
+  latency_ms: number
+  model: string
+  message: string
+}
+
+export interface DataKept {
+  stored: string[]
+  never_stored: string[]
+  retention: string[]
+}
+
+/*
+Endpoints (all JSON; dev server proxies /api to http://localhost:8080):
+  GET  /api/space                         → Space
+  GET  /api/stream                        → SSE, event "frame", data Frame, ~4 per second
+  GET  /api/scenario                      → ScenarioControls
+  POST /api/scenario  Partial<ScenarioControls> & { preset?: Preset; event?: ScenarioEvent; reset?: boolean } → ScenarioControls
+  GET  /api/whatif                        → WhatIf          (forks the live state, runs 10 min ahead)
+  POST /api/recommend                     → Recommendation  (HY4 / CodeBuddy / fallback)
+  POST /api/dispatch  { action: WhatIfId } → Task
+  POST /api/tasks/{id}/ack | /done | /decline → Task      (done applies the action to the floor)
+  GET  /api/tasks                         → Task[]
+  GET  /api/history                       → HistoryEvent[]
+  GET  /api/evaluation                    → Evaluation      (seeded runs; may take ~1-2 s)
+  GET  /api/settings                      → Settings
+  POST /api/settings  Partial<Settings> & { api_key?: string } → Settings
+  POST /api/settings/test                 → SettingsTest
+  GET  /api/data-kept                     → DataKept
+*/
