@@ -16,9 +16,9 @@ The data model is generic: a space is walls and fixtures in metres; zones are ty
 
 **Who for:** the mall's property operations supervisor (decides) and the floor team (acts, confirms on site). Challenge 01, AI NXT 2026.
 
-**Positioning:** existing products (V-Count, Xovis, Axis…) count the queue and alert when it is long. Flowline manages the queue's effect on the shared space, acts *before* the spill, and shows the trade-off of each response.
+**Positioning:** Xovis and V-Count already do queue length, predictive wait, path analytics and lane alerts. Flowline's difference is narrower and stronger: it models the queue's **effect on the shared passage**, simulates the response **before** acting, and verifies **both passage and entrance** afterwards.
 
-**The result we must prove:** less time with the passage blocked and a faster response than the usual "open a lane when it's long" rule. Simulation so far: half the blocked time of that rule, about the same as running two tills all lunch with ~28% less cashier time.
+**The result we must prove:** less time with the passage blocked and a faster response than the usual "open a lane when it's long" rule. Toy model so far (`tools/policy_sim.py`, results in `docs/policy-sim-results.json`, 40 seeded runs, assumed arrival profile): about half the blocked time of that rule, and about the same blocked time as running two tills all lunch with ~28% less cashier time. **This is a target to reproduce in the Rust `sim`, not a measured result.**
 
 ## What it does (the loop)
 
@@ -29,7 +29,9 @@ The data model is generic: a space is walls and fixtures in metres; zones are ty
 5. **Act**: dispatch to the floor team's phone (sent / acknowledged / done).
 6. **Verify**: passage and entrance checked; before/after kept in history.
 
-## Stack (decided)
+## Stack
+
+Decided unless marked **pick**: a current choice that a benchmark spike can still overturn. Decision history: `docs/decisions.md`.
 
 | Layer | Choice |
 |---|---|
@@ -38,12 +40,18 @@ The data model is generic: a space is walls and fixtures in metres; zones are ty
 | Data | PostgreSQL + TimescaleDB + PostGIS via sqlx; counts and grids only, no video |
 | Simulator | Rust: collision-free speed model + checkouts as service stations; Erlang C sanity check; JuPedSim as reference |
 | AI | Tencent HY4 via TokenHub: **hy4-flash** direct API for fast text; **hy4 via CodeBuddy CLI headless + MCP tools** for the recommendation (direct API as fallback) |
+| Edge link | **pick**: MQTT 5 (rumqttc + broker) vs Zenoh |
+| Detection | **pick**: RF-DETR S/M (Apache-2.0) on ort + jamtrack-rs; fallback YOLO; spike in Phase 0 |
 | Link | 5G slice (simulated and labelled in the demo) |
 | Look | Hermes Ultramarine, professional digital twin, organisers' shop layout |
 
-Open, current picks: **MQTT 5** (vs Zenoh) for the edge link, **RF-DETR** (vs YOLO26) for detection.
-
 ## Build order
+
+**Phase 0: foundations (before features)**
+- `docker-compose.yml`: Postgres + TimescaleDB + PostGIS, MQTT broker; seed script for the demo site.
+- `proto` crate with the record type from the brief, used by both `sim` and the detector.
+- **Detector spike (1 day)**: export RF-DETR S to ONNX, run it on `ort` on the organisers' queue image and a sample clip on this Windows machine; record speed and count. If it fails, switch to YOLO.
+- **CodeBuddy + hy4 spike**: one headless call with one MCP tool; record latency. Needs the TokenHub key.
 
 **Phase 1: core loop on simulated data (must work end to end)**
 1. Rust workspace: `proto` (record types), `space` (generic layout: walls, fixtures, typed zones, service points, in metres; JSON import/export), `sim` (Scenario Lab floor + presets, runs on any `space`), `cloud` (ingest, rules, LOS, alerts), `store` (Postgres schema + migrations).
@@ -51,19 +59,23 @@ Open, current picks: **MQTT 5** (vs Zenoh) for the edge link, **RF-DETR** (vs YO
 2. Dashboard: 2D floor plan, alert card, three measures, queue/LOS trend, event history.
 3. Scenario Lab drawer: arrivals, to-checkout %, service time, lane 2, events, 5G vs Wi-Fi, seed; dispatch opens lane 2 in the simulated floor.
 4. Forecast + what-if cards.
-5. Evaluation screen: Flowline vs simple rule vs nothing (blocked time, time to alert, wait, abandonment, staff time).
+5. Evaluation screen: Flowline vs simple rule vs nothing, on the same seeded scenarios: passage blocked time, **missed and false queue alerts**, **time from obstruction to alert**, **operator decision time**, wait, abandonment, staff time.
+6. "Data kept" panel in the app: what is stored (counts, grid values, positions, timestamps), what is never stored (video), retention (raw 30 days, rollups kept), and that Snap & suggest stills are blurred and discarded.
+7. Post-action check: after every intervention, the passage **and** entrance are re-graded automatically and shown together.
 
 **Phase 2: AI and Tencent**
-6. hy4-flash alert and staff text (direct API).
-7. MCP server with read-only tools (zone metrics, heatmap summary, similar events, run simulation, data quality) and CodeBuddy CLI + hy4 recommendation card; measure latency.
-8. Floor-team phone view: task, acknowledge, done.
+8. hy4-flash alert and staff text (direct API).
+9. MCP server with read-only tools (zone metrics, heatmap summary, similar events, run simulation, data quality) and CodeBuddy CLI + hy4 recommendation card. **Deterministic fallback card** built from the simulator's ranking, shown if HY4/CodeBuddy is slow (>8 s) or fails, so the demo never depends on a live round trip.
+10. Floor-team phone view: task, acknowledge, done.
 
 **Phase 3: real-world input and polish**
-9. Detector on a synthetic/anonymised clip: RF-DETR on ort + jamtrack-rs → same records as `sim`; hand-label a sample for count accuracy.
-10. 3D digital twin (three.js) extruded from the floor plan; heatmap layers with LOS legend.
-11. Snap & suggest (photo → detector count → HY4 arrangement), if time allows.
+11. Detector on a synthetic/anonymised clip: RF-DETR on ort + jamtrack-rs → same records as `sim`. **Hand-label sample**: one 60–90 s clip, every 10th frame (~100 frames), two annotators, disagreements resolved; report count accuracy, MOTA/HOTA.
+12. 3D digital twin (three.js) extruded from the floor plan; heatmap layers with LOS legend.
+13. Snap & suggest (photo → detector count → HY4 arrangement), if time allows.
 
 ## Demo script (follows the organisers' three stages)
+
+Scene: the brief's **pop-up counter beside the entrance** (Concourse pop-up template). Numbers follow the organisers' simulator: 6/min and 12/min, one checkout serving one person every 10 s; the alert card uses the brief's sample record (12:05–12:06, Checkout A, ~7 waiting, **20 s** overlap).
 
 1. **Observe flow**: 6/min, queue in its zone, passage LOS B.
 2. **Spot a queue**: rush to 12/min; forecast warns before the spill; alert with reason, data age, confidence.
@@ -74,10 +86,16 @@ Open, current picks: **MQTT 5** (vs Zenoh) for the edge link, **RF-DETR** (vs YO
 
 Show CodeBuddy usage, label simulated 5G, state data kept (counts only). Benefit slide: blocked-time and staff-time result from simulation. Cost analysis stays in `docs/cost-comparison.html` as backup, not in the product.
 
+## Decision gates
+
+- **8 Dec evening**: if R3F v10 beta + WebGPU isn't stable, switch to R3F v9 / WebGL2 (same three.js r187).
+- **8 Dec evening**: if the RF-DETR spike fails on Windows, switch to YOLO.
+- **9 Dec evening**: feature freeze; only fixes and the pitch after this. If CodeBuddy + hy4 tool calling isn't reliable, demo the direct API + deterministic fallback and show CodeBuddy in the build log.
+
 ## Not building (or only if everything else works)
 
 Cost calculator in the app, GPUI/native app, Bevy, POS integration, customer signage (mock only), real 5G slice.
 
 ## Reference docs
 
-`docs/stack-research.md` · `docs/industry-research.md` · `docs/challenge-coverage.md` · `docs/ai-data-design.md` · `docs/scenario-lab.md` · `docs/architecture.html` · `docs/ai-vs-traditional.html` · `design/` (brief, floor plan, mockups)
+`docs/decisions.md` · `docs/stack-research.md` · `docs/industry-research.md` · `docs/challenge-coverage.md` · `docs/ai-data-design.md` · `docs/scenario-lab.md` · `docs/architecture.html` · `docs/ai-vs-traditional.html` · `design/` (brief, floor plan, mockups)

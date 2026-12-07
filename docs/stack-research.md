@@ -40,7 +40,7 @@ Detectors (COCO AP / T4 TensorRT FP16 latency; third-party tables, not directly 
 
 | Model | AP / latency | Licence | Notes |
 |---|---|---|---|
-| **RF-DETR S / M** | 53.0 / 3.5 ms, 54.7 / 4.4 ms | **Apache-2.0** (N-L sizes only) | NMS-free; best accuracy per ms |
+| **RF-DETR S / M** | 53.0 / 3.5 ms, 54.7 / 4.4 ms | **Apache-2.0** (Nano, Small, Medium, Large; verified on the rf-detr README 7 Dec; Atto/Femto/Pico/XL/2XL are PML 1.0) | NMS-free; best accuracy per ms |
 | YOLO26 s / m | 48.6 / 2.5 ms, 53.1 / 4.7 ms | AGPL-3.0 or paid | Jan 2026, NMS-free, fastest CPU path |
 | YOLO11 / YOLO12 | YOLO12-M 52.5 / 4.86 ms | AGPL | needs NMS |
 | DEIMv2 | S 50.9 AP | unverified | DINOv3 backbone, Rust path untested |
@@ -77,7 +77,7 @@ Wait forecast: Erlang-C (M/M/c) queueing model as the explainable baseline, smal
 
 Rust access: **sqlx 0.9.1** (async, compile-checked; repo moved to transact-rs/sqlx). SeaORM 2.0.4 if an ORM is wanted.
 Web: **axum 0.8.9** + **SSE** for dashboard pushes.
-Load: 100 sites × 10 zones every 2 s ≈ 500 rows/s, so Postgres is comfortably enough.
+Load: zone counts ≈ 200 rows/s at 100 sites (10 zones, every 5 s). The 0.5 m grid is stored as one compressed array row per site per 10 s (10 rows/s), not one row per cell (which would be ~11k rows/s). See `docs/ai-data-design.md`.
 
 **Best (operable):** EMQX MQTT 5 → Rust ingest → TimescaleDB (TencentDB for PostgreSQL in production) → axum + sqlx + SSE.
 **Best (newest, Rust end to end):** Zenoh edge mesh + GreptimeDB, Postgres kept for relational data.
@@ -88,6 +88,7 @@ Load: 100 sites × 10 zones every 2 s ≈ 500 rows/s, so Postgres is comfortably
 1b. Delivery: **DECIDED 7 Dec: browser on localhost.** Rust axum server serves the web dashboard; any device on the network (control room, floor staff phones). Native later via Tauri wrap or a GPUI control-room app on the same Rust core.
 1c. LLM: **DECIDED 7 Dec: Tencent HY4 via TokenHub** (OpenAI/Anthropic-compatible API). `hy4-flash` (224B total / 12B active MoE, 1M context, image input, `reasoning_effort: no_think` for fast replies) for the fast path; `hy4` (GA 4 Nov 2026, deep reasoning, 64K output) for recommendations. Rust backend calls the API over the 5G link. CodeBuddy CLI (`codebuddy -p --output-format json --model ...`) for development and headless ops tasks.
 1d. 3D: **DECIDED 7 Dec: three.js r187 (latest, 30 Oct 2026) with the WebGPURenderer + TSL node materials** (falls back to WebGL2 automatically), via @react-three/fiber **v10 beta** (renders with WebGPU by default; beta.1 out 5 Dec 2026) + drei. Pin exact versions in package.json. Fallback if the beta bites: R3F v9 stable on WebGL2. Heatmaps as GPU shaders (TSL) over the PostGIS floor grid.
+1e. Status of 2 and 3 below: **current picks** (MQTT 5, RF-DETR), to be confirmed by the Phase 0 spikes.
 2. Edge transport: MQTT 5 (standard) or Zenoh (newer, Rust, strongest 5G/edge story)?
 3. Detector: RF-DETR (Apache) or YOLO26 (AGPL)?
-4. 3D view: three.js/R3F or Bevy (wasm)?
+4. 3D view: **closed**, see 1d (three.js r187). Bevy dropped.

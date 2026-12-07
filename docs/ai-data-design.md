@@ -1,6 +1,8 @@
 # How HY4 reasons: data, not pictures
 
-Camera frames are used once, at the edge, to turn video into numbers. Everything the AI reasons over comes from the database.
+Camera frames are used once, at the edge, to turn video into numbers. Everything the AI reasons over **continuously** comes from the database.
+
+**Privacy rule:** no raw video is stored or leaves the edge. The one exception is Snap & suggest: a staff-taken still, with faces blurred at the edge, is sent transiently to HY4 and discarded after the request (not stored, not logged); only the count, positions and suggestion are kept.
 
 ```
 camera ──► detector + tracker (edge) ──► positions & tracks (no images kept)
@@ -21,13 +23,16 @@ camera ──► detector + tracker (edge) ──► positions & tracks (no imag
 | Table | Grain | Used for |
 |---|---|---|
 | `zone_counts` | zone × 5 s | arrivals, waiting, passing (the brief's three measures) |
-| `cell_occupancy` | 0.5 m floor cell × 10 s | **occupancy heatmap** |
-| `cell_dwell` | cell × 1 min | **dwell heatmap** (stationary group vs queue) |
-| `cell_flow` | cell × 1 min | **flow heatmap**: direction and speed vectors |
+| `grid_frames` | **one row per site × 10 s**, holding the whole 0.5 m grid as a compressed array (occupancy, dwell, flow per cell) | **heatmaps** |
 | `overlap` | zone pair × 5 s | queue/passage overlap seconds |
 | `alerts`, `interventions`, `outcomes` | event | history: what was done and what happened after |
 
 Cells are a PostGIS grid over the floor plan; TimescaleDB continuous aggregates roll them up to 1 min / 15 min / 1 h.
+
+**Volume.** A 20 × 14 m space has 1,120 cells; one row per cell every 10 s would be ~112 rows/s per site (~11k rows/s at 100 sites). So the grid is stored as **one array row per site per 10 s** instead:
+- zone counts: 100 sites × 10 zones every 5 s ≈ 200 rows/s
+- grid frames: 100 sites every 10 s = 10 rows/s (~4–5 KB each, compressed further by TimescaleDB)
+- Raw grid frames kept 30 days; 1-min rollups kept long term. Comfortably within one Postgres.
 
 ## Heatmap layers (dashboard and AI input)
 

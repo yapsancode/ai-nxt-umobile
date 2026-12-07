@@ -1,0 +1,47 @@
+{
+  "Do nothing (1 lane)": {
+    "blocked": 70.86,
+    "wait": 235.154,
+    "staff": 3.003,
+    "abandon": 116.95,
+    "enc": 1376.214,
+    "util": 0.697,
+    "served": 754.575
+  },
+  "Always split into 2 lanes": {
+    "blocked": 5.904,
+    "wait": 11.551,
+    "staff": 6.0,
+    "abandon": 3.175,
+    "enc": 14.689,
+    "util": 0.401,
+    "served": 868.275
+  },
+  "Always split into 3 lanes": {
+    "blocked": 0.072,
+    "wait": 1.8,
+    "staff": 9.0,
+    "abandon": 0,
+    "enc": 0.11,
+    "util": 0.269,
+    "served": 871.45
+  },
+  "Rule: open a lane when queue > 8": {
+    "blocked": 13.535,
+    "wait": 23.124,
+    "staff": 4.136,
+    "abandon": 10.25,
+    "enc": 41.552,
+    "util": 0.578,
+    "served": 861.2
+  },
+  "Smart: forecast 3 min ahead": {
+    "blocked": 6.139,
+    "wait": 15.402,
+    "staff": 4.333,
+    "abandon": 2.55,
+    "enc": 14.247,
+    "util": 0.556,
+    "served": 868.925
+  }
+}
