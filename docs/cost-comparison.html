@@ -1,0 +1,72 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Flowline · cost of each approach</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#141412;color:#F3F3EE;font:13px Inter,system-ui;display:grid;grid-template-columns:1fr 330px;min-height:100vh}
+main{padding:26px 30px}aside{background:#1B1B19;border-left:1px solid #2F2F2C;padding:22px 20px}
+.k{font:500 10px 'IBM Plex Mono';letter-spacing:.14em;color:#7FA2FF}h1{font:300 26px Inter;margin:6px 0 4px}
+.sub{color:#A6A69E;margin:0 0 18px;max-width:880px;line-height:1.5}
+table{border-collapse:collapse;width:100%;font-size:12.5px}th{font:500 9.5px 'IBM Plex Mono';letter-spacing:.08em;color:#A6A69E;text-align:right;padding:8px 8px;border-bottom:1px solid #2F2F2C;text-transform:uppercase}
+th:first-child,td:first-child{text-align:left}td{padding:9px 8px;border-bottom:1px solid #232321;text-align:right;font-family:'IBM Plex Mono'}
+td:first-child{font-family:Inter}tr.best td{background:rgba(0,0,242,.14)}tr.best td:first-child{box-shadow:inset 3px 0 0 #0000F2}
+.tot{font-weight:500;color:#F3F3EE}.mo{color:#7FA2FF}.dim{color:#6E6E67}
+.bar{display:flex;height:22px;border-radius:3px;overflow:hidden;background:#232321;margin:3px 0}
+.bar i{display:block;height:100%}.lg{display:flex;gap:14px;font-size:11px;color:#A6A69E;margin:10px 0 4px;flex-wrap:wrap}.lg span:before{content:"";display:inline-block;width:10px;height:10px;margin-right:6px;vertical-align:-1px;background:var(--c)}
+.row{display:grid;grid-template-columns:230px 1fr 110px;gap:10px;align-items:center;font-size:12px;color:#A6A69E}.row b{font:500 12px 'IBM Plex Mono';color:#F3F3EE;text-align:right}
+h3{font:500 9.5px 'IBM Plex Mono';letter-spacing:.14em;color:#A6A69E;margin:18px 0 8px;text-transform:uppercase}
+label{display:block;margin:12px 0 2px;font-size:12px;color:#C9C9C2}label b{float:right;font:500 12px 'IBM Plex Mono';color:#F3F3EE}
+input[type=range]{width:100%;accent-color:#0000F2}.hint{font-size:10.5px;color:#6E6E67;line-height:1.4}
+.note{margin-top:18px;border-left:2px solid #7FA2FF;padding:10px 14px;background:rgba(0,0,242,.06);color:#C9C9C2;line-height:1.55;max-width:900px}.note b{color:#F3F3EE;font-weight:500}
+</style></head><body>
+<main>
+<div class="k">FLOWLINE · COST OF EACH APPROACH · ONE LUNCH (11:00–14:00), 40 SIMULATED RUNS</div>
+<h1>Which way of handling the queue costs the shop least?</h1>
+<p class="sub">Same simulation as before. Each cost is computed from the simulated outcome and the prices on the right; move the sliders to use your own shop's numbers. Ringgit figures are assumptions, not measurements.</p>
+<table id="t"></table>
+<div class="lg"><span style="--c:#5E5E57">Staff</span><span style="--c:#FF6B5E">Lost sales (gave up)</span><span style="--c:#EDB045">Lost walk-ins (blocked passage)</span><span style="--c:#7FA2FF">Customer waiting time</span><span style="--c:#B9A2FF">Mall penalty / borrowed space</span></div>
+<div id="bars"></div>
+<h3>Space and staff utilisation</h3>
+<div id="util"></div>
+<div class="note" id="note"></div>
+</main>
+<aside>
+<div class="k">YOUR SHOP'S NUMBERS</div>
+<label>Cashier wage <b id="v_wage"></b></label><input id="wage" type="range" min="8" max="25" step="0.5" value="12"><div class="hint">RM per hour. Malaysia's minimum wage is RM1,700/month (≈ RM8.2/h).</div>
+<label>Average basket <b id="v_basket"></b></label><input id="basket" type="range" min="10" max="150" step="5" value="40">
+<label>Gross margin <b id="v_margin"></b></label><input id="margin" type="range" min="5" max="60" step="1" value="30"><div class="hint">Lost profit = basket × margin.</div>
+<label>People passing per minute <b id="v_pass"></b></label><input id="pass" type="range" min="0" max="60" step="1" value="15">
+<label>Turned away when blocked <b id="v_deter"></b></label><input id="deter" type="range" min="0" max="40" step="1" value="10">
+<label>Passers-by who'd buy <b id="v_conv"></b></label><input id="conv" type="range" min="0" max="20" step="1" value="8">
+<label>Value of customer time <b id="v_wv"></b></label><input id="wv" type="range" min="0" max="30" step="1" value="0"><div class="hint">RM per hour waited (goodwill). 0 = ignore.</div>
+<label>Mall penalty per blocked minute <b id="v_pen"></b></label><input id="pen" type="range" min="0" max="20" step="0.5" value="0">
+<label>Rent of borrowed passage space <b id="v_rent"></b></label><input id="rent" type="range" min="0" max="1000" step="25" value="400"><div class="hint">RM per m² per month; queue in the passage uses space the shop doesn't pay for.</div>
+<label>Trading days per month <b id="v_days"></b></label><input id="days" type="range" min="20" max="31" step="1" value="26">
+</aside>
+<script>
+const R = {"Do nothing (1 lane)": {"blocked": 70.86, "wait": 235.154, "staff": 3.003, "abandon": 116.95, "enc": 1376.214, "util": 0.697, "served": 754.575}, "Always split into 2 lanes": {"blocked": 5.904, "wait": 11.551, "staff": 6.0, "abandon": 3.175, "enc": 14.689, "util": 0.401, "served": 868.275}, "Always split into 3 lanes": {"blocked": 0.072, "wait": 1.8, "staff": 9.0, "abandon": 0, "enc": 0.11, "util": 0.269, "served": 871.45}, "Rule: open a lane when queue > 8": {"blocked": 13.535, "wait": 23.124, "staff": 4.136, "abandon": 10.25, "enc": 41.552, "util": 0.578, "served": 861.2}, "Smart: forecast 3 min ahead": {"blocked": 6.139, "wait": 15.402, "staff": 4.333, "abandon": 2.55, "enc": 14.247, "util": 0.556, "served": 868.925}};
+const ids=['wage','basket','margin','pass','deter','conv','wv','pen','rent','days'];
+const fmt={wage:v=>'RM'+v,basket:v=>'RM'+v,margin:v=>v+'%',pass:v=>v+'/min',deter:v=>v+'%',conv:v=>v+'%',wv:v=>'RM'+v+'/h',pen:v=>'RM'+v,rent:v=>'RM'+v,days:v=>v};
+const rm=x=>'RM'+x.toLocaleString('en-MY',{maximumFractionDigits:0});
+function calc(){
+  const p=Object.fromEntries(ids.map(i=>[i,+document.getElementById(i).value]));
+  ids.forEach(i=>document.getElementById('v_'+i).textContent=fmt[i](p[i]));
+  const profit=p.basket*p.margin/100;
+  const rows=Object.entries(R).map(([n,r])=>{
+    const staff=r.staff*p.wage, lost=r.abandon*profit,
+      walk=r.blocked*p.pass*(p.deter/100)*(p.conv/100)*profit,
+      wait=r.served*r.wait/3600*p.wv,
+      space=r.blocked*p.pen + r.enc*(p.rent/(30*10*60));
+    return {n,r,staff,lost,walk,wait,space,tot:staff+lost+walk+wait+space};
+  });
+  const best=rows.reduce((a,b)=>a.tot<b.tot?a:b);
+  document.getElementById('t').innerHTML='<tr><th>Approach</th><th>Staff</th><th>Lost sales</th><th>Lost walk-ins</th><th>Waiting</th><th>Space</th><th>Per lunch</th><th>Per month</th></tr>'+
+    rows.map(x=>`<tr class="${x===best?'best':''}"><td>${x.n}</td><td>${rm(x.staff)}</td><td>${rm(x.lost)}</td><td>${rm(x.walk)}</td><td class="${p.wv?'':'dim'}">${rm(x.wait)}</td><td>${rm(x.space)}</td><td class="tot">${rm(x.tot)}</td><td class="mo">${rm(x.tot*p.days)}</td></tr>`).join('');
+  const mx=Math.max(...rows.map(x=>x.tot));
+  document.getElementById('bars').innerHTML=rows.map(x=>`<div class="row"><span>${x.n}</span><div class="bar">${[['staff','#5E5E57'],['lost','#FF6B5E'],['walk','#EDB045'],['wait','#7FA2FF'],['space','#B9A2FF']].map(([k,c])=>`<i style="width:${x[k]/mx*100}%;background:${c}"></i>`).join('')}</div><b>${rm(x.tot)}</b></div>`).join('');
+  document.getElementById('util').innerHTML=rows.map(x=>`<div class="row"><span>${x.n}</span><div class="bar"><i style="width:${x.r.util*100}%;background:#0000F2"></i></div><b>${Math.round(x.r.util*100)}% busy · ${x.r.enc.toFixed(0)} m²·min</b></div>`).join('');
+  const nothing=rows[0], two=rows.find(x=>x.n.includes('2 lanes')), smart=rows.find(x=>x.n.includes('Smart')), rule=rows.find(x=>x.n.includes('Rule'));
+  document.getElementById('note').innerHTML=`<b>Cheapest with these prices: ${best.n}</b> at ${rm(best.tot)} per lunch (${rm(best.tot*p.days)} a month).<br>
+  Forecasting vs always 2 lanes: <b>${rm((two.tot-smart.tot)*p.days)}/month</b> ${two.tot>=smart.tot?'saved':'extra'}. Forecasting vs the usual rule: <b>${rm((rule.tot-smart.tot)*p.days)}/month</b> ${rule.tot>=smart.tot?'saved':'extra'}. Forecasting vs doing nothing: <b>${rm((nothing.tot-smart.tot)*p.days)}/month</b>.<br>
+  Utilisation: a cashier on an always-open second lane is busy only ${Math.round(two.r.util*100)}% of the time; with forecasting the tills are busy ${Math.round(smart.r.util*100)}%. Doing nothing borrows ${nothing.r.enc.toFixed(0)} m²·min of the mall's passage every lunch.`;
+}
+ids.forEach(i=>document.getElementById(i).oninput=calc); calc();
+</script></body></html>
