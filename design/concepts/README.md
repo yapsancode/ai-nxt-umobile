@@ -18,3 +18,18 @@ Panel labels and content:
 6. `5G LINK`: edge device to network edge to cloud diagram with `5G slice 20 ms` versus `Crowded Wi-Fi 2.5 s`, and zones marked `FRESH` versus `UNCERTAIN`.
 
 Keep the grid clean, text short and legible, preserve the six panel identities, avoid faces, logos, watermarks, glossy PBR, long paragraphs, collage chaos, and extra panels. Use red only in the alert panel and green only for the successful intervention/clearing state.
+
+## v2 prompt used
+
+Create ONE single landscape storyboard sheet titled `FLOWLINE / CHALLENGE 01 VISITOR FLOW`. Use a precise 4 columns by 2 rows grid of 8 equal panels, with thin hairline dividers and a small IBM Plex Mono-style uppercase label above each panel. The panels must appear in exactly this order:
+
+1. `NORMAL FLOW`: a mall concourse at night with a clearly visible `POP-UP COUNTER NEAR THE ENTRANCE`; zones labeled exactly `01 ENTRY`, `02 QUEUE`, `03 PASSAGE`; queue stays inside its zone and the marked through-route is clear. Show three separate measures exactly: `ARRIVALS 12/min`, `WAITING 3`, `PASSING 18/min`.
+2. `REVIEW, NOT ALERT`: a brief stationary group near the passage, outlined amber, with exact label `STATIONARY 0:08, REVIEW?`; no red.
+3. `QUEUE CROSSES PASSAGE`: queue outline crosses the passage boundary, overlap area hatched red, with alert card exact text `ZONE CHECKOUT A, 12:05-12:06, ~7 WAITING, OVERLAP 20 s, FRAME 12:05:58, CONF 0.87` and short reason `QUEUE OUTLINE OVERLAPS THROUGH-ROUTE`.
+4. `WHAT-IF (HY4)`: four mini futures labeled exactly `Do nothing`, `Open lane 2`, `Split line`, `Reroute`, rendered as ultramarine wireframe ghosts; `RECOMMENDED` badge on `Open lane 2`; caption `HY4 recommends, supervisor decides`.
+5. `FLOOR TEAM`: phone screen with exact text `Open lane 2 now`, `Accept`, `Confirm on site`, and a camera icon.
+6. `SECOND LANE OPEN`: arrivals split between two counters, passage clearing green; show both exact statuses `PASSAGE: CLEAR` and `ENTRANCE: OK`.
+7. `BEFORE / AFTER + UNCERTAIN`: event history timeline with `12:07 lane 2 opened`; before `210 s` versus after `0 s`; one zone greyed `UNCERTAIN, last obs 32 s ago`; count `UNKNOWN`; footer `Kept: zone counts + timestamps only. No video.`
+8. `EVALUATION + 5G`: metric tiles `COUNT ACCURACY vs hand labels 94%`, `MISSED ALERTS 0 / FALSE 1`, `OBSTRUCTION -> ALERT 6 s`, `DECISION TIME 41 s`, plus link strip `5G slice 20 ms vs crowded Wi-Fi 2.5 s (simulated)`.
+
+Style for every panel: 1990s anime science-fiction operator screens inspired by Patlabor and Ghost in the Shell 1995; strongly cel-shaded with visible black ink outlines, flat two-tone shading, restrained film grain, scanlines, slight chromatic offset, vignette, small faceless capsule people, isometric 3/4 view. Hermes Ultramarine UI: warm near-black `#141412` panels, one loud ultramarine `#0000F2` / `#7FA2FF`, amber only for review, red only for the alert, green only for cleared, light Inter headlines, IBM Plex Mono labels, tight corners, flat panels, dithered dot texture. Keep text short and legible, preserve exact wording and panel order, avoid large faces, generic headings, logos, watermarks, glossy PBR, extra panels, and collage chaos.
