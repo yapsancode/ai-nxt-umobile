@@ -28,7 +28,7 @@ pub fn run_fork(base: &Sim, action: WhatIfId, horizon: f64, delay: f64, seed: u6
     s.set_controls(c);
     s.blocked_s = 0.0;
     s.peak_queue = s.queue_len() as u32;
-    let waits0 = s.waits().len();
+    let t0 = s.t();
     let ab0 = s.abandoned();
     let step = DT * 2.0;
     let mut t = 0.0;
@@ -57,8 +57,7 @@ pub fn run_fork(base: &Sim, action: WhatIfId, horizon: f64, delay: f64, seed: u6
             clears_after = None;
         }
     }
-    let mut waits: Vec<f64> = s.waits()[waits0..].to_vec();
-    waits.extend(s.current_waits());
+    let waits = s.waits_of_joiners_since(t0);
     let avg = if waits.is_empty() {
         0.0
     } else {

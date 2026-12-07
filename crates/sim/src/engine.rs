@@ -215,6 +215,7 @@ pub struct Sim {
     passes: VecDeque<f64>,
     entries: VecDeque<f64>,
     waits: Vec<f64>,
+    wait_log: Vec<(f64, f64)>, // (joined at, waited)
     abandoned: u32,
     win_x: Vec<f64>,
     win_ema: Vec<f64>,
@@ -329,6 +330,7 @@ impl Sim {
             passes: VecDeque::new(),
             entries: VecDeque::new(),
             waits: vec![],
+            wait_log: vec![],
             abandoned: 0,
             entrance_ema: 0.0,
             overlap_since: None,
@@ -607,6 +609,25 @@ impl Sim {
             .filter_map(|id| self.agents.iter().find(|a| a.id == *id))
             .map(|a| self.t - a.join_t)
             .collect()
+    }
+
+    /// Waits of people who joined the line at or after `t0`: served ones plus those still waiting
+    /// (time so far). This is the fair comparison between responses; averaging only the people
+    /// served would reward a slow till for serving fewer of the long-waiting backlog.
+    pub fn waits_of_joiners_since(&self, t0: f64) -> Vec<f64> {
+        let mut out: Vec<f64> = self
+            .wait_log
+            .iter()
+            .filter(|(j, _)| *j >= t0)
+            .map(|(_, w)| *w)
+            .collect();
+        out.extend(
+            self.waiting_ids()
+                .filter_map(|id| self.agents.iter().find(|a| a.id == *id))
+                .filter(|a| a.join_t >= t0)
+                .map(|a| self.t - a.join_t),
+        );
+        out
     }
 
     /// Arrival rate the scenario is generating right now (per min).
@@ -951,6 +972,7 @@ impl Sim {
             let service = self.rng.gamma_int(4, self.controls.service_s).max(2.0);
             if let Some(a) = self.agents.iter_mut().find(|a| a.id == id) {
                 self.waits.push(t - a.join_t);
+                self.wait_log.push((a.join_t, t - a.join_t));
                 a.goal = Goal::ToTill(i);
                 a.arrived = false;
                 a.service_end = t + service;

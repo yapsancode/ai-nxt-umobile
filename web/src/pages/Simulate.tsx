@@ -60,7 +60,7 @@ export function Simulate() {
           <div className="kicker">What if</div>
           <h1>Simulate responses</h1>
           <p className="muted">
-            {w ? `Forked from the live floor and run ${Math.round(w.horizon_s / 60)} min ahead · computed in ${w.computed_ms} ms` : 'Forks the live floor and runs it ahead'}
+            {w ? `Forked from the live floor and run ${Math.round(w.horizon_s / 60)} min ahead · computed in ${Math.round(w.computed_ms)} ms` : 'Forks the live floor and runs it ahead'}
           </p>
         </div>
         <button type="button" className="btn" onClick={load} disabled={loading}>
