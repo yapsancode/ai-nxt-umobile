@@ -2,7 +2,17 @@
 
 **One line:** queue spillover management for shared spaces. Flowline spots when a checkout queue starts blocking the through-passage, forecasts it before it happens, tests responses, and gets staff acting in time; then checks the passage *and* the entrance actually cleared.
 
-**Floor plan:** the organisers gave a layout, not dimensions. Our 20 × 14 m unit, 2.00 m passage and 5.5 × 3 m queue zone are **assumed** example sizes; label them as such in the demo, and ask the organisers whether a reference size exists. Real deployments load the mall's tenancy plan or a phone LiDAR scan.
+**Any space, set up by its owner.** Flowline is not tied to one shop. The owner or operator brings their own floor plan or event space, and everything (zones, grid, rules, simulator, 3D twin) is generated from it:
+
+1. **Bring the space**: upload a plan image/PDF and set the scale with one known length (two clicks), or draw it with a simple editor (walls, doors, counters, barriers, shelves, stage), or start from a template: shop unit, concourse with pop-up counter, event hall.
+2. **HY4 proposes zones** from the plan: entries/exits, queue areas at each service point, through-passages, stage or stand areas. The owner drags to adjust and confirms.
+3. **Service points**: each counter, gate or registration desk gets a service time and lane count (feeds the simulator).
+4. **Cameras**: place each camera on the plan and tap 4 matching floor points to map pixels to metres.
+5. **Save as a site**; the Scenario Lab can then simulate that space before any camera is installed.
+
+The data model is generic: a space is walls and fixtures in metres; zones are typed (entry, exit, queue, passage, service point, open area); rules and LOS apply to any passage-type zone; the simulator runs on any layout. The demo uses the organisers' shop layout plus one event-hall template to show it generalises.
+
+**Demo floor plan:** the organisers gave a layout, not dimensions. Our 20 × 14 m unit, 2.00 m passage and 5.5 × 3 m queue zone are **assumed** example sizes; label them as such in the demo, and ask the organisers whether a reference size exists. Real deployments load the mall's tenancy plan or a phone LiDAR scan.
 
 **Who for:** the mall's property operations supervisor (decides) and the floor team (acts, confirms on site). Challenge 01, AI NXT 2026.
 
@@ -36,7 +46,8 @@ Open, current picks: **MQTT 5** (vs Zenoh) for the edge link, **RF-DETR** (vs YO
 ## Build order
 
 **Phase 1: core loop on simulated data (must work end to end)**
-1. Rust workspace: `proto` (record types), `sim` (Scenario Lab floor + presets), `cloud` (ingest, rules, LOS, alerts), `store` (Postgres schema + migrations).
+1. Rust workspace: `proto` (record types), `space` (generic layout: walls, fixtures, typed zones, service points, in metres; JSON import/export), `sim` (Scenario Lab floor + presets, runs on any `space`), `cloud` (ingest, rules, LOS, alerts), `store` (Postgres schema + migrations).
+1b. Space setup screen: draw/edit a layout or upload a plan image with scale; templates (shop, concourse pop-up, event hall); HY4 zone proposal comes in Phase 2.
 2. Dashboard: 2D floor plan, alert card, three measures, queue/LOS trend, event history.
 3. Scenario Lab drawer: arrivals, to-checkout %, service time, lane 2, events, 5G vs Wi-Fi, seed; dispatch opens lane 2 in the simulated floor.
 4. Forecast + what-if cards.
