@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
-import type { Alert, DataKept as DataKeptT, Frame, HistoryEvent, Space, ZoneRecord } from '../api/types'
-import { TONE_COLOR, f1, f2, mmss, recordFor } from '../util'
+import type { Alert, DataKept as DataKeptT, Frame, Space, ZoneRecord } from '../api/types'
+import { f1, f2, mmss, recordFor } from '../util'
 
 export function Pill({ tone, children, title }: { tone: 'neutral' | 'amber' | 'red' | 'green'; children: React.ReactNode; title?: string }) {
   return (
@@ -32,9 +32,6 @@ export function AlertCard({ alert }: { alert: Alert }) {
         <dt>Frame age</dt>
         <dd>{f1(alert.frame_age_s)} s</dd>
       </dl>
-      <a className="btn primary" href="#/simulate">
-        Simulate responses
-      </a>
     </div>
   )
 }
@@ -98,7 +95,7 @@ export function ForecastLine({ frame }: { frame: Frame }) {
 export function RecordsTable({ records }: { records: ZoneRecord[] }) {
   return (
     <div className="card">
-      <div className="kicker">Zone records</div>
+      <div className="kicker">Zone records (as sent by the cameras)</div>
       <div className="table-wrap">
         <table className="tbl mono">
           <thead>
@@ -198,68 +195,6 @@ export function Trend({ trend }: { trend: Frame['trend'] }) {
         <span><i style={{ background: '#7FA2FF' }} />Queue length (people, left axis)</span>
         <span><i style={{ background: '#EDB045' }} />Passage density (p/m², right axis)</span>
       </div>
-    </div>
-  )
-}
-
-const KIND_TONE: Record<HistoryEvent['kind'], 'neutral' | 'amber' | 'red' | 'green'> = {
-  alert: 'red',
-  review: 'amber',
-  dispatch: 'neutral',
-  ack: 'neutral',
-  done: 'green',
-  check: 'green',
-  scenario: 'amber',
-  link: 'neutral',
-}
-
-export function History({ online }: { online: boolean }) {
-  const [items, setItems] = useState<HistoryEvent[]>([])
-  const [err, setErr] = useState<string | null>(null)
-  useEffect(() => {
-    if (!online) return
-    let alive = true
-    const load = () =>
-      api
-        .history()
-        .then((h) => {
-          if (alive) {
-            setItems(h)
-            setErr(null)
-          }
-        })
-        .catch((e: Error) => alive && setErr(e.message))
-    load()
-    const id = window.setInterval(load, 3000)
-    return () => {
-      alive = false
-      window.clearInterval(id)
-    }
-  }, [online])
-  const list = [...items].reverse()
-  return (
-    <div className="card">
-      <div className="kicker">History</div>
-      {err && <div className="err">{err}</div>}
-      {list.length === 0 && !err && <p className="muted">No events yet.</p>}
-      <ul className="history">
-        {list.slice(0, 40).map((h, i) => (
-          <li key={`${h.t}-${i}`}>
-            <span className="mono muted">{h.clock}</span>
-            <span className="dot" style={{ background: TONE_COLOR[KIND_TONE[h.kind]] }} />
-            <span className="h-text">
-              {h.text}
-              {(h.passage_los || h.entrance_los) && (
-                <span className="mono muted">
-                  {' '}
-                  · Passage LOS {h.passage_los ?? '–'} · Entrance LOS {h.entrance_los ?? '–'}
-                </span>
-              )}
-            </span>
-            <span className="mono muted tag">{h.kind}</span>
-          </li>
-        ))}
-      </ul>
     </div>
   )
 }

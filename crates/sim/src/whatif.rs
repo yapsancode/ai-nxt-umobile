@@ -84,15 +84,20 @@ fn mean(xs: impl Iterator<Item = f64>) -> f64 {
     }
 }
 
-/// Lower is better. Passage blocking dominates; entrance blocking is penalised (the brief's trap);
-/// an extra staffed lane costs the equivalent of 45 s of blocking.
-fn score(o: &WhatIfOption) -> f64 {
-    o.blocked_s + 0.3 * o.avg_wait_s + 45.0 * o.staff_delta as f64 + if o.entrance_los >= Los::D { 120.0 } else { 0.0 }
+/// Lower is better, in seconds of walkway blocking. Same weights as the owner planner
+/// (`plan::score`): walkway, wait and above all customers who walk out; an extra cashier for the
+/// horizon costs ~2 per staff-minute; a crowded entrance is the brief's trap.
+fn score(o: &WhatIfOption, gave_up: f64, horizon: f64) -> f64 {
+    o.blocked_s
+        + 0.5 * o.avg_wait_s
+        + 25.0 * gave_up
+        + 2.0 * o.staff_delta as f64 * (horizon - RESPONSE_DELAY_S).max(0.0) / 60.0
+        + if o.entrance_los >= Los::D { 120.0 } else { 0.0 }
 }
 
 pub fn whatif(base: &Sim, horizon: f64, seeds: &[u64]) -> WhatIf {
     let started = Instant::now();
-    let mut options: Vec<WhatIfOption> = std::thread::scope(|scope| {
+    let results: Vec<(WhatIfOption, f64)> = std::thread::scope(|scope| {
         let handles: Vec<_> = WhatIfId::ALL
             .iter()
             .map(|&id| {
@@ -143,7 +148,13 @@ pub fn whatif(base: &Sim, horizon: f64, seeds: &[u64]) -> WhatIf {
                 } else {
                     String::new()
                 };
-                WhatIfOption {
+                let gave_up = mean(outs.iter().map(|o| o.abandoned as f64));
+                let gave_txt = if gave_up >= 1.0 {
+                    format!("; ~{gave_up:.0} give up and leave")
+                } else {
+                    String::new()
+                };
+                let opt = WhatIfOption {
                     id,
                     label: id.label().to_string(),
                     blocked_s: blocked.round(),
@@ -152,17 +163,16 @@ pub fn whatif(base: &Sim, horizon: f64, seeds: &[u64]) -> WhatIf {
                     passage_los: p,
                     entrance_los: e,
                     staff_delta,
-                    note: format!("{clear_txt}{extra}{entr}."),
+                    note: format!("{clear_txt}{extra}{entr}{gave_txt}."),
                     recommended: false,
-                }
+                };
+                (opt, gave_up)
             })
             .collect()
     });
-    if let Some(best) = (0..options.len()).min_by(|&a, &b| {
-        score(&options[a])
-            .partial_cmp(&score(&options[b]))
-            .expect("finite score")
-    }) {
+    let scores: Vec<f64> = results.iter().map(|(o, g)| score(o, *g, horizon)).collect();
+    let mut options: Vec<WhatIfOption> = results.into_iter().map(|(o, _)| o).collect();
+    if let Some(best) = (0..options.len()).min_by(|&a, &b| scores[a].partial_cmp(&scores[b]).expect("finite score")) {
         options[best].recommended = true;
     }
     WhatIf {

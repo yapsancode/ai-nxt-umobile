@@ -3,14 +3,14 @@ import { api } from '../api/client'
 import type { EvalPolicy, Evaluation as Ev } from '../api/types'
 
 type Key = 'blocked_s' | 'obstruction_to_alert_s' | 'missed_alerts' | 'false_alerts' | 'avg_wait_s' | 'abandoned' | 'staff_min'
-const METRICS: { k: Key; t: string; u: string }[] = [
-  { k: 'blocked_s', t: 'Passage blocked', u: 's' },
-  { k: 'obstruction_to_alert_s', t: 'Obstruction to alert', u: 's' },
-  { k: 'missed_alerts', t: 'Missed alerts', u: '' },
-  { k: 'false_alerts', t: 'False alerts', u: '' },
-  { k: 'avg_wait_s', t: 'Average wait', u: 's' },
-  { k: 'abandoned', t: 'Abandoned', u: 'people' },
-  { k: 'staff_min', t: 'Staff time', u: 'min' },
+const METRICS: { k: Key; t: string; tech: string; u: string }[] = [
+  { k: 'blocked_s', t: 'Time the walkway was blocked', tech: 'passage blocked', u: 's' },
+  { k: 'obstruction_to_alert_s', t: 'Time from problem to warning', tech: 'obstruction to alert', u: 's' },
+  { k: 'missed_alerts', t: 'Problems nobody was warned about', tech: 'missed alerts', u: '' },
+  { k: 'false_alerts', t: 'Warnings that were not needed', tech: 'false alerts', u: '' },
+  { k: 'avg_wait_s', t: 'Average wait in line', tech: 'avg wait', u: 's' },
+  { k: 'abandoned', t: 'Customers who gave up', tech: 'abandoned', u: 'people' },
+  { k: 'staff_min', t: 'Extra staff time', tech: 'staff minutes', u: 'min' },
 ]
 const COLOR: Record<EvalPolicy['policy'], string> = { none: '#6E6E67', rule: '#7FA2FF', flowline: '#0000F2' }
 
@@ -27,9 +27,8 @@ export function Evaluation() {
     <div className="page">
       <div className="page-head">
         <div>
-          <div className="kicker">Evaluation</div>
-          <h1>Three policies, same floor</h1>
-          <p className="muted">Seeded simulated runs, not field data</p>
+          <h1>Results: three ways of running the same floor</h1>
+          <p className="muted">Seeded simulated runs, not field data. Lower is better for every row.</p>
         </div>
       </div>
       {err && <div className="err">{err}</div>}
@@ -44,7 +43,7 @@ export function Evaluation() {
               <table className="tbl">
                 <thead>
                   <tr>
-                    <th>Metric</th>
+                    <th>What we measured</th>
                     {ev.policies.map((p) => (
                       <th key={p.policy} className="num">
                         {p.label}
@@ -56,7 +55,8 @@ export function Evaluation() {
                   {METRICS.map((m) => (
                     <tr key={m.k}>
                       <td>
-                        {m.t} {m.u && <span className="muted mono">({m.u})</span>}
+                        {m.t} {m.u && <span className="muted">({m.u})</span>}
+                        <div className="tech">{m.tech}</div>
                       </td>
                       {ev.policies.map((p) => (
                         <td key={p.policy} className="num">
@@ -86,7 +86,8 @@ export function Evaluation() {
                 return (
                   <div key={m.k} className="bar-group">
                     <div className="bar-title">
-                      {m.t} {m.u && <span className="muted mono">({m.u})</span>}
+                      {m.t} {m.u && <span className="muted">({m.u})</span>}
+                      <span className="tech"> · {m.tech}</span>
                     </div>
                     {ev.policies.map((p) => {
                       const v = p[m.k]
@@ -107,10 +108,10 @@ export function Evaluation() {
           </div>
 
           <div className="card">
-            <div className="kicker">Operator decision time</div>
+            <div className="kicker">How fast the supervisor decided</div>
             <div className="tile-value">
               {ev.operator_decision_s === null ? 'not measured yet' : ev.operator_decision_s.toFixed(1)}
-              {ev.operator_decision_s !== null && <small>s, alert shown to dispatch pressed</small>}
+              {ev.operator_decision_s !== null && <small>s, from alert to sending the action</small>}
             </div>
             {ev.notes.length > 0 && (
               <ul className="notes">

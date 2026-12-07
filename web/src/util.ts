@@ -1,12 +1,14 @@
 import { createContext, useContext } from 'react'
-import type { Frame, Los, Pt, Space, ZoneRecord } from './api/types'
+import type { Frame, Level, Los, PlanResult, Pt, Space, ZoneRecord } from './api/types'
 
 export interface AppState {
   frame: Frame | null
   online: boolean
   space: Space | null
+  plan: PlanResult | null
+  setPlan: (p: PlanResult | null) => void
 }
-export const AppCtx = createContext<AppState>({ frame: null, online: false, space: null })
+export const AppCtx = createContext<AppState>({ frame: null, online: false, space: null, plan: null, setPlan: () => undefined })
 export const useApp = () => useContext(AppCtx)
 
 export function losOf(d: number): Los {
@@ -69,7 +71,58 @@ export function recordFor(space: Space | null, records: ZoneRecord[], kind: stri
 
 export const ACTION_LABEL: Record<string, string> = {
   do_nothing: 'Do nothing',
-  open_lane_2: 'Open lane 2',
-  fold_line: 'Fold the line',
-  reroute: 'Reroute passers',
+  open_lane_2: 'Open till 2',
+  fold_line: 'Fold the line inside the barriers',
+  reroute: 'Send the line into the shop aisle',
+}
+
+export const ACTION_DONE: Record<string, string> = {
+  do_nothing: 'Nothing changed',
+  open_lane_2: 'Till 2 opened',
+  fold_line: 'Line folded inside the barriers',
+  reroute: 'Line sent into the shop aisle',
+}
+
+/** Owner words for server text: lane -> till, passage -> walkway, queue -> line. */
+export function owner(text: string): string {
+  return text
+    .replace(/\blane (\d)/gi, (_m, n: string) => `till ${n}`)
+    .replace(/\bLane (\d)/g, 'Till $1')
+    .replace(/\bpassage\b/g, 'walkway')
+    .replace(/\bPassage\b/g, 'Walkway')
+    .replace(/\bqueue\b/g, 'line')
+    .replace(/\bQueue\b/g, 'Line')
+    .replace(/\bcheckout\b/g, 'till')
+    .replace(/\bCheckout\b/g, 'Till')
+}
+
+export function levelOf(l: Los): Level {
+  if (l === 'A' || l === 'B') return 'clear'
+  if (l === 'C') return 'busy'
+  if (l === 'D') return 'crowded'
+  return 'blocked'
+}
+
+export const LEVEL_WORD: Record<Level, string> = { clear: 'Clear', busy: 'Busy', crowded: 'Crowded', blocked: 'Blocked' }
+export const LEVEL_COLOR: Record<Level, string> = { clear: '#7ED79B', busy: '#EDB045', crowded: '#EDB045', blocked: '#FF6B5E' }
+export const LEVEL_TONE: Record<Level, Tone> = { clear: 'green', busy: 'amber', crowded: 'amber', blocked: 'red' }
+
+/** "1 min 20 s", "45 s", "2 min". */
+export function dur(s: number): string {
+  const t = Math.max(0, Math.round(s))
+  if (t < 60) return `${t} s`
+  const m = Math.floor(t / 60)
+  const r = t % 60
+  return r === 0 ? `${m} min` : `${m} min ${r} s`
+}
+
+/** Wait in owner words: "under a minute", "about 3 min". */
+export function waitWords(s: number): string {
+  if (s < 45) return 'under a minute'
+  return `about ${Math.max(1, Math.round(s / 60))} min`
+}
+
+export function minutes(n: number): string {
+  const r = Math.abs(n - Math.round(n)) < 0.05 ? String(Math.round(n)) : n.toFixed(1)
+  return `${r} min`
 }

@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { api } from '../api/client'
 import type { Task } from '../api/types'
-import { useApp } from '../util'
+import { levelOf, owner, useApp } from '../util'
+import { LevelChip } from '../components/Owner'
 
 const STEPS: { key: 'sent' | 'acknowledged' | 'done'; t: string }[] = [
   { key: 'sent', t: 'Sent' },
-  { key: 'acknowledged', t: 'Acknowledged' },
+  { key: 'acknowledged', t: 'Got it' },
   { key: 'done', t: 'Done' },
 ]
 
@@ -43,25 +44,24 @@ export function Floor() {
     <div className="page floor">
       <div className="page-head">
         <div>
-          <div className="kicker">Floor team</div>
           <h1>Your tasks</h1>
         </div>
         {frame && <span className="mono muted">{frame.clock}</span>}
       </div>
       {err && <div className="err">{err}</div>}
-      {tasks.length === 0 && <div className="card empty">{online ? 'No tasks. Waiting for the supervisor to dispatch.' : 'Server offline. Retrying'}</div>}
+      {tasks.length === 0 && <div className="card empty">{online ? 'Nothing to do right now. New jobs show up here.' : 'Server offline. Retrying'}</div>}
       {tasks.map((t) => (
         <div key={t.id} className={`card task ${t.status}`}>
           <div className="task-top">
-            <span className="mono muted">#{t.id} · {t.zone}</span>
-            <span className="mono muted">sent {t.created}</span>
+            <span className="muted">Task {t.id}</span>
+            <span className="muted">sent {t.created.slice(0, 5)}</span>
           </div>
-          <h2>{t.title}</h2>
+          <h2>{owner(t.title)}</h2>
           <Steps status={t.status} />
           {t.status === 'sent' && (
             <div className="task-actions">
               <button type="button" className="btn primary big" disabled={busy === t.id} onClick={() => act(t.id, 'ack')}>
-                Acknowledge
+                Got it
               </button>
               <button type="button" className="btn big" disabled={busy === t.id} onClick={() => act(t.id, 'decline')}>
                 Can't
@@ -80,10 +80,15 @@ export function Floor() {
           )}
           {t.status === 'done' && (
             <div className="check ok">
-              Checked at {t.done ?? '–'}: {frame ? `Passage LOS ${frame.passage.los} · Entrance LOS ${frame.entrance.los}` : '–'}
+              Checked at {(t.done ?? '–').slice(0, 5)}:
+              {frame && (
+                <span className="check-levels">
+                  walkway <LevelChip level={levelOf(frame.passage.los)} /> entrance <LevelChip level={levelOf(frame.entrance.los)} />
+                </span>
+              )}
             </div>
           )}
-          {t.status === 'declined' && <div className="check amber">Declined. Supervisor has been told.</div>}
+          {t.status === 'declined' && <div className="check amber">You said you can't. The supervisor has been told.</div>}
         </div>
       ))}
     </div>

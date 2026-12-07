@@ -3,6 +3,8 @@ import type {
   DataKept,
   Evaluation,
   Frame,
+  PlanRequest,
+  PlanResult,
   HistoryEvent,
   Preset,
   Recommendation,
@@ -51,6 +53,7 @@ export const api = {
   settings: () => http<Settings>('/api/settings'),
   saveSettings: (p: SettingsPatch) => http<Settings>('/api/settings', 'POST', p),
   testSettings: () => http<SettingsTest>('/api/settings/test', 'POST', {}),
+  plan: (r: PlanRequest) => http<PlanResult>('/api/plan', 'POST', r),
   dataKept: () => http<DataKept>('/api/data-kept'),
 }
 

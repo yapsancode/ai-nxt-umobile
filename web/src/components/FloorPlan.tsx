@@ -1,12 +1,22 @@
 import { useMemo } from 'react'
-import type { Frame, Los, Pt, Space } from '../api/types'
-import { TONE_COLOR, bbox, f2, losOf, losTone, pointInPoly } from '../util'
+import type { Frame, Level, Los, PlanSample, Pt, Space } from '../api/types'
+import { LEVEL_COLOR, bbox, losOf, pointInPoly } from '../util'
 
-export interface Layers {
-  zones: boolean
-  people: boolean
-  heat: boolean
-  cameras: boolean
+export type DotKind = 'shopper' | 'passer' | 'staff' | 'group' | 'waiting'
+export interface Dot {
+  x: number
+  y: number
+  k: DotKind
+  serving?: boolean
+}
+export interface FloorView {
+  dots: Dot[]
+  lanesOpen: number
+  walkway: Level
+  entrance: Level
+  heat?: Frame['heat'] | null
+  smooth?: boolean
+  spillLabel?: boolean
 }
 
 const C = {
@@ -14,8 +24,8 @@ const C = {
   ink: '#F3F3EE',
   sub: '#A6A69E',
   dim: '#6E6E67',
-  fix: '#2A2A27',
-  fixL: '#8E8E87',
+  fix: '#262624',
+  fixL: '#4A4A46',
   link: '#7FA2FF',
   blue: '#0000F2',
   red: '#FF6B5E',
@@ -24,71 +34,144 @@ const C = {
   bg: '#171715',
 }
 
-const PERSON_COLOR = { shopper: C.ink, passer: C.link, staff: C.green, group: C.amber } as const
+export const DOT_COLOR: Record<DotKind, string> = {
+  shopper: C.ink,
+  passer: C.link,
+  staff: '#B9B9B0',
+  group: '#8E8E87',
+  waiting: C.amber,
+}
 
-const HEAT: Record<Los, { c: string; o: number }> = {
-  A: { c: '#7FA2FF', o: 0.1 },
-  B: { c: '#7FA2FF', o: 0.3 },
-  C: { c: '#EDB045', o: 0.3 },
-  D: { c: '#EDB045', o: 0.6 },
-  E: { c: '#FF6B5E', o: 0.6 },
-  F: { c: '#FF6B5E', o: 0.85 },
+export function viewFromFrame(f: Frame, heat = false): FloorView {
+  const dots: Dot[] = f.people.map((p) => ({
+    x: p.x,
+    y: p.y,
+    k: p.state === 'queuing' ? 'waiting' : p.kind,
+    serving: p.state === 'serving',
+  }))
+  const lv = (l: Los): Level => (l === 'A' || l === 'B' ? 'clear' : l === 'C' ? 'busy' : l === 'D' ? 'crowded' : 'blocked')
+  return { dots, lanesOpen: f.lanes_open, walkway: lv(f.passage.los), entrance: lv(f.entrance.los), heat: heat ? f.heat : null, smooth: true }
+}
+
+const CODE: DotKind[] = ['shopper', 'passer', 'staff', 'group', 'waiting']
+export function dotsFromSample(s: PlanSample): Dot[] {
+  return s.people.map(([x, y, c]) => ({ x, y, k: CODE[c] ?? 'shopper' }))
+}
+export function viewFromSample(s: PlanSample): FloorView {
+  return { dots: dotsFromSample(s), lanesOpen: s.lanes_open, walkway: s.walkway_level, entrance: s.entrance_level }
 }
 
 const pts = (p: Pt[]) => p.map(([x, y]) => `${x},${y}`).join(' ')
+const FILL: Record<Level, number> = { clear: 0.1, busy: 0.14, crowded: 0.22, blocked: 0.28 }
 
-function zoneStyle(kind: string) {
-  if (kind === 'queue') return { stroke: C.amber, fill: 'rgba(237,176,69,.10)' }
-  if (kind === 'service') return { stroke: C.link, fill: 'rgba(0,0,242,.12)' }
-  return { stroke: C.link, fill: 'rgba(127,162,255,.08)' }
+interface Box {
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+}
+const hit = (a: Box, b: Box) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0
+
+interface Cand {
+  x: number
+  y: number
+  anchor: 'start' | 'middle' | 'end'
+}
+interface Placed {
+  text: string
+  fs: number
+  x: number
+  y: number
+  anchor: Cand['anchor']
+  fill: string
+  box: Box
 }
 
-function Badge({ x, y, text, tone }: { x: number; y: number; text: string; tone: 'neutral' | 'amber' | 'red' | 'green' }) {
-  const w = text.length * 0.27 + 0.9
-  const col = TONE_COLOR[tone]
-  return (
-    <g>
-      <rect x={x - w / 2} y={y - 0.36} width={w} height={0.72} rx={0.16} fill="#0B0B3A" stroke={col} strokeWidth={0.05} />
-      <text x={x} y={y + 0.14} textAnchor="middle" fontFamily="IBM Plex Mono" fontSize={0.4} fontWeight={500} fill={C.ink}>
-        {text}
-      </text>
-    </g>
-  )
+function boxOf(text: string, fs: number, c: Cand): Box {
+  const w = text.length * fs * 0.6 + 0.2
+  const x0 = c.anchor === 'start' ? c.x : c.anchor === 'end' ? c.x - w : c.x - w / 2
+  return { x0: x0 - 0.05, x1: x0 + w, y0: c.y - fs * 0.95, y1: c.y + fs * 0.3 }
 }
 
-export function FloorPlan({ space, frame, layers }: { space: Space; frame: Frame | null; layers: Layers }) {
+/** Place a label at the first candidate that collides with nothing already placed and stays inside the plan. */
+function place(text: string, fs: number, fill: string, cands: Cand[], taken: Box[], bounds: Box): Placed {
+  let pick = cands[cands.length - 1]
+  for (const c of cands) {
+    const b = boxOf(text, fs, c)
+    if (b.x0 < bounds.x0 || b.x1 > bounds.x1 || b.y0 < bounds.y0 || b.y1 > bounds.y1) continue
+    if (taken.some((t) => hit(t, b))) continue
+    pick = c
+    break
+  }
+  const box = boxOf(text, fs, pick)
+  taken.push(box)
+  return { text, fs, x: pick.x, y: pick.y, anchor: pick.anchor, fill, box }
+}
+
+function zoneCands(b: Box, fs: number): Cand[] {
+  const pad = 0.25
+  return [
+    { x: b.x0 + pad, y: b.y0 - 0.22, anchor: 'start' },
+    { x: b.x0 + pad, y: b.y0 + fs + 0.15, anchor: 'start' },
+    { x: b.x1 - pad, y: b.y0 + fs + 0.15, anchor: 'end' },
+    { x: b.x0 + pad, y: b.y1 - 0.2, anchor: 'start' },
+    { x: b.x1 - pad, y: b.y1 - 0.2, anchor: 'end' },
+    { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 + fs * 0.35, anchor: 'middle' },
+  ]
+}
+
+export function FloorPlan({ space, view, className }: { space: Space; view: FloorView; className?: string }) {
   const W = space.width_m
   const D = space.depth_m
-  const mx = 5.2
-  const vb = `${-mx} -1.8 ${W + 2 * mx} ${D + 5.8}`
+  const m = 0.7
+  const vb = `${-m} ${-m} ${W + 2 * m} ${D + 2 * m}`
+  const bounds: Box = { x0: -m + 0.1, y0: -m + 0.1, x1: W + m - 0.1, y1: D + m - 0.1 }
 
   const passage = space.zones.find((z) => z.kind === 'passage')
   const entry = space.zones.find((z) => z.kind === 'entry')
+  const queues = space.zones.filter((z) => z.kind === 'queue')
+  const lanes = space.service_points.flatMap((sp) => sp.lanes)
+  const counters = space.fixtures.filter((f) => f.kind === 'counter')
 
-  // zone labels outside the plan with leader lines, nudged apart per side
-  const labels = useMemo(() => {
-    const items = space.zones.map((z) => {
-      const b = bbox(z.poly)
-      const cx = (b.x0 + b.x1) / 2
-      const cy = (b.y0 + b.y1) / 2
-      return { z, b, cx, cy, left: cx < W / 2, ly: cy }
+  const spill = useMemo(() => (passage ? view.dots.filter((d) => d.k === 'waiting' && pointInPoly([d.x, d.y], passage.poly)) : []), [view.dots, passage])
+  const spillKey = spill.length === 0 ? '' : `${Math.round(Math.min(...spill.map((d) => d.x)))}-${Math.round(Math.max(...spill.map((d) => d.x)))}`
+
+  // label layout: tills first, then areas, then the spill callout; each avoids what is already placed
+  const layout = useMemo(() => {
+    const taken: Box[] = []
+    for (const f of space.fixtures) if (f.kind !== 'barrier') taken.push(bbox(f.poly))
+    const tillBadges = lanes.map((l, i) => {
+      const open = i < view.lanesOpen
+      const text = `Till ${i + 1} · ${open ? 'open' : 'closed'}`
+      const near = counters
+        .map((c) => ({ c, b: bbox(c.poly) }))
+        .sort((a, b) => Math.hypot(l.pos[0] - (a.b.x0 + a.b.x1) / 2, l.pos[1] - (a.b.y0 + a.b.y1) / 2) - Math.hypot(l.pos[0] - (b.b.x0 + b.b.x1) / 2, l.pos[1] - (b.b.y0 + b.b.y1) / 2))[0]
+      const cx = near ? (near.b.x0 + near.b.x1) / 2 : l.pos[0]
+      const top = near ? near.b.y0 : l.pos[1]
+      const fs = 0.42
+      const p = place(text, fs, open ? C.ink : C.sub, [{ x: cx, y: top - 0.45, anchor: 'middle' }, { x: cx, y: (near ? near.b.y1 : l.pos[1]) + 0.9, anchor: 'middle' }], taken, bounds)
+      return { ...p, open }
     })
-    for (const side of [true, false]) {
-      const g = items.filter((i) => i.left === side).sort((a, b) => a.cy - b.cy)
-      for (let i = 1; i < g.length; i++) if (g[i].ly - g[i - 1].ly < 1) g[i].ly = g[i - 1].ly + 1
+    const areas: Placed[] = []
+    const fs = 0.42
+    if (passage) areas.push(place('Walkway', fs, C.ink, zoneCands(bbox(passage.poly), fs), taken, bounds))
+    queues.forEach((q, i) => areas.push(place(`Line for till ${i + 1}`, fs, C.ink, zoneCands(bbox(q.poly), fs), taken, bounds)))
+    if (entry) areas.push(place('Entrance', fs, C.ink, zoneCands(bbox(entry.poly), fs), taken, bounds))
+    let spillLbl: Placed | null = null
+    let br: Box | null = null
+    if (spill.length > 0 && passage) {
+      const pb = bbox(passage.poly)
+      const x0 = Math.max(pb.x0 + 0.2, Math.min(...spill.map((d) => d.x)) - 0.6)
+      const x1 = Math.min(pb.x1 - 0.2, Math.max(...spill.map((d) => d.x)) + 0.6)
+      br = { x0, x1, y0: pb.y1 + 0.12, y1: pb.y1 + 0.42 }
+      const cx = (x0 + x1) / 2
+      spillLbl = place('Line spills here', 0.46, C.red, [{ x: cx, y: pb.y1 + 1.05, anchor: 'middle' }, { x: x0, y: pb.y1 + 1.05, anchor: 'start' }, { x: x1, y: pb.y1 + 1.05, anchor: 'end' }, { x: cx, y: pb.y0 - 0.25, anchor: 'middle' }], taken, bounds)
     }
-    return items
-  }, [space, W])
+    return { tillBadges, areas, spillLbl, br }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [space, view.lanesOpen, spillKey])
 
-  const lanes = space.service_points.flatMap((sp) => sp.lanes.map((l) => ({ ...l, sp: sp.label })))
-  const open = frame?.lanes_open ?? 0
-
-  const spill = useMemo(() => {
-    if (!frame || !passage) return []
-    return frame.people.filter((p) => p.state === 'queuing' && pointInPoly([p.x, p.y], passage.poly))
-  }, [frame, passage])
-
-  const heat = frame?.heat
+  const heat = view.heat
   const heatCells = useMemo(() => {
     if (!heat) return []
     const out: { x: number; y: number; los: Los }[] = []
@@ -100,203 +183,119 @@ export function FloorPlan({ space, frame, layers }: { space: Space; frame: Frame
     return out
   }, [heat])
 
-  const pb = passage ? bbox(passage.poly) : null
-  const eb = entry ? bbox(entry.poly) : null
-  const passX = frame && pb ? Math.min(Math.max(frame.passage.worst_x ?? (pb.x0 + pb.x1) / 2, pb.x0 + 2.4), pb.x1 - 2.4) : 0
-  const entX = eb ? (eb.x0 + eb.x1) / 2 + 1.6 : 0
+  const wcol = LEVEL_COLOR[view.walkway]
+  const ecol = LEVEL_COLOR[view.entrance]
+  const halo = { stroke: C.bg, strokeWidth: 0.16, paintOrder: 'stroke' as const, strokeLinejoin: 'round' as const }
 
   return (
-    <svg className="plan" viewBox={vb} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`Floor plan of ${space.name}`}>
-      <defs>
-        <pattern id="hatch" width={0.22} height={0.22} patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-          <line x1="0" y1="0" x2="0" y2="0.22" stroke={C.red} strokeWidth={0.05} />
-        </pattern>
-        <pattern id="dots" width={1} height={1} patternUnits="userSpaceOnUse">
-          <circle cx={0.5} cy={0.5} r={0.025} fill="rgba(127,162,255,.18)" />
-        </pattern>
-        {passage && (
-          <clipPath id="passClip">
-            <polygon points={pts(passage.poly)} />
-          </clipPath>
-        )}
-      </defs>
-      <rect x={-mx} y={-1.8} width={W + 2 * mx} height={D + 5.8} fill="url(#dots)" />
+    <svg className={`plan ${className ?? ''}`} viewBox={vb} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`Floor plan of ${space.name}`}>
+      <rect x={-m} y={-m} width={W + 2 * m} height={D + 2 * m} fill="#141412" />
       <rect x={0} y={0} width={W} height={D} fill={C.bg} />
 
-      {/* heat layer */}
-      {layers.heat && (
+      {/* areas: solid soft fills */}
+      {passage && <polygon points={pts(passage.poly)} fill={wcol} fillOpacity={FILL[view.walkway]} stroke={wcol} strokeOpacity={0.5} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
+      {entry && <polygon points={pts(entry.poly)} fill={ecol} fillOpacity={FILL[view.entrance]} stroke={ecol} strokeOpacity={0.45} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
+      {queues.map((q, i) => (
+        <polygon key={q.id} points={pts(q.poly)} fill={C.amber} fillOpacity={i < Math.max(1, view.lanesOpen) ? 0.1 : 0.04} stroke={C.amber} strokeOpacity={i < Math.max(1, view.lanesOpen) ? 0.4 : 0.18} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+      ))}
+
+      {heat && (
         <g shapeRendering="crispEdges">
           {heatCells.map((c) => (
-            <rect key={`${c.x}-${c.y}`} x={c.x} y={c.y} width={heat!.cell_m} height={heat!.cell_m} fill={HEAT[c.los].c} opacity={HEAT[c.los].o} />
+            <rect key={`${c.x}-${c.y}`} x={c.x} y={c.y} width={heat.cell_m} height={heat.cell_m} fill={c.los < 'C' ? C.link : c.los < 'E' ? C.amber : C.red} opacity={c.los < 'C' ? 0.25 : 0.55} />
           ))}
         </g>
       )}
 
-      {/* zones */}
-      {layers.zones &&
-        space.zones.map((z) => {
-          const s = zoneStyle(z.kind)
-          return <polygon key={z.id} points={pts(z.poly)} fill={s.fill} stroke={s.stroke} strokeWidth={1.4} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
-        })}
-
-      {/* fixtures */}
+      {/* fixtures: no names except one small "Shelves" */}
       {space.fixtures.map((f) => {
         if (f.kind === 'barrier') {
           return (
             <g key={f.id}>
-              <polyline points={pts(f.poly)} fill="none" stroke={C.sub} strokeWidth={0.06} />
+              <polyline points={pts(f.poly)} fill="none" stroke={C.sub} strokeOpacity={0.7} strokeWidth={0.06} />
               {f.poly.map((p, i) => (
                 <circle key={i} cx={p[0]} cy={p[1]} r={0.1} fill={C.sub} />
               ))}
             </g>
           )
         }
-        const b = bbox(f.poly)
+        const counterIdx = f.kind === 'counter' ? counters.findIndex((c) => c.id === f.id) : -1
+        const on = counterIdx >= 0 && counterIdx < view.lanesOpen
         return (
-          <g key={f.id}>
-            <polygon points={pts(f.poly)} fill={C.fix} stroke={C.fixL} strokeWidth={0.05} />
-            <text x={(b.x0 + b.x1) / 2} y={(b.y0 + b.y1) / 2 + 0.13} textAnchor="middle" fontFamily="IBM Plex Mono" fontSize={0.34} fill={C.sub}>
-              {f.label}
-            </text>
-          </g>
+          <polygon
+            key={f.id}
+            points={pts(f.poly)}
+            rx={0.1}
+            fill={f.kind === 'counter' ? (on ? '#1E2A6E' : '#2E2E2B') : C.fix}
+            stroke={f.kind === 'counter' ? (on ? C.link : C.dim) : C.fixL}
+            strokeWidth={f.kind === 'counter' ? 0.09 : 0.05}
+          />
         )
       })}
-
-      {/* service lanes */}
-      {lanes.map((l, i) => {
-        const on = i < open
+      {(() => {
+        const sh = space.fixtures.filter((f) => f.kind === 'shelf')
+        if (sh.length === 0) return null
+        const b = bbox(sh[0].poly)
         return (
-          <g key={l.id}>
-            <rect x={l.pos[0] - 0.5} y={l.pos[1] - 0.35} width={1} height={0.7} rx={0.12} fill={on ? C.blue : '#2A2A27'} stroke={on ? C.link : C.dim} strokeWidth={0.05} />
-            <text x={l.pos[0]} y={l.pos[1] + 0.12} textAnchor="middle" fontFamily="IBM Plex Mono" fontSize={0.32} fill={on ? C.ink : C.dim}>
-              {on ? 'OPEN' : 'CLOSED'}
-            </text>
-            <text x={l.pos[0]} y={l.pos[1] - 0.55} textAnchor="middle" fontFamily="IBM Plex Mono" fontSize={0.32} fill={C.sub}>
-              {l.sp} · {l.id}
-            </text>
-          </g>
+          <text x={(b.x0 + b.x1) / 2} y={(b.y0 + b.y1) / 2 + 0.14} textAnchor="middle" fontFamily="Inter, sans-serif" fontSize={0.36} fill={C.dim}>
+            Shelves
+          </text>
         )
-      })}
+      })()}
 
       {/* walls and openings */}
       <g strokeLinecap="square">
         {space.walls.map((w, i) => (
           <line key={i} x1={w.a[0]} y1={w.a[1]} x2={w.b[0]} y2={w.b[1]} stroke={C.wall} strokeWidth={Math.max(w.thickness_m, 0.15)} />
         ))}
-        {space.openings.map((o, i) => {
-          const dx = o.b[0] - o.a[0]
-          const dy = o.b[1] - o.a[1]
-          const len = Math.hypot(dx, dy) || 1
-          const nx = -dy / len
-          const ny = dx / len
-          if (o.kind === 'door') {
-            return (
-              <g key={i}>
-                <line x1={o.a[0]} y1={o.a[1]} x2={o.b[0]} y2={o.b[1]} stroke="#141412" strokeWidth={0.34} strokeLinecap="butt" />
-                <line x1={o.a[0]} y1={o.a[1]} x2={o.a[0] + nx * len} y2={o.a[1] + ny * len} stroke={C.link} strokeWidth={0.04} strokeLinecap="butt" />
-              </g>
-            )
-          }
-          return (
-            <g key={i} strokeLinecap="butt">
-              <line x1={o.a[0]} y1={o.a[1]} x2={o.b[0]} y2={o.b[1]} stroke="#141412" strokeWidth={0.3} />
-              {[-0.1, 0, 0.1].map((k) => (
-                <line key={k} x1={o.a[0] + nx * k} y1={o.a[1] + ny * k} x2={o.b[0] + nx * k} y2={o.b[1] + ny * k} stroke={C.link} strokeWidth={0.035} />
-              ))}
-            </g>
-          )
-        })}
+        {space.openings.map((o, i) => (
+          <line key={`o${i}`} x1={o.a[0]} y1={o.a[1]} x2={o.b[0]} y2={o.b[1]} stroke="#141412" strokeWidth={0.34} strokeLinecap="butt" />
+        ))}
       </g>
 
-      {/* cameras */}
-      {layers.cameras &&
-        space.cameras.map((c) => {
-          const a0 = ((c.dir_deg - c.fov_deg / 2) * Math.PI) / 180
-          const a1 = ((c.dir_deg + c.fov_deg / 2) * Math.PI) / 180
-          const [x, y] = c.pos
-          const p0: Pt = [x + Math.cos(a0) * c.range_m, y + Math.sin(a0) * c.range_m]
-          const p1: Pt = [x + Math.cos(a1) * c.range_m, y + Math.sin(a1) * c.range_m]
-          return (
-            <g key={c.id}>
-              <path d={`M${x},${y} L${p0[0]},${p0[1]} A${c.range_m},${c.range_m} 0 0 1 ${p1[0]},${p1[1]} Z`} fill="rgba(127,162,255,.08)" stroke={C.link} strokeWidth={0.04} strokeDasharray="0.2 0.15" />
-              <circle cx={x} cy={y} r={0.2} fill={C.link} />
-              <text x={x + 0.3} y={y - 0.25} fontFamily="IBM Plex Mono" fontSize={0.32} fill={C.link}>
-                {c.id}
-              </text>
-            </g>
-          )
-        })}
-
-      {/* queue overlap inside the passage */}
-      {layers.people && spill.length > 0 && passage && (
-        <g clipPath="url(#passClip)">
-          {spill.map((p) => (
-            <circle key={p.id} cx={p.x} cy={p.y} r={0.85} fill="url(#hatch)" stroke={C.red} strokeWidth={0.04} strokeDasharray="0.15 0.1" />
-          ))}
+      {/* spill bracket */}
+      {layout.br && (
+        <g stroke={C.red} strokeWidth={0.1} fill="none" strokeLinecap="round" strokeLinejoin="round">
+          <path d={`M${layout.br.x0},${layout.br.y0} L${layout.br.x0},${layout.br.y1} L${layout.br.x1},${layout.br.y1} L${layout.br.x1},${layout.br.y0}`} />
+          {layout.spillLbl && <path d={`M${(layout.br.x0 + layout.br.x1) / 2},${layout.br.y1 + 0.05} L${(layout.br.x0 + layout.br.x1) / 2},${layout.br.y1 + 0.2}`} />}
         </g>
       )}
 
       {/* people */}
-      {layers.people && frame && (
-        <g>
-          {frame.people.map((p) => (
-            <g key={p.id} style={{ transform: `translate(${p.x}px, ${p.y}px)`, transition: 'transform 280ms linear' }}>
-              <circle r={0.24} fill={PERSON_COLOR[p.kind]} stroke={p.state === 'serving' ? C.blue : '#141412'} strokeWidth={p.state === 'serving' ? 0.09 : 0.04} />
-              {p.state === 'queuing' && <circle r={0.34} fill="none" stroke={PERSON_COLOR[p.kind]} strokeWidth={0.03} opacity={0.4} />}
-            </g>
-          ))}
-        </g>
-      )}
-
-      {/* zone labels outside with leaders */}
-      {layers.zones &&
-        labels.map(({ z, b, cx, cy, left, ly }) => {
-          const lx = left ? -0.7 : W + 0.7
-          const tx = Math.min(Math.max(lx, b.x0), b.x1)
-          const ty = Math.min(Math.max(ly, b.y0), b.y1)
-          const col = z.kind === 'queue' ? C.amber : C.link
-          void cx
-          void cy
+      <g>
+        {view.dots.map((d, i) => {
+          const ring = d.k === 'waiting' && passage && pointInPoly([d.x, d.y], passage.poly)
           return (
-            <g key={z.id}>
-              <polyline points={`${left ? -0.55 : W + 0.55},${ly} ${tx},${ty}`} fill="none" stroke={col} strokeWidth={1} vectorEffect="non-scaling-stroke" opacity={0.8} />
-              <circle cx={tx} cy={ty} r={0.08} fill={col} />
-              <text x={lx} y={ly + 0.14} textAnchor={left ? 'end' : 'start'} fontFamily="IBM Plex Mono" fontSize={0.4} fontWeight={500} fill={col}>
-                {z.label}
-              </text>
+            <g key={i} style={view.smooth ? { transform: `translate(${d.x}px, ${d.y}px)`, transition: 'transform 280ms linear' } : undefined} transform={view.smooth ? undefined : `translate(${d.x} ${d.y})`}>
+              {d.k === 'staff' ? <rect x={-0.26} y={-0.26} width={0.52} height={0.52} rx={0.1} fill={DOT_COLOR.staff} stroke={C.bg} strokeWidth={0.05} /> : <circle r={0.3} fill={DOT_COLOR[d.k]} stroke={d.serving ? C.blue : C.bg} strokeWidth={d.serving ? 0.1 : 0.05} />}
+              {ring && <circle r={0.46} fill="none" stroke={C.red} strokeWidth={0.1} />}
             </g>
           )
         })}
-
-      {/* LOS badges */}
-      {frame && pb && (
-        <g>
-          <polyline points={`${passX},${(pb.y0 + pb.y1) / 2} ${passX},${D + 1.1}`} fill="none" stroke={TONE_COLOR[losTone(frame.passage.los)]} strokeWidth={1} vectorEffect="non-scaling-stroke" />
-          <Badge x={passX} y={D + 1.1} text={`LOS ${frame.passage.los} · ${f2(frame.passage.density)} p/m²`} tone={losTone(frame.passage.los)} />
-          {spill.length > 0 && (
-            <text x={passX} y={D + 2.0} textAnchor="middle" fontFamily="IBM Plex Mono" fontSize={0.34} fill={C.red}>
-              {spill.length} queuing in passage
-            </text>
-          )}
-        </g>
-      )}
-      {frame && eb && (
-        <g>
-          <polyline points={`${(eb.x0 + eb.x1) / 2},${eb.y1} ${entX},${D + 2.7}`} fill="none" stroke={C.dim} strokeWidth={1} vectorEffect="non-scaling-stroke" />
-          <Badge x={entX} y={D + 2.7} text={`Entrance LOS ${frame.entrance.los} · ${f2(frame.entrance.density)} p/m²`} tone={losTone(frame.entrance.los)} />
-        </g>
-      )}
-
-      {/* scale bar */}
-      <g>
-        <line x1={W - 5} y1={D + 2.7} x2={W} y2={D + 2.7} stroke={C.sub} strokeWidth={0.06} />
-        {[0, 1, 2, 3, 4, 5].map((i) => (
-          <line key={i} x1={W - 5 + i} y1={D + 2.55} x2={W - 5 + i} y2={D + 2.85} stroke={C.sub} strokeWidth={0.04} />
-        ))}
-        <text x={W - 2.5} y={D + 3.3} textAnchor="middle" fontFamily="IBM Plex Mono" fontSize={0.34} fill={C.sub}>
-          5 m
-        </text>
       </g>
+
+      {/* labels, one each */}
+      {layout.areas.map((a) => (
+        <text key={a.text} x={a.x} y={a.y} textAnchor={a.anchor} fontFamily="Inter, sans-serif" fontSize={a.fs} fontWeight={500} fill={a.fill} {...halo}>
+          {a.text}
+        </text>
+      ))}
+      {layout.tillBadges.map((t) => {
+        const w = t.box.x1 - t.box.x0 + 0.3
+        return (
+          <g key={t.text}>
+            <rect x={(t.box.x0 + t.box.x1) / 2 - w / 2} y={t.box.y0 - 0.1} width={w} height={t.box.y1 - t.box.y0 + 0.2} rx={0.2} fill={t.open ? C.blue : '#2E2E2B'} stroke={t.open ? C.link : C.dim} strokeWidth={0.05} />
+            <text x={(t.box.x0 + t.box.x1) / 2} y={t.y} textAnchor="middle" fontFamily="Inter, sans-serif" fontSize={t.fs} fontWeight={600} fill={t.fill}>
+              {t.text}
+            </text>
+          </g>
+        )
+      })}
+      {layout.spillLbl && (
+        <text x={layout.spillLbl.x} y={layout.spillLbl.y} textAnchor={layout.spillLbl.anchor} fontFamily="Inter, sans-serif" fontSize={layout.spillLbl.fs} fontWeight={600} fill={C.red} {...halo}>
+          {layout.spillLbl.text}
+        </text>
+      )}
     </svg>
   )
 }
@@ -304,17 +303,10 @@ export function FloorPlan({ space, frame, layers }: { space: Space; frame: Frame
 export function Legend() {
   return (
     <div className="legend">
-      <span><i style={{ background: C.ink }} />Shopper</span>
-      <span><i style={{ background: C.link }} />Passer</span>
-      <span><i style={{ background: C.green }} />Staff</span>
-      <span><i style={{ background: C.amber }} />Group</span>
-      <span className="sep" />
-      <span className="heat">
-        Heat p/m²
-        {(['A', 'B', 'C', 'D', 'E', 'F'] as Los[]).map((l) => (
-          <b key={l} style={{ background: HEAT[l].c, opacity: Math.max(HEAT[l].o, 0.35) }}>{l}</b>
-        ))}
-      </span>
+      <span><i style={{ background: DOT_COLOR.waiting }} />Waiting in line</span>
+      <span><i style={{ background: DOT_COLOR.shopper }} />Customer</span>
+      <span><i style={{ background: DOT_COLOR.passer }} />Walking past</span>
+      <span><i style={{ background: 'transparent', border: `2px solid ${C.red}` }} />Waiting in the walkway</span>
     </div>
   )
 }

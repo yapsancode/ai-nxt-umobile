@@ -1,24 +1,29 @@
 import { useEffect, useState } from 'react'
 import { api, useStream } from './api/client'
-import type { Space } from './api/types'
+import type { PlanResult, Space } from './api/types'
+import { Icon, type IconName } from './components/Icon'
 import { Pill } from './components/Widgets'
+import { Compare } from './pages/Compare'
 import { Evaluation } from './pages/Evaluation'
 import { Floor } from './pages/Floor'
-import { Live } from './pages/Live'
+import { Now } from './pages/Now'
+import { PlanAhead } from './pages/PlanAhead'
+import { Practice } from './pages/Practice'
 import { Settings } from './pages/Settings'
-import { Simulate } from './pages/Simulate'
 import { AppCtx } from './util'
 
-const NAV: { path: string; label: string }[] = [
-  { path: '/live', label: 'Live' },
-  { path: '/simulate', label: 'Simulate' },
-  { path: '/floor', label: 'Floor team' },
-  { path: '/evaluation', label: 'Evaluation' },
-  { path: '/settings', label: 'Settings' },
+const NAV: { path: string; label: string; icon: IconName }[] = [
+  { path: '/', label: 'Now', icon: 'pulse' },
+  { path: '/plan', label: 'Plan ahead', icon: 'trend' },
+  { path: '/compare', label: 'Compare', icon: 'columns' },
+  { path: '/lab', label: 'Practice floor', icon: 'sliders' },
+  { path: '/floor', label: 'Floor team', icon: 'users' },
+  { path: '/evaluation', label: 'Results', icon: 'bars' },
+  { path: '/settings', label: 'Settings', icon: 'sun' },
 ]
 
 function useHash(): string {
-  const get = () => window.location.hash.replace(/^#/, '') || '/live'
+  const get = () => window.location.hash.replace(/^#/, '') || '/'
   const [h, setH] = useState(get)
   useEffect(() => {
     const f = () => setH(get())
@@ -28,9 +33,12 @@ function useHash(): string {
   return h
 }
 
+const on = (route: string, path: string) => (path === '/' ? route === '/' || route === '/live' : route.startsWith(path))
+
 export function App() {
   const { frame, online } = useStream()
   const [space, setSpace] = useState<Space | null>(null)
+  const [plan, setPlan] = useState<PlanResult | null>(null)
   const route = useHash()
 
   useEffect(() => {
@@ -38,30 +46,26 @@ export function App() {
     api.space().then(setSpace).catch(() => undefined)
   }, [online, space])
 
-  const age = frame?.link.frame_age_s ?? 0
-  const ageTone = age > 15 ? 'red' : age > 5 ? 'amber' : 'neutral'
-
-  let page = <Live />
-  if (route.startsWith('/simulate')) page = <Simulate />
+  let page = <Now />
+  if (route.startsWith('/plan')) page = <PlanAhead />
+  else if (route.startsWith('/compare')) page = <Compare />
+  else if (route.startsWith('/lab')) page = <Practice />
   else if (route.startsWith('/floor')) page = <Floor />
   else if (route.startsWith('/evaluation')) page = <Evaluation />
   else if (route.startsWith('/settings')) page = <Settings />
 
   return (
-    <AppCtx.Provider value={{ frame, online, space }}>
+    <AppCtx.Provider value={{ frame, online, space, plan, setPlan }}>
       <div className="shell">
         <header className="topbar">
           <div className="wordmark">Flowline</div>
           <span className="space-name">{space?.name ?? '–'}</span>
-          <span className="mono clock">{frame?.clock ?? '--:--:--'}</span>
+          <span className="mono clock">{frame?.clock.slice(0, 5) ?? '--:--'}</span>
           <span className="spacer" />
           {frame && (
             <>
-              <Pill tone={frame.link.mode === '5g' ? 'neutral' : 'amber'} title="Link is simulated">
-                {frame.link.mode === '5g' ? '5G slice' : 'Crowded Wi-Fi'} · {frame.link.latency_ms} ms
-              </Pill>
-              <Pill tone={ageTone} title="Age of the newest frame">
-                Data {age.toFixed(1)} s old
+              <Pill tone="neutral" title="The camera link is simulated in this demo">
+                {frame.link.mode === '5g' ? '5G slice (simulated)' : 'Crowded Wi-Fi (simulated)'}
               </Pill>
               {frame.scenario && <Pill tone="amber">SCENARIO</Pill>}
               {frame.paused && <Pill tone="neutral">Paused</Pill>}
@@ -70,14 +74,14 @@ export function App() {
         </header>
         {!online && (
           <div className="offline" role="alert">
-            Server offline. Retrying every 3 s{frame ? '; showing the last frame' : ''}.
+            Server offline. Retrying every 3 s{frame ? '; showing the last update' : ''}.
           </div>
         )}
         <nav className="nav" aria-label="Main">
           {NAV.map((n) => (
-            <a key={n.path} href={`#${n.path}`} className={route.startsWith(n.path) ? 'on' : ''}>
-              <i />
-              {n.label}
+            <a key={n.path} href={`#${n.path}`} className={on(route, n.path) ? 'on' : ''}>
+              <Icon name={n.icon} size={18} />
+              <span>{n.label}</span>
             </a>
           ))}
         </nav>
