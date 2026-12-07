@@ -3,7 +3,18 @@
 Working name: **Flowline**. AI NXT 2026, Challenge 01: Intelligent Visitor Flow and Space Utilisation.
 Product: a browser dashboard (Rust axum server on localhost) where a mall operations supervisor watches a live 3D scene of a concourse, gets an explained alert when the checkout queue blocks the through-passage, and **tests responses in a what-if simulator** before acting (open/close a checkout, split into 2 lines, express lane, reroute arrivals). Floor staff get the chosen action on their phones.
 
-## Art direction: the scene
+## Art direction v2 (7 Dec, replaces the anime direction below)
+
+Professional operations software: the feel of an airport/mall operations centre, a building digital twin, Palantir / Linear / Stripe-dashboard polish. Calm, precise, trustworthy; built for a supervisor making real decisions.
+
+- Scene: an architectural **digital twin**: clean isometric 3D of the concourse in soft matte "clay" materials (light warm greys on dark, or white model on dark ground), subtle ambient occlusion and soft shadows, accurate floor plan proportions, thin precise lines. No cel shading, no ink outlines, no film grain, no scanlines, no anime.
+- People: small neutral pins/dots with soft glow, density heat as a subtle gradient on the floor, never faces.
+- Zones: crisp translucent floor overlays with thin borders and small labels (Entry, Queue: Checkout A, Passage).
+- Alerts: restrained: a red border and hatch on the overlap area only; no pulsing glow.
+- Simulation ghosts: translucent ultramarine outlines/paths, dashed.
+- UI: Hermes Ultramarine palette kept (warm near-black, one ultramarine accent, red/amber/green only as status), Inter for UI and numbers (tabular figures), IBM Plex Mono only for small data labels and timestamps, 8 px grid, 1 px borders, generous spacing, real data-viz conventions (axes, units, legends).
+
+## Art direction v1 (superseded): the scene
 
 Reference: Hollowcore (github.com/kevintngo/hollowcore), a three.js browser game "seen from above and drawn like a 1990s anime science-fiction film" (think Patlabor, Ghost in the Shell 1995, Evangelion operator screens).
 
