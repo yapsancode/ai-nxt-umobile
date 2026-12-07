@@ -1,0 +1,57 @@
+//! Flowline API server. `cargo run -p cloud` → http://localhost:8080 (PORT overrides).
+//! Runs the simulated floor live, streams frames over SSE and serves the REST API in
+//! `web/src/api/types.ts`. If `web/dist` exists it is served at `/`.
+
+mod ai;
+mod ids;
+mod link;
+mod routes;
+mod settings;
+mod state;
+
+use settings::{SettingsStore, read_dotenv};
+use std::path::{Path, PathBuf};
+
+/// The repo root: two levels above this crate, falling back to the current directory.
+fn workspace_root() -> PathBuf {
+    let from_manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    if from_manifest.join("Cargo.toml").exists() {
+        return from_manifest.canonicalize().unwrap_or(from_manifest);
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+#[tokio::main]
+async fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .init();
+
+    let root = workspace_root();
+    // Key sources, in order: saved settings file, TOKENHUB_API_KEY env var, `.env` in the repo root.
+    let env_key = std::env::var("TOKENHUB_API_KEY")
+        .ok()
+        .filter(|k| !k.trim().is_empty())
+        .or_else(|| read_dotenv(&root.join(".env"), "TOKENHUB_API_KEY"));
+    let store = SettingsStore::load(Some(root.join("data").join("settings.json")), env_key);
+    tracing::info!("AI key available: {}", store.public().api_key_set);
+
+    let state = state::AppState::new(space::Space::demo_concourse(), store);
+    tokio::spawn(state::run_sim_loop(state.clone()));
+
+    let dist = root.join("web").join("dist");
+    let dist = dist.join("index.html").exists().then_some(dist);
+    match &dist {
+        Some(d) => tracing::info!("serving dashboard from {}", d.display()),
+        None => tracing::info!("web/dist not found: run `cd web && npm run dev` for the dashboard"),
+    }
+
+    let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
+    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
+        .await
+        .unwrap_or_else(|e| panic!("cannot listen on port {port}: {e}"));
+    tracing::info!("Flowline API on http://localhost:{port} (simulated scenario)");
+    axum::serve(listener, routes::router(state, dist))
+        .await
+        .expect("server error");
+}

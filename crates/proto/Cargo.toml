@@ -7,3 +7,6 @@ description = "Record and message types shared by the simulator, server and (lat
 
 [dependencies]
 serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -1,0 +1,251 @@
+//! Shared server state: the live sim, history, tasks, link and the sim loop.
+
+use crate::link::LinkSim;
+use crate::settings::SettingsStore;
+use proto::{AlertLevel, WhatIfId};
+use serde::Serialize;
+use sim::{Controls, Evaluation, HistoryEvent, Link, Sim, Snapshot};
+use space::Space;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+use tokio::sync::broadcast;
+
+const HISTORY_CAP: usize = 500;
+pub const TASK_ZONE: &str = "checkout_a";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatus {
+    Sent,
+    Acknowledged,
+    Done,
+    Declined,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Task {
+    pub id: u32,
+    #[serde(with = "crate::ids")]
+    pub action: WhatIfId,
+    pub title: String,
+    pub zone: String,
+    pub status: TaskStatus,
+    pub created: String,
+    pub ack: Option<String>,
+    pub done: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct LinkInfo {
+    pub mode: Link,
+    pub latency_ms: u32,
+    pub frame_age_s: f64,
+    pub dropped_pct: f64,
+}
+
+/// The dashboard frame: the floor snapshot plus server-side fields (contract `Frame`).
+#[derive(Clone, Debug, Serialize)]
+pub struct Frame {
+    #[serde(flatten)]
+    pub snap: Snapshot,
+    pub scenario: bool,
+    pub paused: bool,
+    pub speed: f64,
+    pub link: LinkInfo,
+    pub tasks: Vec<Task>,
+}
+
+// Let the link code read `frame.t`, `frame.alert`, `frame.records` directly.
+impl std::ops::Deref for Frame {
+    type Target = Snapshot;
+    fn deref(&self) -> &Snapshot {
+        &self.snap
+    }
+}
+impl std::ops::DerefMut for Frame {
+    fn deref_mut(&mut self) -> &mut Snapshot {
+        &mut self.snap
+    }
+}
+
+impl Frame {
+    pub fn from_sim(sim: &Sim, tasks: Vec<Task>) -> Frame {
+        let c = sim.controls();
+        Frame {
+            snap: sim.snapshot(),
+            // Everything here comes from the simulator, so the dashboard shows the SCENARIO badge.
+            scenario: true,
+            paused: c.paused,
+            speed: c.speed,
+            link: LinkInfo {
+                mode: c.link,
+                latency_ms: 0,
+                frame_age_s: 0.0,
+                dropped_pct: 0.0,
+            },
+            tasks,
+        }
+    }
+}
+
+/// Everything behind one lock. Never held across an `.await`.
+pub struct Inner {
+    pub sim: Sim,
+    pub history: Vec<HistoryEvent>,
+    pub tasks: Vec<Task>,
+    pub next_task_id: u32,
+    /// Wall-clock instant the alert level first reached Alert (until the next dispatch).
+    alert_since: Option<Instant>,
+    was_alert: bool,
+    /// Measured operator decision times, seconds (alert shown → dispatch pressed).
+    pub decisions: Vec<f64>,
+    pub link: LinkSim,
+    pub eval: Option<Evaluation>,
+}
+
+impl Inner {
+    pub fn new(space: Space) -> Inner {
+        Inner {
+            sim: Sim::new(space, Controls::default()),
+            history: Vec::new(),
+            tasks: Vec::new(),
+            next_task_id: 1,
+            alert_since: None,
+            was_alert: false,
+            decisions: Vec::new(),
+            link: LinkSim::new(0x5EED_F10E),
+            eval: None,
+        }
+    }
+
+    /// Move events the sim logged into the server history (newest last, capped).
+    pub fn drain(&mut self) {
+        let new = self.sim.take_history();
+        self.history.extend(new);
+        if self.history.len() > HISTORY_CAP {
+            let extra = self.history.len() - HISTORY_CAP;
+            self.history.drain(..extra);
+        }
+    }
+
+    pub fn log(&mut self, kind: &str, text: String) {
+        self.drain();
+        self.history.push(HistoryEvent {
+            clock: self.sim.clock(),
+            t: self.sim.t(),
+            kind: kind.into(),
+            text,
+            passage_los: None,
+            entrance_los: None,
+        });
+        if self.history.len() > HISTORY_CAP {
+            self.history.remove(0);
+        }
+    }
+
+    /// Advance the floor and track when the alert first appeared (for the operator decision time).
+    pub fn advance(&mut self, steps: usize) {
+        for _ in 0..steps {
+            self.sim.step(sim::DT);
+            let now_alert = self.sim.alert_level() >= AlertLevel::Alert;
+            if now_alert && !self.was_alert {
+                self.alert_since = Some(Instant::now());
+            } else if !now_alert {
+                self.alert_since = None;
+            }
+            self.was_alert = now_alert;
+        }
+        self.drain();
+    }
+
+    /// Called on dispatch: record how long the alert waited for a decision.
+    pub fn note_dispatch(&mut self) {
+        if let Some(since) = self.alert_since.take() {
+            self.decisions.push(since.elapsed().as_secs_f64());
+        }
+    }
+
+    pub fn operator_decision_s(&self) -> Option<f64> {
+        if self.decisions.is_empty() {
+            return None;
+        }
+        let m = self.decisions.iter().sum::<f64>() / self.decisions.len() as f64;
+        Some((m * 10.0).round() / 10.0)
+    }
+
+    pub fn reset(&mut self) {
+        self.sim.reset();
+        self.tasks.clear();
+        self.link.clear();
+        self.alert_since = None;
+        self.was_alert = false;
+        self.log("scenario", "Scenario reset".into());
+    }
+
+    pub fn frame(&self) -> Frame {
+        Frame::from_sim(&self.sim, self.tasks.clone())
+    }
+}
+
+pub struct AppState {
+    pub space: Space,
+    inner: Mutex<Inner>,
+    pub settings: Mutex<SettingsStore>,
+    pub tx: broadcast::Sender<Arc<String>>,
+    pub http: reqwest::Client,
+}
+
+pub type Shared = Arc<AppState>;
+
+impl AppState {
+    pub fn new(space: Space, settings: SettingsStore) -> Shared {
+        let (tx, _) = broadcast::channel(16);
+        Arc::new(AppState {
+            inner: Mutex::new(Inner::new(space.clone())),
+            space,
+            settings: Mutex::new(settings),
+            tx,
+            http: reqwest::Client::new(),
+        })
+    }
+
+    /// Lock the floor state; a poisoned lock still holds valid data, so keep serving.
+    pub fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn settings(&self) -> MutexGuard<'_, SettingsStore> {
+        self.settings.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// The sim loop. Ticks every 50 ms: the floor steps every 100 ms (`speed` steps of DT each, so
+/// speed 1 is real time), and a frame goes through the simulated link every 250 ms.
+pub async fn run_sim_loop(state: Shared) {
+    let mut tick = tokio::time::interval(Duration::from_millis(50));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut n: u64 = 0;
+    loop {
+        tick.tick().await;
+        n += 1;
+        let mut inner = state.lock();
+        if n.is_multiple_of(2) {
+            let c = inner.sim.controls();
+            if !c.paused {
+                let steps = (c.speed.round() as usize).max(1);
+                inner.advance(steps);
+            }
+        }
+        if n.is_multiple_of(5) {
+            let live = inner.frame();
+            let mode = inner.sim.controls().link;
+            if let Some(out) = inner.link.process(live, mode) {
+                drop(inner);
+                if let Ok(json) = serde_json::to_string(&out) {
+                    // No receivers is fine: nobody is watching.
+                    let _ = state.tx.send(Arc::new(json));
+                }
+            }
+        }
+    }
+}

@@ -127,6 +127,7 @@ pub struct Forecast {
 #[serde(rename_all = "snake_case")]
 pub enum WhatIfId {
     DoNothing,
+    #[serde(rename = "open_lane_2")]
     OpenLane2,
     FoldLine,
     Reroute,
@@ -202,10 +203,11 @@ mod tests {
 
     #[test]
     fn whatif_ids_serialise_like_the_contract() {
-        assert_eq!(serde_json_like(WhatIfId::OpenLane2), "open_lane_2");
-    }
-
-    fn serde_json_like(id: WhatIfId) -> &'static str {
-        id.id_str()
+        for id in WhatIfId::ALL {
+            let json = serde_json::to_string(&id).unwrap();
+            assert_eq!(json, format!("\"{}\"", id.id_str()));
+            let back: WhatIfId = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, id);
+        }
     }
 }
