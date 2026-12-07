@@ -86,6 +86,7 @@ Load: 100 sites × 10 zones every 2 s ≈ 500 rows/s, so Postgres is comfortably
 ## Open decisions
 1. Database: **DECIDED 7 Dec: PostgreSQL + TimescaleDB + PostGIS via sqlx.** Chosen over MariaDB/MySQL for hypertables, continuous aggregates, compression, retention policies, PostGIS zone polygons and LISTEN/NOTIFY; over GreptimeDB for maturity.
 1b. Delivery: **DECIDED 7 Dec: browser on localhost.** Rust axum server serves the web dashboard; any device on the network (control room, floor staff phones). Native later via Tauri wrap or a GPUI control-room app on the same Rust core.
+1c. LLM: **DECIDED 7 Dec: Tencent HY4 via TokenHub** (OpenAI/Anthropic-compatible API). `hy4-flash` (224B total / 12B active MoE, 1M context, image input, `reasoning_effort: no_think` for fast replies) for the fast path; `hy4` (GA 4 Nov 2026, deep reasoning, 64K output) for recommendations. Rust backend calls the API over the 5G link. CodeBuddy CLI (`codebuddy -p --output-format json --model ...`) for development and headless ops tasks.
 2. Edge transport: MQTT 5 (standard) or Zenoh (newer, Rust, strongest 5G/edge story)?
 3. Detector: RF-DETR (Apache) or YOLO26 (AGPL)?
 4. 3D view: three.js/R3F or Bevy (wasm)?
