@@ -8,6 +8,9 @@ export interface Dot {
   y: number
   k: DotKind
   serving?: boolean
+  /** Stable person id. Without it React reuses dots by list position, so when anyone enters or
+   * leaves, every later dot slides to someone else's spot (people appear to teleport). */
+  id?: number
 }
 export interface FloorView {
   dots: Dot[]
@@ -44,6 +47,7 @@ export const DOT_COLOR: Record<DotKind, string> = {
 
 export function viewFromFrame(f: Frame, heat = false): FloorView {
   const dots: Dot[] = f.people.map((p) => ({
+    id: p.id,
     x: p.x,
     y: p.y,
     k: p.state === 'queuing' ? 'waiting' : p.kind,
@@ -266,7 +270,7 @@ export function FloorPlan({ space, view, className }: { space: Space; view: Floo
         {view.dots.map((d, i) => {
           const ring = d.k === 'waiting' && passage && pointInPoly([d.x, d.y], passage.poly)
           return (
-            <g key={i} style={view.smooth ? { transform: `translate(${d.x}px, ${d.y}px)`, transition: 'transform 280ms linear' } : undefined} transform={view.smooth ? undefined : `translate(${d.x} ${d.y})`}>
+            <g key={d.id ?? `i${i}`} style={view.smooth ? { transform: `translate(${d.x}px, ${d.y}px)`, transition: 'transform 280ms linear' } : undefined} transform={view.smooth ? undefined : `translate(${d.x} ${d.y})`}>
               {d.k === 'staff' ? <rect x={-0.26} y={-0.26} width={0.52} height={0.52} rx={0.1} fill={DOT_COLOR.staff} stroke={C.bg} strokeWidth={0.05} /> : <circle r={0.3} fill={DOT_COLOR[d.k]} stroke={d.serving ? C.blue : C.bg} strokeWidth={d.serving ? 0.1 : 0.05} />}
               {ring && <circle r={0.46} fill="none" stroke={C.red} strokeWidth={0.1} />}
             </g>
