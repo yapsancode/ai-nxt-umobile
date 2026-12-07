@@ -3,6 +3,7 @@ import { api } from '../api/client'
 import type { Frame, HistoryEvent, Recommendation, Task, WhatIf, WhatIfOption } from '../api/types'
 import { Icon } from '../components/Icon'
 import { FloorPlan, Legend, viewFromFrame } from '../components/FloorPlan'
+import { Floor3D } from '../components/Floor3D'
 import { LevelChip, bannerOf, planErrorText } from '../components/Owner'
 import { AlertCard, DataKept, ForecastLine, Measures, RecordsTable, Trend } from '../components/Widgets'
 import { ACTION_LABEL, LEVEL_TONE, levelOf, minutes, mmss, owner, useApp, waitWords } from '../util'
@@ -275,7 +276,7 @@ export function Now() {
           {space?.assumed_dimensions && <span className="hint">Floor size assumed: {space.width_m} × {space.depth_m} m</span>}
         </div>
         <div className="plan-wrap">
-          {space ? <FloorPlan space={space} view={viewFromFrame(frame)} /> : <div className="empty">Loading floor plan</div>}
+          {space ? <Floor3D space={space} view={viewFromFrame(frame)} density={frame.passage.density} /> : <div className="empty">Loading floor plan</div>}
           {frame.scenario && <span className="plan-badge pill amber">SCENARIO</span>}
         </div>
         <Legend />

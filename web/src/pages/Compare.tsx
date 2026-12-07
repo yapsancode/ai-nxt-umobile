@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PlanRun, PlanSample, Space } from '../api/types'
 import { Icon } from '../components/Icon'
+import { Floor3D } from '../components/Floor3D'
 import { FloorPlan, Legend, dotsFromSample, type Dot, type FloorView } from '../components/FloorPlan'
 import { LevelChip } from '../components/Owner'
 import { Timeline } from '../components/Timeline'
@@ -70,8 +71,20 @@ function useInterp(run: PlanRun) {
   }
 }
 
+/** Two WebGL canvases are only worth it on a wide window; narrower windows keep the flat SVG plan. */
+function useWide() {
+  const [w, setW] = useState(() => window.innerWidth >= 1100)
+  useEffect(() => {
+    const f = () => setW(window.innerWidth >= 1100)
+    window.addEventListener('resize', f)
+    return () => window.removeEventListener('resize', f)
+  }, [])
+  return w
+}
+
 function Side({ title, run, space, pos, toast, tone }: { title: string; run: PlanRun; space: Space; pos: number; toast: string | null; tone: 'grey' | 'blue' }) {
   const interp = useInterp(run)
+  const wide = useWide()
   const i = Math.max(0, Math.min(run.samples.length - 1, Math.floor(pos)))
   const s = run.samples[i]
   const view: FloorView = useMemo(
@@ -83,7 +96,7 @@ function Side({ title, run, space, pos, toast, tone }: { title: string; run: Pla
     <section className={`card side ${tone}`}>
       <h2>{title}</h2>
       <div className="plan-wrap">
-        <FloorPlan space={space} view={view} />
+        {wide ? <Floor3D space={space} view={view} density={s.walkway} smooth={false} /> : <FloorPlan space={space} view={view} />}
         {toast && <div className="toast" role="status"><Icon name="check" size={16} />{toast}</div>}
       </div>
       <div className="counters">

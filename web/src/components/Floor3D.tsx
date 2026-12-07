@@ -1,0 +1,290 @@
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Canvas } from '@react-three/fiber'
+import type { Level, Space } from '../api/types'
+import { pointInPoly } from '../util'
+import { FloorPlan, type Dot, type FloorView } from './FloorPlan'
+import { Scene } from './floor3d/Scene'
+import { ISO_AZ, ISO_EL, bboxOf, newCtl, type Ctl, type LabelDef, type Rect } from './floor3d/shared'
+
+// ---------------------------------------------------------------- 3D / Plan choice, remembered and shared between views
+
+const KEY = 'flowline.floor.view'
+type Mode = '3d' | 'plan'
+const subs = new Set<() => void>()
+const readMode = (): Mode => {
+  try {
+    return localStorage.getItem(KEY) === 'plan' ? 'plan' : '3d'
+  } catch {
+    return '3d'
+  }
+}
+export function useViewMode(): [Mode, (m: Mode) => void] {
+  const [m, setM] = useState<Mode>(readMode)
+  useEffect(() => {
+    const f = () => setM(readMode())
+    subs.add(f)
+    return () => void subs.delete(f)
+  }, [])
+  const set = useCallback((v: Mode) => {
+    try {
+      localStorage.setItem(KEY, v)
+    } catch {
+      /* private mode: keep going */
+    }
+    subs.forEach((f) => f())
+  }, [])
+  return [m, set]
+}
+
+// ---------------------------------------------------------------- capability + failure fallback to the SVG plan
+
+let gpuOk: boolean | null = null
+function canRender3D(): boolean {
+  if (gpuOk !== null) return gpuOk
+  try {
+    const c = document.createElement('canvas')
+    gpuOk = !!(c.getContext('webgl2') || (navigator as Navigator & { gpu?: unknown }).gpu)
+  } catch {
+    gpuOk = false
+  }
+  return gpuOk
+}
+
+class Boundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  componentDidCatch(err: unknown) {
+    console.warn('3D view failed, showing the flat plan instead', err)
+  }
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children
+  }
+}
+
+// ---------------------------------------------------------------- labels
+
+const LEVEL_WORD: Record<Level, string> = { clear: 'clear', busy: 'busy', crowded: 'crowded', blocked: 'blocked' }
+const centroid = (poly: [number, number][]) => {
+  const b = bboxOf(poly)
+  return { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }
+}
+
+export interface Floor3DProps {
+  space: Space
+  view: FloorView
+  /** people per m² on the walkway, for the live badge */
+  density?: number
+  /** override view.dots (e.g. Compare's replay dots, which have no ids) */
+  dots?: Dot[]
+  /** override view.smooth: tween between frames by id (live stream) instead of placing directly (replay) */
+  smooth?: boolean
+  className?: string
+}
+
+export function Floor3D(props: Floor3DProps) {
+  const { space, view } = props
+  const flat = <FloorPlan space={space} view={{ ...view, dots: props.dots ?? view.dots, smooth: props.smooth ?? view.smooth }} className={props.className} />
+  if (!canRender3D()) return flat
+  return (
+    <Boundary fallback={flat}>
+      <Floor3DInner {...props} />
+    </Boundary>
+  )
+}
+
+function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp, className }: Floor3DProps) {
+  const dots = dotsProp ?? view.dots
+  const smooth = smoothProp ?? view.smooth ?? false
+  const [mode, setMode] = useViewMode()
+  const ctl = useRef<Ctl>(null as unknown as Ctl)
+  if (!ctl.current) ctl.current = newCtl(mode)
+  ctl.current.mode = mode
+
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const defsRef = useRef<LabelDef[]>([])
+  const [visible, setVisible] = useState(true)
+  const [renderer, setRenderer] = useState('')
+
+  // only animate while on screen and the tab is visible
+  useEffect(() => {
+    const el = rootRef.current
+    if (!el) return
+    let inView = true
+    const apply = () => setVisible(inView && !document.hidden)
+    const io = new IntersectionObserver((e) => {
+      inView = e[0]?.isIntersecting ?? true
+      apply()
+    })
+    io.observe(el)
+    document.addEventListener('visibilitychange', apply)
+    return () => {
+      io.disconnect()
+      document.removeEventListener('visibilitychange', apply)
+    }
+  }, [])
+
+  // pointer input: orbit (3D) or pan (Plan), wheel zoom
+  useEffect(() => {
+    const el = rootRef.current
+    if (!el) return
+    const c = ctl.current
+    let drag: { x: number; y: number } | null = null
+    const down = (e: PointerEvent) => {
+      if ((e.target as HTMLElement).closest('.f3d-ui')) return
+      drag = { x: e.clientX, y: e.clientY }
+      el.setPointerCapture(e.pointerId)
+      el.classList.add('drag')
+    }
+    const move = (e: PointerEvent) => {
+      if (!drag) return
+      const dx = e.clientX - drag.x
+      const dy = e.clientY - drag.y
+      drag = { x: e.clientX, y: e.clientY }
+      if (c.mode === '3d') {
+        c.az -= dx * 0.008
+        c.el = Math.min((82 * Math.PI) / 180, Math.max((12 * Math.PI) / 180, c.el + dy * 0.006))
+      } else {
+        const zoom = Math.max(1, (el.clientWidth * 0.9) / (space.width_m * 1.15)) * c.cuzp
+        c.panx = Math.min(space.width_m / 2, Math.max(-space.width_m / 2, c.panx - dx / zoom))
+        c.panz = Math.min(space.depth_m / 2, Math.max(-space.depth_m / 2, c.panz - dy / zoom))
+      }
+    }
+    const up = (e: PointerEvent) => {
+      drag = null
+      el.classList.remove('drag')
+      if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId)
+    }
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const f = Math.exp(-e.deltaY * 0.0012)
+      if (c.mode === '3d') c.uz = Math.min(3, Math.max(0.6, c.uz * f))
+      else c.uzp = Math.min(4, Math.max(0.8, c.uzp * f))
+    }
+    el.addEventListener('pointerdown', down)
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerup', up)
+    el.addEventListener('pointercancel', up)
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => {
+      el.removeEventListener('pointerdown', down)
+      el.removeEventListener('pointermove', move)
+      el.removeEventListener('pointerup', up)
+      el.removeEventListener('pointercancel', up)
+      el.removeEventListener('wheel', wheel)
+    }
+  }, [space])
+
+  const reset = () => {
+    const c = ctl.current
+    c.az = ISO_AZ
+    c.el = ISO_EL
+    c.uz = 1
+  }
+  const resetPlan = () => {
+    const c = ctl.current
+    c.uzp = 1
+    c.panx = c.panz = 0
+  }
+
+  // where people in the line stand inside the passage (red hatching)
+  const passage = useMemo(() => space.zones.find((z) => z.kind === 'passage'), [space])
+  const spill = useMemo(() => (passage ? dots.filter((d) => d.k === 'waiting' && pointInPoly([d.x, d.y], passage.poly)) : []), [dots, passage])
+  const hatch: Rect | null = useMemo(() => {
+    if (!passage || spill.length === 0) return null
+    const pb = bboxOf(passage.poly)
+    const xs = spill.map((d) => d.x)
+    const ys = spill.map((d) => d.y)
+    return {
+      x0: Math.max(pb.x0, Math.min(...xs) - 0.7),
+      x1: Math.min(pb.x1, Math.max(...xs) + 0.7),
+      y0: Math.max(pb.y0, Math.min(...ys) - 0.7),
+      y1: Math.min(pb.y1, Math.max(...ys) + 0.7),
+    }
+  }, [passage, spill])
+
+  // label anchors (plan metres)
+  const defs = useMemo(() => {
+    const out: LabelDef[] = []
+    const entry = space.zones.find((z) => z.kind === 'entry')
+    const queues = space.zones.filter((z) => z.kind === 'queue')
+    const lw = LEVEL_WORD[view.walkway]
+    const worst = view.walkway === 'crowded' || view.walkway === 'blocked'
+    if (passage) {
+      const pb = bboxOf(passage.poly)
+      const sx = hatch ? (hatch.x0 + hatch.x1) / 2 : (pb.x0 + pb.x1) / 2
+      out.push({
+        id: 'walkway-live',
+        text: `Walkway ${lw}${density !== undefined ? ` · ${density.toFixed(2)} p/m²` : ''}`,
+        x: sx,
+        y: pb.y1 - 0.4,
+        tone: worst ? 'red' : view.walkway === 'busy' ? 'amber' : 'blue',
+        pref: [1, 1],
+        prio: 0,
+        visible: true,
+      })
+      out.push({ id: 'walkway', text: '03 Walkway', x: pb.x0 + 3, y: (pb.y0 + pb.y1) / 2, tone: 'blue', pref: [-1, 1], prio: 3, visible: true })
+    }
+    if (entry) {
+      const eb = bboxOf(entry.poly)
+      out.push({ id: 'entry', text: view.entrance === 'clear' ? '01 Entry' : `01 Entry · ${LEVEL_WORD[view.entrance]}`, x: (eb.x0 + eb.x1) / 2, y: eb.y1 - 0.3, tone: view.entrance === 'clear' ? 'blue' : view.entrance === 'blocked' ? 'red' : 'amber', pref: [-1, -1], prio: 1, visible: true })
+    }
+    queues.forEach((q, i) => {
+      const c = centroid(q.poly)
+      const waiting = dots.filter((d) => d.k === 'waiting' && pointInPoly([d.x, d.y], q.poly)).length
+      out.push({
+        id: `line${i}`,
+        text: `0${i === 0 ? 2 : 4} Line · Till ${i + 1}`,
+        x: c.x,
+        y: c.y,
+        tone: 'blue',
+        pref: i === 0 ? [1, -1] : [-1, -1],
+        prio: 2 + i * 2,
+        visible: i === 0 || view.lanesOpen > 1 || waiting > 0,
+      })
+    })
+    return out
+  }, [space, passage, hatch, view.walkway, view.entrance, view.lanesOpen, density, dots])
+  defsRef.current = defs
+
+  const setM = (m: Mode) => {
+    if (m === mode) return
+    setMode(m)
+  }
+
+  return (
+    <div ref={rootRef} className={`f3d ${className ?? ''}`} data-renderer={renderer} data-mode={mode} role="img" aria-label={`3D floor view of ${space.name}`}>
+      <Canvas
+        orthographic
+        frameloop={visible ? 'always' : 'never'}
+        dpr={[1, 2]}
+        camera={{ position: [-30, 40, 40], zoom: 20, near: 1, far: 300 }}
+        onCreated={(s) => {
+          const r = s.renderer as unknown as { backend?: { isWebGPUBackend?: boolean; isWebGLBackend?: boolean } }
+          setRenderer(r.backend?.isWebGPUBackend ? 'webgpu' : r.backend?.isWebGLBackend ? 'webgl2 (WebGPURenderer fallback backend)' : 'unknown')
+        }}
+      >
+        <Scene space={space} ctl={ctl.current} dots={dots} smooth={smooth} walkway={view.walkway} entrance={view.entrance} lanesOpen={view.lanesOpen} hatch={hatch} defsRef={defsRef} rootRef={rootRef} />
+      </Canvas>
+
+      <div className="f3d-labels" aria-hidden="true">
+        {defs.map((d) => (
+          <div key={d.id} className={`lbl ${d.tone}`} data-lbl={d.id} style={{ opacity: 0 }}>
+            <i className="lbl-dot" />
+            <i className="lbl-line" />
+            <span className="lbl-tag">{d.text}</span>
+          </div>
+        ))}
+      </div>
+
+      <div className="f3d-ui" data-block>
+        <div className="f3d-seg" role="group" aria-label="View">
+          <button type="button" className={mode === '3d' ? 'on' : ''} onClick={() => setM('3d')}>3D</button>
+          <button type="button" className={mode === 'plan' ? 'on' : ''} onClick={() => setM('plan')}>Plan</button>
+        </div>
+        <button type="button" className="f3d-reset" onClick={mode === '3d' ? reset : resetPlan} title="Reset view">Reset view</button>
+      </div>
+    </div>
+  )
+}

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type ScenarioPatch } from '../api/client'
 import type { Preset, ScenarioControls, ScenarioEvent } from '../api/types'
-import { FloorPlan, Legend, viewFromFrame } from '../components/FloorPlan'
+import { Legend, viewFromFrame } from '../components/FloorPlan'
+import { Floor3D } from '../components/Floor3D'
 import { LevelChip } from '../components/Owner'
 import { levelOf, useApp } from '../util'
 
@@ -169,7 +170,7 @@ export function Practice() {
         <div className="practice-left">
           <section className="card plan-card">
             <div className="plan-wrap">
-              {space && frame ? <FloorPlan space={space} view={viewFromFrame(frame)} /> : <div className="empty">{online ? 'Loading floor plan' : 'Waiting for server'}</div>}
+              {space && frame ? <Floor3D space={space} view={viewFromFrame(frame)} density={frame.passage.density} /> : <div className="empty">{online ? 'Loading floor plan' : 'Waiting for server'}</div>}
               {frame?.scenario && <span className="plan-badge pill amber">SCENARIO</span>}
             </div>
             <Legend />
