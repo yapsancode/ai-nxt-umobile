@@ -14,7 +14,8 @@ export interface Space {
   openings: { kind: 'door' | 'window'; a: Pt; b: Pt; label?: string }[]
   fixtures: { id: string; kind: 'shelf' | 'table' | 'counter' | 'store' | 'barrier'; label: string; poly: Pt[] }[]
   zones: { id: string; kind: 'entry' | 'queue' | 'passage' | 'service' | 'open'; label: string; poly: Pt[] }[]
-  service_points: { id: string; label: string; lanes: { id: string; pos: Pt }[] }[]
+  /** Checkouts: each lane is one checkout ("Checkout 1"); pos = where the customer stands to pay. */
+  service_points: { id: string; label: string; lanes: { id: string; pos: Pt; kind?: CheckoutKind; label?: string }[] }[]
   cameras: { id: string; pos: Pt; dir_deg: number; fov_deg: number; range_m: number }[]
 }
 
@@ -119,8 +120,8 @@ export interface Frame {
   people: Person[]
   site_id: string // which built-in site is running
   lanes_open: number
-  /** One entry per till (staffed or self-checkout); the count is not always 2. */
-  lanes: { kind: 'staffed' | 'self_checkout'; open: boolean; queue: number; serving: boolean; busy: boolean }[]
+  /** One entry per checkout (staffed or self-checkout); the count is not always 2. */
+  lanes: { id: string; label: string; kind: CheckoutKind; open: boolean; queue: number; serving: boolean; busy: boolean; service_s: number }[]
   barrier: 'straight' | 'folded'
   reroute: boolean
   records: ZoneRecord[]
@@ -151,7 +152,30 @@ export interface ScenarioControls {
   speed: number // 1, 2, 5
   paused: boolean
   seed: number
+  /** Every checkout on the floor, in display order (staffed first, then self-checkouts). */
+  checkouts: CheckoutState[]
 }
+
+export type CheckoutKind = 'staffed' | 'self_checkout'
+
+/** One checkout as the owner sees it. service_s = average seconds per customer at this checkout. */
+export interface CheckoutState {
+  id: string
+  label: string // "Checkout 1", "Self-checkout 2"
+  kind: CheckoutKind
+  open: boolean // self-checkouts are always open
+  service_s: number
+}
+
+/** POST /api/scenario may carry `checkouts`: change some checkouts by id (fields left out stay as they are). */
+export interface CheckoutPatch {
+  id: string
+  open?: boolean
+  service_s?: number
+}
+
+/** How the line is laid out. 'shared' = one snake line feeding every open checkout (sites with 3+ checkouts). */
+export type LineMode = 'normal' | 'folded' | 'into_aisle' | 'shared'
 
 export type Preset = 'observe' | 'spot' | 'respond'
 export type ScenarioEvent = 'rush' | 'stationary_group' | 'camera_drop' | 'staff_break'
@@ -164,9 +188,21 @@ export interface SiteInfo {
   name: string
   width_m: number
   depth_m: number
-  tills: number // staffed tills available
+  tills: number // staffed checkouts available
   self_checkouts: number
   active: boolean
+  /** Made in the floor-plan editor (can be edited and deleted); built-in sites are templates. */
+  custom: boolean
+}
+
+/** POST /api/spaces/check and the `check` field of a refused save. Messages are plain owner words. */
+export interface SpaceCheck {
+  ok: boolean // no errors: the simulator can run this floor plan
+  errors: string[] // must fix, e.g. "Add a walkway: mark where people walk past the checkouts."
+  warnings: string[] // may run but looks odd, e.g. "Checkout 3 is 0.2 m from a shelf."
+  checkouts: number // staffed
+  self_checkouts: number
+  lines: number // queue lines the simulator will form
 }
 
 export interface WhatIfOption {
@@ -273,6 +309,16 @@ Endpoints (all JSON; dev server proxies /api to http://localhost:8080):
   POST /api/settings/test                 → SettingsTest
   GET  /api/data-kept                     → DataKept
   POST /api/plan      PlanRequest         → PlanResult      (~1-3 s; runs several futures side by side)
+  GET  /api/sites                         → SiteInfo[]      (built-in + custom floor plans)
+  POST /api/site      { id }              → SiteInfo        (switch the live floor to this plan)
+  GET  /api/sites/{id}/space              → Space           (any site, e.g. to open it in the editor)
+  POST /api/spaces/check  Space           → SpaceCheck      (validate only, nothing saved)
+  POST /api/spaces        Space           → SiteInfo        (save a custom plan: create, or update when the id
+                                             is an existing custom id; a built-in or empty id gets a new
+                                             "custom-<n>" id. 400 { error, check: SpaceCheck } when check fails)
+  DELETE /api/spaces/{id}                 → { ok: true }    (custom only; 400 for the active site or a built-in)
+  Custom plans are saved on the server in data/spaces/<id>.json and loaded at start. Spaces routes: manager only.
+  POST /api/scenario also takes `checkouts: CheckoutPatch[]` and `line: LineMode`; GET returns `checkouts`.
 
 Rooms and roles (when the server has FLOWLINE_ROOM, or FLOWLINE_PUBLIC=1 which makes a random code):
   GET  /api/health                        → Health          (public; CORS *)
@@ -314,6 +360,47 @@ export interface PlanRequest {
   action_at_s?: number
   /** from 'live': take a new frozen copy of the live floor (otherwise reuse the last copy) */
   recopy?: boolean
+
+  // ---- Control panel mode. When `checkouts` or `line` is present the request is in panel mode:
+  // ---- `situation`, `crowd_pct`, `lanes` and `action` are ignored, and two futures run with the
+  // ---- same customers and the same random numbers: "Do nothing" (the floor as copied/started)
+  // ---- and "Your change" (the checkouts and line below). `others` still holds the stock responses.
+  /** Customers heading to the checkouts per minute (absolute). Default: as copied (live) or the site default. */
+  customers_per_min?: number
+  /** People walking through the walkway per minute. Default: as copied or the site default. */
+  passers_per_min?: number
+  /** Things that happen during the run, both futures. */
+  events?: PlanEvent[]
+  /** The owner's change: the wanted state of each listed checkout from `at_s` (default 0 = right away).
+   *  `service_s` is how fast that checkout serves and applies to BOTH futures (a condition, not a change). */
+  checkouts?: CheckoutPlan[]
+  /** Line layout in "Your change" from `line_at_s` (default 0). "Do nothing" keeps the copied layout. */
+  line?: LineMode
+  line_at_s?: number
+}
+
+export type PlanEventKind = 'tour_group' | 'lunch_rush' | 'cashier_break' | 'group_in_walkway'
+/** tour_group: ~25 extra customers over 2 min. lunch_rush: arrivals ramp to double over 5 min and stay.
+ *  cashier_break: the first open staffed checkout closes for 2 min. group_in_walkway: 6 people stand in the walkway 90 s. */
+export interface PlanEvent {
+  kind: PlanEventKind
+  at_s: number
+}
+
+export interface CheckoutPlan {
+  id: string
+  open: boolean
+  service_s?: number
+  at_s?: number
+}
+
+/** The starting point of a plan, so the control panel can show "now" values and reset to them. */
+export interface PlanStart {
+  clock: string
+  customers_per_min: number
+  passers_per_min: number
+  checkouts: CheckoutState[]
+  line: LineMode
 }
 
 /** people: [x, y, code] with code 0 shopper, 1 passer-by, 2 staff, 3 group, 4 waiting in line. */
@@ -355,6 +442,8 @@ export interface PlanResult {
   baseline: PlanRun // do nothing
   suggested: PlanRun // the best response, taken when Flowline would raise it
   others: { action: WhatIfId; label: string; summary: PlanSummary }[] // the remaining responses
-  verdict: string // one plain sentence: "Opening lane 2 at 12:04 keeps the walkway clear: blocked 9 min → 1 min; waits 4:10 → 1:20."
+  verdict: string // one plain sentence: "Opening checkout 2 at 12:04 keeps the walkway clear: blocked 9 min → 1 min; waits 4:10 → 1:20."
   computed_ms: number
+  /** Always present: the state the plan started from (copied live floor or fresh site). */
+  start: PlanStart
 }

@@ -17,9 +17,12 @@ import type {
   SettingsTest,
   SiteInfo,
   Space,
+  SpaceCheck,
   Task,
   WhatIf,
   WhatIfId,
+  CheckoutPatch,
+  LineMode,
 } from './types'
 import { loadEngine, type LocalEngine } from '../engine/local'
 
@@ -136,7 +139,14 @@ async function planWithRetry(r: PlanRequest): Promise<PlanResult> {
   }
 }
 
-export type ScenarioPatch = Partial<ScenarioControls> & { preset?: Preset; event?: ScenarioEvent; reset?: boolean }
+export type ScenarioPatch = Partial<Omit<ScenarioControls, 'checkouts'>> & {
+  preset?: Preset
+  event?: ScenarioEvent
+  reset?: boolean
+  /** Change some checkouts by id: open/close, seconds per customer. */
+  checkouts?: CheckoutPatch[]
+  line?: LineMode
+}
 export type SettingsPatch = Partial<Settings> & { api_key?: string }
 
 const SOLO_ME: Me = { name: 'You', role: 'manager', room: null }
@@ -146,6 +156,14 @@ export const api = {
   space: () => (local ? viaLocal((e) => e.space()) : http<Space>('/api/space')),
   sites: () => (local ? viaLocal((e) => e.sites()) : http<SiteInfo[]>('/api/sites')),
   setSite: (id: string) => (local ? viaLocal((e) => e.setSite(id)) : http<SiteInfo>('/api/site', 'POST', { id })),
+  /** Any site's floor plan (built-in or custom), e.g. to open it in the editor. */
+  siteSpace: (id: string) => (local ? viaLocal((e) => e.siteSpace(id)) : http<Space>(`/api/sites/${encodeURIComponent(id)}/space`)),
+  /** Validate a floor plan without saving it. */
+  checkSpace: (s: Space) => (local ? viaLocal((e) => e.checkSpace(s)) : http<SpaceCheck>('/api/spaces/check', 'POST', s)),
+  /** Save a custom floor plan (new id when `s.id` is empty or built-in). Fails (400) when the check fails. */
+  saveSpace: (s: Space) => (local ? viaLocal((e) => e.saveSpace(s)) : http<SiteInfo>('/api/spaces', 'POST', s)),
+  deleteSpace: (id: string) =>
+    local ? viaLocal((e) => e.deleteSpace(id)) : http<{ ok: boolean }>(`/api/spaces/${encodeURIComponent(id)}`, 'DELETE'),
   scenario: () => (local ? viaLocal((e) => e.scenario()) : http<ScenarioControls>('/api/scenario')),
   setScenario: (p: ScenarioPatch) =>
     local ? viaLocal((e) => e.setScenario(p as Parameters<LocalEngine['setScenario']>[0])) : http<ScenarioControls>('/api/scenario', 'POST', p),
