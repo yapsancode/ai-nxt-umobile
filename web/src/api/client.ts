@@ -20,6 +20,44 @@ import type {
   WhatIf,
   WhatIfId,
 } from './types'
+import { loadEngine, startLoop, type LocalEngine } from '../engine/local'
+
+// ---------------------------------------------------------------------------------------------
+// Backend: a Flowline server (shared floor, multiplayer) when this page is served by one, else the
+// in-browser engine (solo; e.g. the static copy at tuandev.app/flowline/). Decided once at start.
+// ---------------------------------------------------------------------------------------------
+
+let local: LocalEngine | null = null
+export const isSolo = () => local !== null
+
+/** Pick the backend before the app renders. `?solo` forces solo mode (testing). */
+export async function initBackend(): Promise<'server' | 'solo'> {
+  const force = new URLSearchParams(window.location.search).has('solo')
+  if (!force) {
+    try {
+      const ctl = new AbortController()
+      const t = window.setTimeout(() => ctl.abort(), 3000)
+      const r = await fetch('/api/health', { cache: 'no-store', signal: ctl.signal })
+      window.clearTimeout(t)
+      if (r.ok && ((await r.json()) as Health).ok) return 'server'
+    } catch {
+      /* no server here: fall through to solo */
+    }
+  }
+  local = await loadEngine(42)
+  return 'solo'
+}
+
+/** Run an engine call as a promise; engine errors carry the same text the server would send. */
+function viaLocal<T>(f: (e: LocalEngine) => T): Promise<T> {
+  try {
+    return Promise.resolve(f(local!))
+  } catch (e) {
+    return Promise.reject(new ApiError(400, e instanceof Error ? e.message : String(e)))
+  }
+}
+
+const needsServer = (what: string) => Promise.reject(new ApiError(503, `${what} is available in the live session`))
 
 /** An API failure with its HTTP status, so pages can react to 401/403/429. */
 export class ApiError extends Error {
@@ -102,26 +140,46 @@ async function planWithRetry(r: PlanRequest): Promise<PlanResult> {
 export type ScenarioPatch = Partial<ScenarioControls> & { preset?: Preset; event?: ScenarioEvent; reset?: boolean }
 export type SettingsPatch = Partial<Settings> & { api_key?: string }
 
+const SOLO_ME: Me = { name: 'You', role: 'manager', room: null }
+const started = new Date().toISOString()
+
 export const api = {
-  space: () => http<Space>('/api/space'),
-  scenario: () => http<ScenarioControls>('/api/scenario'),
-  setScenario: (p: ScenarioPatch) => http<ScenarioControls>('/api/scenario', 'POST', p),
-  whatif: () => http<WhatIf>('/api/whatif'),
-  recommend: () => http<Recommendation>('/api/recommend', 'POST', {}),
-  dispatch: (action: WhatIfId) => http<Task>('/api/dispatch', 'POST', { action }),
-  taskAct: (id: number, act: 'ack' | 'done' | 'decline') => http<Task>(`/api/tasks/${id}/${act}`, 'POST', {}),
-  tasks: () => http<Task[]>('/api/tasks'),
-  history: () => http<HistoryEvent[]>('/api/history'),
-  evaluation: () => http<Evaluation>('/api/evaluation'),
-  settings: () => http<Settings>('/api/settings'),
-  saveSettings: (p: SettingsPatch) => http<Settings>('/api/settings', 'POST', p),
-  testSettings: () => http<SettingsTest>('/api/settings/test', 'POST', {}),
-  plan: (r: PlanRequest) => planWithRetry(r),
-  health: () => http<Health>('/api/health'),
-  me: () => http<Me>('/api/me'),
-  join: (code: string, name: string, role: Role) => http<Me>('/api/join', 'POST', { code, name, role }),
-  leave: () => http<{ ok: boolean }>('/api/leave', 'POST', {}),
-  dataKept: () => http<DataKept>('/api/data-kept'),
+  space: () => (local ? viaLocal((e) => e.space()) : http<Space>('/api/space')),
+  scenario: () => (local ? viaLocal((e) => e.scenario()) : http<ScenarioControls>('/api/scenario')),
+  setScenario: (p: ScenarioPatch) =>
+    local ? viaLocal((e) => e.setScenario(p as Parameters<LocalEngine['setScenario']>[0])) : http<ScenarioControls>('/api/scenario', 'POST', p),
+  whatif: () => (local ? viaLocal((e) => e.whatif()) : http<WhatIf>('/api/whatif')),
+  recommend: () => (local ? needsServer('AI advice') : http<Recommendation>('/api/recommend', 'POST', {})),
+  dispatch: (action: WhatIfId) => (local ? viaLocal((e) => e.dispatch(action)) : http<Task>('/api/dispatch', 'POST', { action })),
+  taskAct: (id: number, act: 'ack' | 'done' | 'decline') =>
+    local ? viaLocal((e) => e.taskAct(id, act)) : http<Task>(`/api/tasks/${id}/${act}`, 'POST', {}),
+  tasks: () => (local ? viaLocal((e) => e.tasks()) : http<Task[]>('/api/tasks')),
+  history: () => (local ? viaLocal((e) => e.history()) : http<HistoryEvent[]>('/api/history')),
+  evaluation: () => (local ? needsServer('Results') : http<Evaluation>('/api/evaluation')),
+  settings: () => (local ? needsServer('Settings') : http<Settings>('/api/settings')),
+  saveSettings: (p: SettingsPatch) => (local ? needsServer('Settings') : http<Settings>('/api/settings', 'POST', p)),
+  testSettings: () => (local ? needsServer('Settings') : http<SettingsTest>('/api/settings/test', 'POST', {})),
+  plan: (r: PlanRequest) => (local ? viaLocal((e) => e.plan(r) as PlanResult) : planWithRetry(r)),
+  health: () =>
+    local ? Promise.resolve<Health>({ ok: true, room_required: false, started_at: started, devices: 0 }) : http<Health>('/api/health'),
+  me: () => (local ? Promise.resolve(SOLO_ME) : http<Me>('/api/me')),
+  join: (code: string, name: string, role: Role) =>
+    local ? Promise.resolve(SOLO_ME) : http<Me>('/api/join', 'POST', { code, name, role }),
+  leave: () => (local ? Promise.resolve({ ok: true }) : http<{ ok: boolean }>('/api/leave', 'POST', {})),
+  dataKept: () => (local ? needsServer('Data kept') : http<DataKept>('/api/data-kept')),
+}
+
+/** Solo mode only: the host's live session, if one is running (read from live.json next to the page). */
+export async function findLiveSession(): Promise<string | null> {
+  try {
+    const live = (await (await fetch(`live.json?t=${Date.now()}`, { cache: 'no-store' })).json()) as { url?: string | null }
+    if (!live.url) return null
+    const base = live.url.replace(/\/$/, '')
+    const h = (await (await fetch(`${base}/api/health`, { cache: 'no-store' })).json()) as Health
+    return h.ok ? base : null
+  } catch {
+    return null
+  }
 }
 
 export interface StreamState {
@@ -136,6 +194,13 @@ export function useStream(): StreamState {
   const lastRef = useRef(0)
 
   useEffect(() => {
+    if (local) {
+      const loop = startLoop(local, (f) => {
+        setFrame(f)
+        setOnline(true)
+      })
+      return () => loop.stop()
+    }
     let es: EventSource | null = null
     let retry: number | undefined
     let dead = false

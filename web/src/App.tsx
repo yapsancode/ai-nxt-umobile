@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ApiError, UNAUTH_EVENT, api, useStream } from './api/client'
+import { ApiError, UNAUTH_EVENT, api, findLiveSession, isSolo, useStream } from './api/client'
 import type { Me, Space } from './api/types'
 import { DemoControls } from './components/DemoControls'
 import { Icon, type IconName } from './components/Icon'
@@ -28,6 +28,31 @@ function useHash(): string {
     return () => window.removeEventListener('hashchange', f)
   }, [])
   return h
+}
+
+/** Solo mode: the floor runs in this browser. Offers the host's live session when one is running. */
+function SoloBar() {
+  const [live, setLive] = useState<string | null>(null)
+  useEffect(() => {
+    let dead = false
+    const check = () => void findLiveSession().then((u) => !dead && setLive(u))
+    check()
+    const id = window.setInterval(check, 15000)
+    return () => {
+      dead = true
+      window.clearInterval(id)
+    }
+  }, [])
+  return (
+    <>
+      <Pill tone="neutral" title="No server: the simulation runs on this device. Nothing is shared or saved.">Solo · on this device</Pill>
+      {live && (
+        <a className="btn small primary" href={live} title="Join the shared session (manager tablet + staff phones)">
+          Live session running · Join
+        </a>
+      )}
+    </>
+  )
 }
 
 const OFFLINE = 'Demo offline · the host has stopped the session. Trying again every 5 s'
@@ -190,12 +215,12 @@ function ManagerApp({ me, leave }: { me: Me; leave: () => void }) {
               {frame.paused && <Pill tone="neutral">Paused</Pill>}
             </>
           )}
-          <PresenceBar me={me} devices={frame?.devices ?? []} onLeave={leave} />
+          {isSolo() ? <SoloBar /> : <PresenceBar me={me} devices={frame?.devices ?? []} onLeave={leave} />}
           <DemoControls />
         </header>
         <Offline shown={!online} />
         <nav className="nav" aria-label="More">
-          {NAV.map((n) => (
+          {NAV.filter((n) => !isSolo() || n.path === '/floor').map((n) => (
             <a key={n.path} href={`#${n.path}`} className={route.startsWith(n.path) ? 'on' : ''} title={n.label} aria-label={n.label}>
               <Icon name={n.icon} size={18} />
               <span>{n.label}</span>
