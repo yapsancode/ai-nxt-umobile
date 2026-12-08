@@ -6,6 +6,7 @@ import { ThemeToggle } from './components/ThemeToggle'
 import { Icon, type IconName } from './components/Icon'
 import { Join } from './components/Join'
 import { Logo } from './components/Logo'
+import { SitePicker } from './components/SitePicker'
 import { PresenceBar } from './components/Presence'
 import { Pill } from './components/Widgets'
 import { Evaluation } from './pages/Evaluation'
@@ -175,6 +176,13 @@ function ManagerApp({ me, leave }: { me: Me; leave: () => void }) {
     api.space().then(setSpace).catch(() => undefined)
   }, [online, space])
 
+  // a site switch resets the floor: re-read the space when the picker says so
+  useEffect(() => {
+    const f = () => void api.space().then(setSpace).catch(() => undefined)
+    window.addEventListener('flowline:site-changed', f)
+    return () => window.removeEventListener('flowline:site-changed', f)
+  }, [])
+
   // retired pages: plan ahead and compare now live inside Simulate; the practice floor became Demo controls
   useEffect(() => {
     if (route.startsWith('/plan') || route.startsWith('/compare')) window.location.replace('#/simulate')
@@ -206,7 +214,7 @@ function ManagerApp({ me, leave }: { me: Me; leave: () => void }) {
               Simulate
             </a>
           </nav>
-          <span className="space-name">{space?.name ?? '–'}</span>
+          <SitePicker />
           <span className="mono clock">{frame?.clock.slice(0, 5) ?? '--:--'}</span>
           <span className="spacer" />
           {frame && (

@@ -103,24 +103,27 @@ export function recordFor(space: Space | null, records: ZoneRecord[], kind: stri
 
 export const ACTION_LABEL: Record<string, string> = {
   do_nothing: 'Do nothing',
-  open_lane_2: 'Open till 2',
+  open_lane_2: 'Open another till',
   fold_line: 'Fold the line inside the barriers',
   reroute: 'Send the line into the shop aisle',
+  single_line: 'One shared line for all tills',
 }
 
 /** Short owner labels for buttons. */
 export const SHORT_LABEL: Record<string, string> = {
   do_nothing: 'Do nothing',
-  open_lane_2: 'Open till 2',
+  open_lane_2: 'Open another till',
   fold_line: 'Fold the line',
   reroute: 'Line into aisle',
+  single_line: 'One shared line',
 }
 
 export const ACTION_DONE: Record<string, string> = {
   do_nothing: 'Nothing changed',
-  open_lane_2: 'Till 2 opened',
+  open_lane_2: 'Another till opened',
   fold_line: 'Line folded inside the barriers',
   reroute: 'Line sent into the shop aisle',
+  single_line: 'One shared line started',
 }
 
 /** Owner words for server text: lane -> till, passage -> walkway, queue -> line. */

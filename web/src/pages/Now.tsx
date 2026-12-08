@@ -290,7 +290,7 @@ export function Now() {
                   <div className="seg">
                     {others.map((o) => (
                       <button key={o.id} type="button" disabled={busy !== null || active(o.id)} onClick={() => dispatch(o.id)} title={`Send: ${ACTION_LABEL[o.id] ?? owner(o.label)}`}>
-                        {o.id === 'fold_line' ? 'Fold line' : o.id === 'reroute' ? 'Into aisle' : o.id === 'open_lane_2' ? 'Till 2' : owner(o.label)} · {minutes(o.blocked_s / 60)}
+                        {o.id === 'fold_line' ? 'Fold line' : o.id === 'reroute' ? 'Into aisle' : o.id === 'open_lane_2' ? 'Another till' : o.id === 'single_line' ? 'Shared line' : owner(o.label)} · {minutes(o.blocked_s / 60)}
                       </button>
                     ))}
                   </div>

@@ -6,7 +6,7 @@ import { Icon } from './Icon'
 const PRESETS: { v: Preset; t: string }[] = [
   { v: 'observe', t: 'Normal day' },
   { v: 'spot', t: 'Line starts to grow' },
-  { v: 'respond', t: 'Busy line, then till 2' },
+  { v: 'respond', t: 'Busy line, then another till' },
 ]
 
 const EVENTS: { e: ScenarioEvent; t: string }[] = [
@@ -95,6 +95,14 @@ export function DemoControls() {
           </div>
 
           <div className="demo-sec">
+            <div className="demo-row">
+              <span>Staffed tills open</span>
+              <div className="step">
+                <button type="button" aria-label="Close a till" disabled={!c || c.tills <= 1} onClick={() => c && send({ tills: c.tills - 1 })}>−</button>
+                <output>{c?.tills ?? '–'}</output>
+                <button type="button" aria-label="Open a till" disabled={!c} onClick={() => c && send({ tills: c.tills + 1 })}>+</button>
+              </div>
+            </div>
             <div className="demo-row">
               <span>Speed</span>
               <div className="seg" role="group" aria-label="Playback">
