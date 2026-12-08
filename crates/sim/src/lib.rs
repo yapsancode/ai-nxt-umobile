@@ -161,15 +161,21 @@ mod tests {
         s
     }
 
-    /// (worst passage density, worst entrance density) over the next `secs`.
-    fn worst_over(s: &mut Sim, secs: f64) -> (f64, f64) {
+    /// (worst passage density, worst entrance density, steps with the line in the passage)
+    /// over the next `secs`. Counting overlap over the window avoids depending on which side
+    /// of the passage boundary one agent sits at the final tick (libm differs by platform).
+    fn worst_over(s: &mut Sim, secs: f64) -> (f64, f64, usize) {
         let (mut p, mut e) = (0.0_f64, 0.0_f64);
+        let mut overlap_steps = 0;
         for _ in 0..(secs / DT) as usize {
             s.step(DT);
             p = p.max(s.passage_grade().density);
             e = e.max(s.entrance_grade().density);
+            if s.overlapping() {
+                overlap_steps += 1;
+            }
         }
-        (p, e)
+        (p, e, overlap_steps)
     }
 
     #[test]
@@ -192,7 +198,7 @@ mod tests {
             .filter(|p| p.kind == proto::PersonKind::Shopper)
             .count();
         assert!((40..=150).contains(&crowd), "{crowd} shoppers at the start");
-        let (p, _) = worst_over(&mut s, 300.0);
+        let (p, _, _) = worst_over(&mut s, 300.0);
         assert!(s.queue_len() < 12, "queue {}", s.queue_len());
         assert!(Los::from_density(p) <= Los::B, "walkway {p}");
         assert!(s.alert_level() <= AlertLevel::Watch);
@@ -254,7 +260,7 @@ mod tests {
         assert!(s.queue_len() >= 35, "queue {}", s.queue_len());
         assert!(s.overlapping(), "the line reaches the walkway");
         assert!(s.alert_level() >= AlertLevel::Alert, "alert {:?}", s.snapshot().alert);
-        let (p, e) = worst_over(&mut s, 180.0);
+        let (p, e, _) = worst_over(&mut s, 180.0);
         assert!(Los::from_density(p) >= Los::D, "walkway {p}");
         assert!(Los::from_density(e) >= Los::C, "entrance {e}");
     }
@@ -271,10 +277,10 @@ mod tests {
         run(&mut nothing, 420.0);
         run(&mut respond, 420.0);
         assert_eq!(respond.lanes_open(), 5);
-        let (pn, en) = worst_over(&mut nothing, 180.0);
-        let (pr, er) = worst_over(&mut respond, 180.0);
-        assert!(!respond.overlapping(), "the line leaves the walkway");
-        assert!(nothing.overlapping());
+        let (pn, en, on) = worst_over(&mut nothing, 180.0);
+        let (pr, er, or) = worst_over(&mut respond, 180.0);
+        assert!(on > 0, "setup: doing nothing still blocks the walkway");
+        assert!(or * 10 < on, "line still in the walkway: {or} vs {on} overlap steps");
         assert!(pr < pn, "walkway {pr} with five tills vs {pn} with three");
         assert!(Los::from_density(pr) < Los::D, "walkway {pr}");
         assert!(er < en && Los::from_density(er) < Los::D, "entrance {er} vs {en}");
