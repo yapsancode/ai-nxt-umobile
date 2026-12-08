@@ -253,6 +253,8 @@ export interface PlanRequest {
   /** The owner's own change, applied at action_at_s (default 0 = straight away). Omit to let Flowline choose. */
   action?: WhatIfId
   action_at_s?: number
+  /** from 'live': take a new frozen copy of the live floor (otherwise reuse the last copy) */
+  recopy?: boolean
 }
 
 /** people: [x, y, code] with code 0 shopper, 1 passer-by, 2 staff, 3 group, 4 waiting in line. */

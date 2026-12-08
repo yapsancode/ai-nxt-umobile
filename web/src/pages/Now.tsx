@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../api/client'
 import type { Frame, HistoryEvent, Level, Recommendation, Task, WhatIf, WhatIfOption } from '../api/types'
 import { Icon, type IconName } from '../components/Icon'
 import { FloorPlan, viewFromFrame } from '../components/FloorPlan'
 import { Floor3D } from '../components/Floor3D'
-import { planErrorText, standingInWalkway } from '../components/Owner'
+import { FloorLegend } from '../components/FloorLegend'
+import { standingInWalkway } from '../components/Owner'
 import { AlertCard, DataKept, ForecastLine, Measures, RecordsTable, Trend } from '../components/Widgets'
 import { ACTION_LABEL, LEVEL_TONE, LEVEL_WORD, levelOf, minutes, mmss, owner, useApp } from '../util'
 
@@ -133,7 +134,7 @@ function TaskRow({ t, nowS, onResend, busy }: { t: Task; nowS: number | null; on
 }
 
 export function Now() {
-  const { frame, space, online, setPlan } = useApp()
+  const { frame, space, online } = useApp()
   const level = frame?.alert.level ?? 'ok'
   const needsAction = level !== 'ok'
 
@@ -146,8 +147,6 @@ export function Now() {
   const [pop, setPop] = useState(false)
   const [details, setDetails] = useState(false)
   const [heat, setHeat] = useState(false)
-  const lanesRef = useRef(1)
-  lanesRef.current = frame?.lanes_open ?? 1
   const today = useToday(online, frame)
 
   useEffect(() => {
@@ -188,19 +187,6 @@ export function Now() {
       .catch((e: Error) => setWErr(e.message))
       .finally(() => setBusy(null))
   }, [])
-
-  const preview = () => {
-    setBusy('play')
-    setWErr(null)
-    api
-      .plan({ from: 'live', situation: 'as_now', crowd_pct: 0, lanes: lanesRef.current >= 2 ? 2 : 1, minutes: 15 })
-      .then((r) => {
-        setPlan(r)
-        window.location.hash = '#/compare'
-      })
-      .catch((e) => setWErr(planErrorText(e)))
-      .finally(() => setBusy(null))
-  }
 
   const askHy4 = () => {
     setPop(true)
@@ -256,10 +242,22 @@ export function Now() {
           <span>{strip}</span>
           {stale && <span className="muted">· some counts stale</span>}
         </div>
+        <FloorLegend />
+        <span className="feedlabel mono">Camera feed (simulated for the demo)</span>
         {space?.assumed_dimensions && <span className="assumed mono">Floor size assumed · {space.width_m} × {space.depth_m} m</span>}
       </section>
 
       <aside className="rpanel">
+        <section className="sec simcta">
+          <div>
+            <b>What if…?</b>
+            <div className="muted small">Copy this moment, try changes.</div>
+          </div>
+          <a className="btn primary" href="#/simulate">
+            <Icon name="play" size={14} />
+            Simulate from now
+          </a>
+        </section>
         <section className="sec">
           <h4>Zones</h4>
           <ZoneRow icon="till" name={`Line · ${tills}`} chip={lineLevel} extra={<Spark trend={frame.trend} />}>
@@ -291,10 +289,6 @@ export function Now() {
                 <button type="button" className="btn primary" disabled={busy !== null || active(best.id)} onClick={() => dispatch(best.id)}>
                   <Icon name="send" size={16} />
                   {active(best.id) ? 'Sent' : busy === best.id ? 'Sending…' : 'Send'}
-                </button>
-                <button type="button" className="btn" disabled={busy !== null} onClick={preview}>
-                  <Icon name="play" size={16} />
-                  {busy === 'play' ? 'Preparing…' : 'Preview'}
                 </button>
                 <button type="button" className="btn icon" onClick={askHy4} title="Ask HY4" aria-label="Ask HY4" aria-expanded={pop}>
                   <Icon name="spark" size={16} />

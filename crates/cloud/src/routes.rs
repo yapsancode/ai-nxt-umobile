@@ -179,11 +179,23 @@ async fn compute_whatif(s: &Shared) -> Result<(sim::Snapshot, WhatIf), ApiError>
 
 /// Owner planning: run the next N minutes with no action and with each response, side by side.
 /// CPU-bound (~0.2-3 s), so it runs on the blocking pool against a clone of the live floor.
-async fn post_plan(State(s): State<Shared>, Json(req): Json<sim::plan::PlanRequest>) -> ApiResult<Value> {
+/// With `from: live`, plans start from a frozen copy of the floor; `recopy: true` (or no copy yet)
+/// takes a fresh one. The response carries `copied_at`, the clock of that copy.
+async fn post_plan(State(s): State<Shared>, Json(body): Json<Value>) -> ApiResult<Value> {
+    let recopy = body.get("recopy").and_then(Value::as_bool).unwrap_or(false);
+    let req: sim::plan::PlanRequest =
+        serde_json::from_value(body).map_err(|e| bad(format!("bad plan request: {e}")))?;
     if !(5.0..=30.0).contains(&req.minutes) {
         return Err(bad("minutes must be between 5 and 30"));
     }
-    let live = s.lock().sim.clone();
+    let live = {
+        let mut inner = s.lock();
+        if recopy || inner.snapshot.is_none() {
+            inner.snapshot = Some(inner.sim.clone());
+        }
+        inner.snapshot.clone().expect("snapshot just set")
+    };
+    let copied_at = live.clock();
     let space = s.space.clone();
     let r = tokio::task::spawn_blocking(move || sim::plan::plan(&space, Some(&live), &req))
         .await
@@ -198,6 +210,7 @@ async fn post_plan(State(s): State<Shared>, Json(req): Json<sim::plan::PlanReque
             o["action"] = Value::from(src.action.id_str());
         }
     }
+    v["copied_at"] = Value::from(copied_at);
     Ok(Json(v))
 }
 

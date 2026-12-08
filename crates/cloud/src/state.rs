@@ -101,6 +101,9 @@ pub struct Inner {
     pub decisions: Vec<f64>,
     pub link: LinkSim,
     pub eval: Option<Evaluation>,
+    /// The frozen copy of the live floor that Simulate works on, so every adjustment starts from
+    /// the same moment. Replaced when the owner asks to copy the live floor again.
+    pub snapshot: Option<Sim>,
 }
 
 impl Inner {
@@ -115,6 +118,7 @@ impl Inner {
             decisions: Vec::new(),
             link: LinkSim::new(0x5EED_F10E),
             eval: None,
+            snapshot: None,
         }
     }
 

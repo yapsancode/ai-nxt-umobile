@@ -1,14 +1,12 @@
 import { createContext, useContext } from 'react'
-import type { Frame, Level, Los, PlanResult, Pt, Space, ZoneRecord } from './api/types'
+import type { Frame, Level, Los, Pt, Space, ZoneRecord } from './api/types'
 
 export interface AppState {
   frame: Frame | null
   online: boolean
   space: Space | null
-  plan: PlanResult | null
-  setPlan: (p: PlanResult | null) => void
 }
-export const AppCtx = createContext<AppState>({ frame: null, online: false, space: null, plan: null, setPlan: () => undefined })
+export const AppCtx = createContext<AppState>({ frame: null, online: false, space: null })
 export const useApp = () => useContext(AppCtx)
 
 export function losOf(d: number): Los {
@@ -76,6 +74,14 @@ export const ACTION_LABEL: Record<string, string> = {
   reroute: 'Send the line into the shop aisle',
 }
 
+/** Short owner labels for buttons. */
+export const SHORT_LABEL: Record<string, string> = {
+  do_nothing: 'Do nothing',
+  open_lane_2: 'Open till 2',
+  fold_line: 'Fold the line',
+  reroute: 'Line into aisle',
+}
+
 export const ACTION_DONE: Record<string, string> = {
   do_nothing: 'Nothing changed',
   open_lane_2: 'Till 2 opened',
@@ -105,7 +111,8 @@ export function levelOf(l: Los): Level {
 
 export const LEVEL_WORD: Record<Level, string> = { clear: 'Clear', busy: 'Busy', crowded: 'Crowded', blocked: 'Blocked' }
 export const LEVEL_COLOR: Record<Level, string> = { clear: '#7ED79B', busy: '#EDB045', crowded: '#EDB045', blocked: '#FF6B5E' }
-export const LEVEL_TONE: Record<Level, Tone> = { clear: 'green', busy: 'amber', crowded: 'amber', blocked: 'red' }
+/** Same colours as the floor legend: clear = blue tint, busy = amber, crowded and blocked = red. */
+export const LEVEL_TONE: Record<Level, Tone> = { clear: 'neutral', busy: 'amber', crowded: 'red', blocked: 'red' }
 
 /** "1 min 20 s", "45 s", "2 min". */
 export function dur(s: number): string {

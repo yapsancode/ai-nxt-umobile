@@ -61,9 +61,6 @@ const CODE: DotKind[] = ['shopper', 'passer', 'staff', 'group', 'waiting']
 export function dotsFromSample(s: PlanSample): Dot[] {
   return s.people.map(([x, y, c]) => ({ x, y, k: CODE[c] ?? 'shopper' }))
 }
-export function viewFromSample(s: PlanSample): FloorView {
-  return { dots: dotsFromSample(s), lanesOpen: s.lanes_open, walkway: s.walkway_level, entrance: s.entrance_level }
-}
 
 const pts = (p: Pt[]) => p.map(([x, y]) => `${x},${y}`).join(' ')
 const FILL: Record<Level, number> = { clear: 0.1, busy: 0.14, crowded: 0.22, blocked: 0.28 }
@@ -301,16 +298,5 @@ export function FloorPlan({ space, view, className }: { space: Space; view: Floo
         </text>
       )}
     </svg>
-  )
-}
-
-export function Legend() {
-  return (
-    <div className="legend">
-      <span><i style={{ background: DOT_COLOR.waiting }} />Waiting in line</span>
-      <span><i style={{ background: DOT_COLOR.shopper }} />Customer</span>
-      <span><i style={{ background: DOT_COLOR.passer }} />Walking past</span>
-      <span><i style={{ background: 'transparent', border: `2px solid ${C.red}` }} />Waiting in the walkway</span>
-    </div>
   )
 }
