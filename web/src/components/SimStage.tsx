@@ -18,7 +18,9 @@ function Pane({ title, run, space, pos }: { title: string; run: PlanRun; space: 
   const view: FloorView = useMemo(() => ({ dots: interp(pos), lanesOpen: s.lanes_open, walkway: s.walkway_level, entrance: s.entrance_level }), [interp, pos, s])
   return (
     <div className="pane">
-      <Floor3D space={space} view={view} density={s.walkway} smooth={false} />
+      <div className="pane-floor">
+        <Floor3D space={space} view={view} density={s.walkway} smooth={false} />
+      </div>
       <div className="strip pane-cap" role="status">
         <b>{title}</b>
         <span className="muted">
@@ -191,18 +193,23 @@ export function SimStage({ res, space }: { res: PlanResult; space: Space }) {
   return (
     <div className="simleft">
       <section className="stage">
-        <div className={`panes ${mode === 'side' ? 'two' : ''}`}>
-          {mode !== 'nothing' && <Pane title="Your change" run={mine} space={space} pos={pos} />}
-          {mode !== 'mine' && <Pane title="Do nothing" run={nothing} space={space} pos={pos} />}
-        </div>
-        <FloorLegend />
-        <div className="simtop">
+        <div className="stage-head">
           <div className="seg" role="group" aria-label="Floor view">
             <button type="button" className={mode === 'mine' ? 'on' : ''} onClick={() => setMode('mine')}>Your change</button>
             <button type="button" className={mode === 'nothing' ? 'on' : ''} onClick={() => setMode('nothing')}>Do nothing</button>
             <button type="button" className={mode === 'side' ? 'on' : ''} onClick={() => setMode('side')}>Side by side</button>
           </div>
-          <span className="pill amber">SIMULATED</span>
+          <span className="spacer" />
+          <span className="pill amber" title="This is a simulation, not the camera feed">SIMULATED</span>
+        </div>
+        <div className="stage-view">
+          <div className={`panes ${mode === 'side' ? 'two' : ''}`}>
+            {mode !== 'nothing' && <Pane title="Your change" run={mine} space={space} pos={pos} />}
+            {mode !== 'mine' && <Pane title="Do nothing" run={nothing} space={space} pos={pos} />}
+          </div>
+        </div>
+        <div className="stage-foot">
+          <FloorLegend />
         </div>
       </section>
 
@@ -221,8 +228,8 @@ export function SimStage({ res, space }: { res: PlanResult; space: Space }) {
           <span className="pb-legend">
             <span><i className="ln" />Change</span>
             <span><i className="ln dash" />Nothing</span>
-            <span><i className="sw blue" />Line (people)</span>
-            <span><i className="sw white" />Walkway (p/m²)</span>
+            <span><i className="sw blue" />Line</span>
+            <span><i className="sw white" />Walkway</span>
             {marked !== null && <span><i className="mk" />Change time</span>}
           </span>
         </div>

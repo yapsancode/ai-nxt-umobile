@@ -1,0 +1,177 @@
+import type { ReactNode } from 'react'
+import type { LineMode, PlanEventKind } from '../api/types'
+import { AT_CHOICES, EVENT_AT_CHOICES, EVENT_HINT, EVENT_WORD, LINE_WORD, effectiveCheckout, type PanelEdits, type PanelStart } from './panelState'
+
+const EVENT_ORDER: PlanEventKind[] = ['tour_group', 'lunch_rush', 'cashier_break', 'group_in_walkway']
+const LINES: LineMode[] = ['normal', 'folded', 'into_aisle', 'shared']
+const LINE_HINT: Record<LineMode, string> = {
+  normal: 'Straight line, nothing special',
+  folded: 'Fold the line inside the barriers',
+  into_aisle: 'Send the line into the shop aisle',
+  shared: 'One shared line for every open checkout',
+}
+
+function Slider({ id, label, unit, value, now, min, max, onChange, showNow }: { id: string; label: string; unit: string; value: number; now: number; min: number; max: number; onChange: (v: number) => void; showNow: boolean }) {
+  return (
+    <div className="cp-slider">
+      <label htmlFor={id}>{label}</label>
+      <input
+        id={id}
+        type="range"
+        min={min}
+        max={max}
+        step={1}
+        value={value}
+        style={{ ['--pct' as string]: `${((value - min) / (max - min)) * 100}%` }}
+        onChange={(e) => onChange(Number(e.target.value))}
+        aria-valuetext={`${value} ${unit}`}
+      />
+      <output>
+        <b>{value}</b> {unit}
+        {showNow && <span className="cp-now">now {now}</span>}
+      </output>
+    </div>
+  )
+}
+
+function AtSelect({ value, onChange, label, choices = AT_CHOICES }: { value: number; onChange: (v: number) => void; label: string; choices?: { v: number; t: string }[] }) {
+  return (
+    <select className="cp-at" aria-label={label} value={value} onChange={(e) => onChange(Number(e.target.value))}>
+      {choices.map((c) => (
+        <option key={c.v} value={c.v}>
+          {c.t}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+export interface ControlPanelProps {
+  /** 'live' applies every change at once (no "at" choosers); 'plan' collects changes for a simulated run. */
+  mode: 'plan' | 'live'
+  start: PanelStart
+  edits: PanelEdits
+  onCustomers: (n: number) => void
+  onPassers: (n: number) => void
+  onCheckout: (id: string, patch: { open?: boolean; service_s?: number }) => void
+  onCheckoutAt?: (id: string, at_s: number) => void
+  onLine: (m: LineMode) => void
+  onLineAt?: (at_s: number) => void
+  /** plan: add/remove an event; live: start it now */
+  onEvent: (k: PlanEventKind) => void
+  onEventAt?: (k: PlanEventKind, at_s: number) => void
+  /** Show the next N min (plan mode only) */
+  minutes?: number
+  onMinutes?: (m: number) => void
+  /** the Starting point block (plan mode) */
+  header?: ReactNode
+  /** Events that exist in this mode (live has no "lunch rush" button of its own) */
+  events?: PlanEventKind[]
+  flash?: string | null
+}
+
+/** One control panel for both uses: the Simulate page (plan a change, look at the next minutes) and the
+ * Demo feed on Live (steer the simulated camera feed). Same sections, same words. */
+export function ControlPanel(p: ControlPanelProps) {
+  const { mode, start, edits } = p
+  const plan = mode === 'plan'
+  const customers = edits.customers ?? start.customers
+  const passers = edits.passers ?? start.passers
+  const rows = start.checkouts.map((c) => effectiveCheckout(edits, c))
+  const line = edits.line ?? start.line
+  const lineChanged = line !== start.line
+  const events = p.events ?? EVENT_ORDER
+  const staffedAll = start.checkouts.length
+  const showShared = staffedAll >= 3 || line === 'shared' || start.line === 'shared'
+
+  return (
+    <div className="cp">
+      {p.header}
+
+      <section className="cp-sec">
+        <h4>Customers</h4>
+        <Slider id={`cp-${mode}-cust`} label="Customers to checkout" unit="/min" value={customers} now={start.customers} min={0} max={30} onChange={p.onCustomers} showNow={plan} />
+        <Slider id={`cp-${mode}-pass`} label="People walking past" unit="/min" value={passers} now={start.passers} min={0} max={40} onChange={p.onPassers} showNow={plan} />
+        <div className="cp-events" role="group" aria-label={plan ? 'Things that happen' : 'Make something happen now'}>
+          {events.map((k) => {
+            const ev = edits.events.find((e) => e.kind === k)
+            return (
+              <div key={k} className={`cp-ev ${ev ? 'on' : ''}`}>
+                <button type="button" onClick={() => p.onEvent(k)} aria-pressed={plan ? !!ev : undefined} title={EVENT_HINT[k]}>
+                  {EVENT_WORD[k]}
+                </button>
+                {plan && ev && <AtSelect value={ev.at_s} label={`${EVENT_WORD[k]}: when`} choices={EVENT_AT_CHOICES} onChange={(v) => p.onEventAt?.(k, v)} />}
+              </div>
+            )
+          })}
+        </div>
+        {p.flash && <div className="cp-flash">{p.flash}</div>}
+      </section>
+
+      <section className="cp-sec">
+        <h4>
+          Checkouts <span className="h4-sub">{plan ? 'open or close · seconds per customer' : 'open or close now · seconds per customer'}</span>
+        </h4>
+        <div className="cp-list" role="list">
+          {rows.length === 0 && <div className="muted small">Waiting for the checkouts…</div>}
+          {rows.map((c) => {
+            const self = c.kind === 'self_checkout'
+            return (
+              <div key={c.id} role="listitem" className={`cp-row ${c.open ? '' : 'off'}`}>
+                <span className="cp-name" title={c.label}>
+                  {c.label}
+                </span>
+                {self ? (
+                  <span className="cp-always">always open</span>
+                ) : (
+                  <button type="button" role="switch" aria-checked={c.open} aria-label={`${c.label}: ${c.open ? 'open' : 'closed'}`} className={`cp-sw ${c.open ? 'on' : ''}`} onClick={() => p.onCheckout(c.id, { open: !c.open })}>
+                    {c.open ? 'Open' : 'Closed'}
+                  </button>
+                )}
+                <span className="step cp-step">
+                  <button type="button" aria-label={`${c.label}: fewer seconds per customer`} disabled={c.service_s <= 5} onClick={() => p.onCheckout(c.id, { service_s: Math.max(5, c.service_s - 5) })}>
+                    −
+                  </button>
+                  <output title="Seconds per customer">{Math.round(c.service_s)} s</output>
+                  <button type="button" aria-label={`${c.label}: more seconds per customer`} disabled={c.service_s >= 60} onClick={() => p.onCheckout(c.id, { service_s: Math.min(60, c.service_s + 5) })}>
+                    +
+                  </button>
+                </span>
+                {plan && c.changed ? <AtSelect value={c.at_s} label={`${c.label}: when`} onChange={(v) => p.onCheckoutAt?.(c.id, v)} /> : <span />}
+              </div>
+            )
+          })}
+        </div>
+      </section>
+
+      <section className="cp-sec">
+        <h4>Line</h4>
+        <div className="cp-line">
+          <div className="seg fill" role="group" aria-label="Line layout">
+            {LINES.filter((m) => m !== 'shared' || showShared).map((m) => (
+              <button key={m} type="button" className={line === m ? 'on' : ''} onClick={() => p.onLine(m)} title={LINE_HINT[m]}>
+                {LINE_WORD[m]}
+              </button>
+            ))}
+          </div>
+          {plan && lineChanged && <AtSelect value={edits.lineAt} label="Line change: when" onChange={(v) => p.onLineAt?.(v)} />}
+        </div>
+      </section>
+
+      {plan && p.minutes !== undefined && (
+        <section className="cp-sec">
+          <div className="cp-next">
+            <span className="fl">Show the next</span>
+            <div className="seg fill" role="group" aria-label="Show the next">
+              {[10, 15, 20].map((m) => (
+                <button key={m} type="button" className={p.minutes === m ? 'on' : ''} onClick={() => p.onMinutes?.(m)}>
+                  {m} min
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+    </div>
+  )
+}

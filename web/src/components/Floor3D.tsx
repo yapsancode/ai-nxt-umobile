@@ -283,7 +283,7 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
       const waiting = dots.filter((d) => d.k === 'waiting' && pointInPoly([d.x, d.y], q.poly)).length
       out.push({
         id: `line${i}`,
-        text: `0${i === 0 ? 2 : 4} Line · Till ${i + 1}`,
+        text: `0${i === 0 ? 2 : 4} Line · Checkout ${i + 1}`,
         x: c.x,
         y: c.y,
         tone: 'blue',
@@ -313,7 +313,7 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
           setRenderer(r.backend?.isWebGPUBackend ? 'webgpu' : r.backend?.isWebGLBackend ? 'webgl2 (WebGPURenderer fallback backend)' : 'unknown')
         }}
       >
-        <Scene space={space} ctl={ctl.current} dots={dots} smooth={smooth} walkway={view.walkway} entrance={view.entrance} lanesOpen={view.lanesOpen} hatch={hatch} defsRef={defsRef} rootRef={rootRef} />
+        <Scene space={space} ctl={ctl.current} dots={dots} smooth={smooth} walkway={view.walkway} entrance={view.entrance} lanesOpen={view.lanesOpen} openById={view.openById} hatch={hatch} defsRef={defsRef} rootRef={rootRef} />
       </Canvas>
 
       <div className="f3d-labels" aria-hidden="true">

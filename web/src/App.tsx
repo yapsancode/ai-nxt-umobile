@@ -1,26 +1,20 @@
 import { useEffect, useState } from 'react'
 import { ApiError, UNAUTH_EVENT, api, findLiveSession, isSolo, useStream } from './api/client'
 import type { Me, Space } from './api/types'
-import { DemoControls } from './components/DemoControls'
+import { DemoFeed } from './components/DemoFeed'
 import { ThemeToggle } from './components/ThemeToggle'
-import { Icon, type IconName } from './components/Icon'
 import { Join } from './components/Join'
 import { Logo } from './components/Logo'
-import { SitePicker } from './components/SitePicker'
+import { Sidebar } from './components/Sidebar'
 import { PresenceBar } from './components/Presence'
 import { Pill } from './components/Widgets'
 import { Evaluation } from './pages/Evaluation'
 import { Floor } from './pages/Floor'
+import { FloorEditor } from './pages/FloorEditor'
 import { Now } from './pages/Now'
 import { Settings } from './pages/Settings'
 import { Simulate } from './pages/Simulate'
 import { AppCtx, SessionCtx } from './util'
-
-const NAV: { path: string; label: string; icon: IconName }[] = [
-  { path: '/floor', label: 'Floor team', icon: 'users' },
-  { path: '/evaluation', label: 'Results', icon: 'bars' },
-  { path: '/settings', label: 'Settings', icon: 'sun' },
-]
 
 function useHash(): string {
   const get = () => window.location.hash.replace(/^#/, '') || '/'
@@ -176,12 +170,20 @@ function ManagerApp({ me, leave }: { me: Me; leave: () => void }) {
     api.space().then(setSpace).catch(() => undefined)
   }, [online, space])
 
-  // a site switch resets the floor: re-read the space when the picker says so
+  // a site switch resets the floor: re-read the space when this device switches or saves a plan
   useEffect(() => {
     const f = () => void api.space().then(setSpace).catch(() => undefined)
     window.addEventListener('flowline:site-changed', f)
     return () => window.removeEventListener('flowline:site-changed', f)
   }, [])
+
+  // ...and when the live floor runs a different plan than the one drawn (another manager switched,
+  // or the switch came from the floor-plan editor): never draw people on the wrong floor plan
+  const liveSite = frame?.site_id
+  useEffect(() => {
+    if (!liveSite || !space || liveSite === space.id) return
+    api.space().then(setSpace).catch(() => undefined)
+  }, [liveSite, space])
 
   // retired pages: plan ahead and compare now live inside Simulate; the practice floor became Demo controls
   useEffect(() => {
@@ -194,27 +196,17 @@ function ManagerApp({ me, leave }: { me: Me; leave: () => void }) {
 
   let page = <Now />
   if (isSim) page = <Simulate />
+  else if (route.startsWith('/floors')) page = <FloorEditor />
   else if (route.startsWith('/floor')) page = <Floor />
   else if (route.startsWith('/evaluation')) page = <Evaluation />
   else if (route.startsWith('/settings')) page = <Settings />
 
-  const fit = isLive || isSim
+  const fit = isLive || isSim || route.startsWith('/floors')
   return (
     <AppCtx.Provider value={{ frame, online, space }}>
       <div className="shell compact">
         <header className="topbar">
           <Logo />
-          <nav className="views" aria-label="Views">
-            <a href="#/" className={isLive ? 'on' : ''} aria-current={isLive ? 'page' : undefined}>
-              <span className="vdot" />
-              Live
-            </a>
-            <a href="#/simulate" className={isSim ? 'on' : ''} aria-current={isSim ? 'page' : undefined}>
-              <Icon name="play" size={12} />
-              Simulate
-            </a>
-          </nav>
-          <SitePicker />
           <span className="mono clock">{frame?.clock.slice(0, 5) ?? '--:--'}</span>
           <span className="spacer" />
           {frame && (
@@ -228,17 +220,10 @@ function ManagerApp({ me, leave }: { me: Me; leave: () => void }) {
           )}
           {isSolo() ? <SoloBar /> : <PresenceBar me={me} devices={frame?.devices ?? []} onLeave={leave} />}
           <ThemeToggle />
-          <DemoControls />
+          <DemoFeed />
         </header>
         <Offline shown={!online} />
-        <nav className="nav" aria-label="More">
-          {NAV.filter((n) => !isSolo() || n.path === '/floor').map((n) => (
-            <a key={n.path} href={`#${n.path}`} className={route.startsWith(n.path) ? 'on' : ''} title={n.label} aria-label={n.label}>
-              <Icon name={n.icon} size={18} />
-              <span>{n.label}</span>
-            </a>
-          ))}
-        </nav>
+        <Sidebar route={route} />
         <main className={`main ${fit ? 'fit' : ''}`}>{page}</main>
       </div>
     </AppCtx.Provider>

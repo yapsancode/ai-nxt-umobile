@@ -1,32 +1,22 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api/client'
-import type { PlanRequest, PlanResult, PlanSummary, Situation, WhatIfId } from '../api/types'
+import type { Frame, LineMode, PlanEventKind, PlanRequest, PlanResult, PlanSummary, ScenarioControls, WhatIfId } from '../api/types'
+import { ControlPanel } from '../components/ControlPanel'
 import { Icon } from '../components/Icon'
 import { planErrorText } from '../components/Owner'
 import { SimStage } from '../components/SimStage'
-import { LEVEL_WORD, SHORT_LABEL, mmss, owner, useApp, type Tone } from '../util'
-
-type Event = 'none' | 'bus_group' | 'staff_break' | 'lunch_rush'
-
-const EVENTS: { v: Event; t: string }[] = [
-  { v: 'none', t: 'Nothing' },
-  { v: 'bus_group', t: 'Tour group arrives' },
-  { v: 'staff_break', t: 'Cashier takes a break' },
-  { v: 'lunch_rush', t: 'Lunch rush builds' },
-]
-const CHANGES: WhatIfId[] = ['do_nothing', 'open_lane_2', 'fold_line', 'reroute']
-const SUPERMARKET_CHANGES: WhatIfId[] = [...CHANGES, 'single_line']
-const WHENS: { v: number; t: string }[] = [
-  { v: 0, t: 'Right away' },
-  { v: 60, t: 'In 1 min' },
-  { v: 120, t: 'In 2 min' },
-  { v: 300, t: 'In 5 min' },
-]
-
-export function crowdWords(p: number): string {
-  if (p === 0) return 'As busy as now'
-  return p > 0 ? `${p}% busier` : `${-p}% quieter`
-}
+import {
+  NO_EDITS,
+  editCheckout,
+  editsActive,
+  fromPlanStart,
+  planCheckouts,
+  sendActions,
+  startFromLive,
+  type PanelEdits,
+  type PanelStart,
+} from '../components/panelState'
+import { ACTION_LABEL, LEVEL_WORD, SHORT_LABEL, mmss, owner, useApp, type Tone } from '../util'
 
 const num = (n: number) => (Math.abs(n - Math.round(n)) < 0.05 ? String(Math.round(n)) : n.toFixed(1))
 const hm = (c: string | null | undefined) => (c ?? '').slice(0, 5)
@@ -36,27 +26,6 @@ function clearWords(s: PlanSummary, endClock: string, lead: 'clear' | 'plain'): 
   if (s.walkway_clear_from_s === 0) return { text: lead === 'clear' ? 'Walkway never crowded' : 'never crowded', tone: 'green' }
   if (s.walkway_clear_from_s === null || !s.walkway_clear_clock) return { text: lead === 'clear' ? `Walkway still blocked at ${hm(endClock)}` : `still blocked at ${hm(endClock)}`, tone: 'red' }
   return { text: lead === 'clear' ? `Walkway clear from ${hm(s.walkway_clear_clock)}` : `clear from ${hm(s.walkway_clear_clock)}`, tone: 'green' }
-}
-
-function Seg<T extends string | number>({ value, options, onChange, label }: { value: T; options: { v: T; t: string }[]; onChange: (v: T) => void; label: string }) {
-  return (
-    <div className="seg fill" role="group" aria-label={label}>
-      {options.map((o) => (
-        <button key={String(o.v)} type="button" className={o.v === value ? 'on' : ''} onClick={() => onChange(o.v)}>
-          {o.t}
-        </button>
-      ))}
-    </div>
-  )
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="fr">
-      <span className="fl">{label}</span>
-      {children}
-    </div>
-  )
 }
 
 const ROWS: { label: string; f: (s: PlanSummary) => string }[] = [
@@ -70,16 +39,14 @@ const ROWS: { label: string; f: (s: PlanSummary) => string }[] = [
 export function Simulate() {
   const { frame, space, online } = useApp()
   const [from, setFrom] = useState<'live' | 'fresh'>('live')
-  const [event, setEvent] = useState<Event>('none')
-  const [crowd, setCrowd] = useState(0)
-  const [svc, setSvc] = useState(10)
-  const [lanes, setLanes] = useState<number>(1)
-  const [change, setChange] = useState<WhatIfId>('do_nothing')
-  const [when, setWhen] = useState(0)
+  const [edits, setEdits] = useState<PanelEdits>(NO_EDITS)
   const [mins, setMins] = useState(15)
   const [nonce, setNonce] = useState(0)
+  // the live floor as it was when this copy was taken (the starting point must not tick along with the clock)
+  const [snap, setSnap] = useState<{ c: ScenarioControls | null; frame: Frame } | null>(null)
 
   const [res, setRes] = useState<PlanResult | null>(null)
+  const [resFrom, setResFrom] = useState<'live' | 'fresh'>('live')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [sent, setSent] = useState(false)
@@ -94,9 +61,30 @@ export function Simulate() {
   const liveLanes = useRef<number>(1)
   liveLanes.current = frame?.lanes_open ?? 1
   const hasFrame = frame !== null
-  const maxTills = Math.max(1, frame?.lanes.filter((l) => l.kind === 'staffed').length ?? 2)
-  const isMarket = frame?.site_id === 'mall-supermarket'
-  const changes = isMarket ? SUPERMARKET_CHANGES : CHANGES
+
+  const takeSnap = (f: Frame) => {
+    api
+      .scenario()
+      .then((c) => setSnap({ c, frame: f }))
+      .catch(() => setSnap({ c: null, frame: f }))
+  }
+  const firstFrame = useRef<Frame | null>(null)
+  firstFrame.current = frame
+  useEffect(() => {
+    if (hasFrame && !snap && firstFrame.current) takeSnap(firstFrame.current)
+  }, [hasFrame, snap])
+
+  // where the panel starts from: the server's answer when it sends one, else the live floor / site as we know it
+  const start: PanelStart | null = useMemo(() => {
+    if (res?.start && resFrom === from) return fromPlanStart(res.start)
+    if (!snap) return null
+    const live = startFromLive(snap.c, snap.frame)
+    if (from === 'live') return live
+    const firstStaffed = live.checkouts.findIndex((c) => c.kind === 'staffed')
+    return { ...live, clock: '12:00', line: 'normal', checkouts: live.checkouts.map((c, i) => (c.kind === 'self_checkout' ? c : { ...c, open: i === firstStaffed })) }
+  }, [res, resFrom, from, snap])
+  const startRef = useRef<PanelStart | null>(null)
+  startRef.current = start
 
   // re-run about 400 ms after any change; answers that arrive late are ignored
   useEffect(() => {
@@ -105,18 +93,25 @@ export function Simulate() {
     const delay = immediate.current ? 0 : 400
     immediate.current = false
     setBusy(true)
-    const sit: Situation = event !== 'none' ? event : from === 'live' ? 'as_now' : 'normal'
-    const req: PlanRequest = {
-      from,
-      situation: sit,
-      crowd_pct: crowd,
-      lanes: from === 'live' ? liveLanes.current : lanes,
-      minutes: mins,
-      action: change,
-      action_at_s: when,
-      ...(svc !== 10 ? { service_s: svc } : {}),
-    }
     const t = window.setTimeout(() => {
+      const st = startRef.current
+      const stock = st ? sendActions({ ...edits, checkouts: Object.fromEntries(Object.entries(edits.checkouts).map(([k, v]) => [k, { ...v, at_s: 0 }])) }, st).actions[0] : undefined
+      const req: PlanRequest = {
+        from,
+        situation: from === 'live' ? 'as_now' : 'normal',
+        crowd_pct: 0,
+        lanes: from === 'live' ? liveLanes.current : 1,
+        minutes: mins,
+        // an older server only knows one stock change; panel mode ignores these
+        action: stock ?? 'do_nothing',
+        action_at_s: 0,
+        ...(edits.customers !== null ? { customers_per_min: edits.customers } : {}),
+        ...(edits.passers !== null ? { passers_per_min: edits.passers } : {}),
+        ...(edits.events.length > 0 ? { events: edits.events } : {}),
+        checkouts: st ? planCheckouts(edits, st) : [],
+        line: edits.line ?? st?.line ?? 'normal',
+        line_at_s: edits.lineAt,
+      }
       if (from === 'live' && recopy.current) {
         req.recopy = true
         recopy.current = false
@@ -126,43 +121,78 @@ export function Simulate() {
         .then((r) => {
           if (id !== reqId.current) return
           setRes(r)
+          setResFrom(from)
           setErr(null)
         })
         .catch((e) => id === reqId.current && setErr(planErrorText(e)))
         .finally(() => id === reqId.current && setBusy(false))
     }, delay)
     return () => window.clearTimeout(t)
-  }, [hasFrame, from, event, crowd, svc, lanes, change, when, mins, nonce])
+  }, [hasFrame, from, edits, mins, nonce])
 
   useEffect(() => {
     setSent(false)
     setSendErr(null)
-  }, [change, when, from, nonce])
+  }, [edits, from, nonce])
 
+  const restart = (f: 'live' | 'fresh') => {
+    immediate.current = true
+    setEdits(NO_EDITS)
+    setFrom(f)
+    if (f === 'live' && frame) {
+      recopy.current = true
+      takeSnap(frame)
+      setNonce((n) => n + 1)
+    }
+  }
   const copyAgain = () => {
     immediate.current = true
     recopy.current = true
+    setEdits(NO_EDITS)
     setFrom('live')
+    if (frame) takeSnap(frame)
     setNonce((n) => n + 1)
   }
 
-  const send = () => {
+  const set = (f: (e: PanelEdits) => PanelEdits) => setEdits((e) => f(e))
+  const toggleEvent = (k: PlanEventKind) =>
+    set((e) => ({ ...e, events: e.events.some((x) => x.kind === k) ? e.events.filter((x) => x.kind !== k) : [...e.events, { kind: k, at_s: 120 }] }))
+  const setLine = (m: LineMode) => set((e) => ({ ...e, line: start && m === start.line ? null : m }))
+
+  /** Try one of the "other changes" in the panel. */
+  const tryStock = (a: WhatIfId) => {
+    if (!start) return
+    if (a === 'open_lane_2') {
+      const next = start.checkouts.find((c) => c.kind === 'staffed' && !c.open && edits.checkouts[c.id]?.open === undefined)
+      if (next) set((e) => editCheckout(e, start, next.id, { open: true, at_s: 0 }))
+    } else if (a === 'fold_line') setLine('folded')
+    else if (a === 'reroute') setLine('into_aisle')
+    else if (a === 'single_line') setLine('shared')
+    set((e) => ({ ...e, lineAt: 0 }))
+  }
+
+  const sendPlan = start ? sendActions(edits, start) : { actions: [], later: false, unsendable: false }
+  const send = async () => {
     setSending(true)
     setSendErr(null)
-    api
-      .dispatch(change)
-      .then(() => setSent(true))
-      .catch((e: Error) => setSendErr(e.message))
-      .finally(() => setSending(false))
+    try {
+      for (const a of sendPlan.actions) await api.dispatch(a)
+      setSent(true)
+    } catch (e) {
+      setSendErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSending(false)
+    }
   }
 
   if (!frame) return <div className="card empty">{online ? 'Waiting for the first update' : 'Server offline. Retrying'}</div>
 
   const s0 = res?.baseline.samples[0]
-  const start = s0
+  const openNow = start?.checkouts.filter((c) => c.open).length ?? 0
+  const startText = s0
     ? from === 'live'
-      ? `Copied from live at ${s0.clock} · ${s0.queue} in line · walkway ${LEVEL_WORD[s0.walkway_level].toLowerCase()}`
-      : `Empty shop at ${s0.clock} · ${s0.lanes_open} ${s0.lanes_open === 1 ? 'till' : 'tills'}`
+      ? `Copied from live at ${s0.clock.slice(0, 5)} · ${s0.queue} in line · walkway ${LEVEL_WORD[s0.walkway_level].toLowerCase()}`
+      : `Empty shop at ${s0.clock.slice(0, 5)} · ${openNow} ${openNow === 1 ? 'checkout' : 'checkouts'} open`
     : from === 'live'
       ? 'Copying the live floor…'
       : 'Setting up an empty shop…'
@@ -170,8 +200,9 @@ export function Simulate() {
   const end = res?.baseline.samples[res.baseline.samples.length - 1]?.clock ?? ''
   const mine = res ? clearWords(res.suggested.summary, end, 'clear') : null
   const nothing = res ? clearWords(res.baseline.summary, end, 'plain') : null
-  const doNothing = change === 'do_nothing'
-  const canSend = from === 'live' && when === 0 && !doNothing
+  const changed = editsActive(edits)
+  const doNothing = !changed
+  const canSend = from === 'live' && !sendPlan.later && sendPlan.actions.length > 0
 
   return (
     <div className="ctl">
@@ -184,165 +215,122 @@ export function Simulate() {
       )}
 
       <aside className="rpanel simpanel">
-        <section className="sec">
-          <h4>1 · Starting point</h4>
-          <div className="startline">{start}</div>
-          <div className="fr tight">
-            <span className="fl">Start from</span>
-            <Seg
-              value={from}
-              label="Start from"
-              options={[
-                { v: 'live', t: 'Live now' },
-                { v: 'fresh', t: 'Empty shop' },
-              ]}
-              onChange={(v) => {
-                immediate.current = true
-                setFrom(v)
-              }}
+        <div className="simscroll">
+          {start ? (
+            <ControlPanel
+              mode="plan"
+              start={start}
+              edits={edits}
+              onCustomers={(n) => set((e) => ({ ...e, customers: n === start.customers ? null : n }))}
+              onPassers={(n) => set((e) => ({ ...e, passers: n === start.passers ? null : n }))}
+              onCheckout={(id, patch) => set((e) => editCheckout(e, start, id, patch))}
+              onCheckoutAt={(id, at_s) => set((e) => editCheckout(e, start, id, { at_s }))}
+              onLine={setLine}
+              onLineAt={(v) => set((e) => ({ ...e, lineAt: v }))}
+              onEvent={toggleEvent}
+              onEventAt={(k, v) => set((e) => ({ ...e, events: e.events.map((x) => (x.kind === k ? { ...x, at_s: v } : x)) }))}
+              minutes={mins}
+              onMinutes={setMins}
+              header={
+                <section className="cp-sec">
+                  <h4>Starting point</h4>
+                  <div className="startline">{startText}</div>
+                  <div className="fr tight">
+                    <div className="seg fill" role="group" aria-label="Start from">
+                      <button type="button" className={from === 'live' ? 'on' : ''} onClick={() => from !== 'live' && restart('live')}>
+                        Live copy
+                      </button>
+                      <button type="button" className={from === 'fresh' ? 'on' : ''} onClick={() => from !== 'fresh' && restart('fresh')}>
+                        Empty shop
+                      </button>
+                    </div>
+                    <button type="button" className="btn small" onClick={copyAgain}>
+                      Copy live again
+                    </button>
+                  </div>
+                </section>
+              }
             />
-            <button type="button" className="btn small" onClick={copyAgain}>
-              Copy live again
-            </button>
-          </div>
-        </section>
+          ) : (
+            <div className="muted small cp-sec">Copying the live floor…</div>
+          )}
 
-        <section className="sec">
-          <h4>2 · Adjust <span className="h4-sub">what happens next</span></h4>
-          <div className="slider">
-            <div className="slider-head">
-              <label htmlFor="crowd">Crowd</label>
-              <output>{crowdWords(crowd)}</output>
-            </div>
-            <input
-              id="crowd"
-              type="range"
-              min={-50}
-              max={100}
-              step={5}
-              value={crowd}
-              style={{ ['--pct' as string]: `${((crowd + 50) / 150) * 100}%` }}
-              onChange={(e) => setCrowd(Number(e.target.value))}
-              aria-valuetext={crowdWords(crowd)}
-            />
-          </div>
-          <div className="chipgrid" role="group" aria-label="Something happens">
-            {EVENTS.map((e) => (
-              <button key={e.v} type="button" className={`chipbtn ${event === e.v ? 'on' : ''}`} onClick={() => setEvent(e.v)}>
-                {e.t}
-              </button>
-            ))}
-          </div>
-          <div className="fr tight spaced">
-            <span className="fl">Seconds per customer</span>
-            <div className="step">
-              <button type="button" aria-label="Fewer seconds" disabled={svc <= 5} onClick={() => setSvc(svc - 5)}>−</button>
-              <output>{svc} s</output>
-              <button type="button" aria-label="More seconds" disabled={svc >= 40} onClick={() => setSvc(svc + 5)}>+</button>
-            </div>
-            {from === 'fresh' && (
+          <section className={`sec result ${busy ? 'busy' : ''}`} aria-live="polite">
+            <h4>
+              Result {busy && <i className="spin" role="status" aria-label="Running" />}
+            </h4>
+            {err && <div className={err.startsWith('Planner is starting') ? 'notice' : 'err'}>{err}</div>}
+            {!res && !err && <div className="muted small">Running the simulation…</div>}
+            {res && mine && nothing && (
               <>
-                <span className="fl">Tills at start</span>
-                <Seg
-                  value={lanes}
-                  label="Tills at start"
-                  options={Array.from({ length: maxTills }, (_, i) => ({ v: i + 1, t: String(i + 1) }))}
-                  onChange={(v) => setLanes(v as number)}
-                />
+                {doNothing ? (
+                  <div className="headline">
+                    <span className={`zchip ${nothing.tone}`}><i />{nothing.tone === 'green' ? 'Clear' : 'Blocked'}</span>
+                    <b>Doing nothing: {nothing.text}</b>
+                  </div>
+                ) : (
+                  <>
+                    <div className="headline">
+                      <span className={`zchip ${mine.tone}`}><i />{mine.tone === 'green' ? 'Clears' : 'Blocked'}</span>
+                      <b>{mine.text}</b>
+                    </div>
+                    <div className="muted small">Doing nothing: {nothing.text}</div>
+                  </>
+                )}
+                <table className="rtbl">
+                  <thead>
+                    <tr>
+                      <th />
+                      <th>{doNothing ? 'Doing nothing' : 'Your change'}</th>
+                      {!doNothing && <th>Do nothing</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ROWS.map((r) => (
+                      <tr key={r.label}>
+                        <td>{r.label}</td>
+                        <td className="y">{r.f(res.suggested.summary)}</td>
+                        {!doNothing && <td className="n">{r.f(res.baseline.summary)}</td>}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {res.others.length > 0 && (
+                  <div className="others">
+                    <div className="fl block">Other changes to try</div>
+                    {res.others.map((o) => {
+                      const c = clearWords(o.summary, end, 'plain')
+                      return (
+                        <button key={o.action} type="button" className="orow" onClick={() => tryStock(o.action)} title={`Try: ${ACTION_LABEL[o.action] ?? owner(o.label)}`}>
+                          <span>{SHORT_LABEL[o.action] ?? owner(o.label)}</span>
+                          <span className="muted">{c.text} · blocked {num(o.summary.blocked_min)} min</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+                <div className="verdict-s muted">{owner(res.verdict)}</div>
               </>
             )}
-          </div>
-        </section>
+          </section>
+        </div>
 
-        <section className="sec">
-          <h4>3 · Your change</h4>
-          <Seg value={change} label="Your change" options={changes.map((c) => ({ v: c, t: SHORT_LABEL[c] }))} onChange={setChange} />
-          <Field label="Make the change">
-            <Seg value={when} label="Make the change" options={WHENS} onChange={setWhen} />
-          </Field>
-          <Field label="Show the next">
-            <Seg
-              value={mins}
-              label="Show the next"
-              options={[10, 15, 20].map((m) => ({ v: m, t: `${m} min` }))}
-              onChange={setMins}
-            />
-          </Field>
-        </section>
-
-        <section className={`sec result ${busy ? 'busy' : ''}`} aria-live="polite">
-          <h4>
-            Result {busy && <i className="spin" role="status" aria-label="Running" />}
-          </h4>
-          {err && <div className={err.startsWith('Planner is starting') ? 'notice' : 'err'}>{err}</div>}
-          {!res && !err && <div className="muted small">Running the simulation…</div>}
-          {res && mine && nothing && (
-            <>
-              {doNothing ? (
-                <div className="headline">
-                  <span className={`zchip ${nothing.tone}`}><i />{nothing.tone === 'green' ? 'Clear' : 'Blocked'}</span>
-                  <b>Doing nothing: {nothing.text}</b>
-                </div>
-              ) : (
-                <>
-                  <div className="headline">
-                    <span className={`zchip ${mine.tone}`}><i />{mine.tone === 'green' ? 'Clears' : 'Blocked'}</span>
-                    <b>{mine.text}</b>
-                  </div>
-                  <div className="muted small">Doing nothing: {nothing.text}</div>
-                </>
-              )}
-              <table className="rtbl">
-                <thead>
-                  <tr>
-                    <th />
-                    <th>{doNothing ? 'Doing nothing' : 'Your change'}</th>
-                    {!doNothing && <th>Do nothing</th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {ROWS.map((r) => (
-                    <tr key={r.label}>
-                      <td>{r.label}</td>
-                      <td className="y">{r.f(res.suggested.summary)}</td>
-                      {!doNothing && <td className="n">{r.f(res.baseline.summary)}</td>}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {res.others.length > 0 && (
-                <div className="others">
-                  <div className="fl block">Other changes</div>
-                  {res.others.map((o) => {
-                    const c = clearWords(o.summary, end, 'plain')
-                    return (
-                      <button key={o.action} type="button" className="orow" onClick={() => setChange(o.action)} title={`Switch your change to: ${owner(o.label)}`}>
-                        <span>{SHORT_LABEL[o.action] ?? owner(o.label)}</span>
-                        <span className="muted">{c.text} · blocked {num(o.summary.blocked_min)} min</span>
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-              <div className="verdict-s muted">{owner(res.verdict)}</div>
-            </>
-          )}
-        </section>
-
-        {from === 'live' && !doNothing && (
-        <footer className="simfoot">
-          {canSend ? (
-            <>
-              <button type="button" className="btn primary" disabled={sending || sent} onClick={send}>
-                <Icon name={sent ? 'check' : 'send'} size={14} />
-                {sent ? 'Sent to floor team' : sending ? 'Sending…' : 'Send to floor team'}
-              </button>
-              {sendErr && <span className="err-s">{sendErr}</span>}
-            </>
-          ) : (
-            <span className="muted small">Choose "Right away" to send this to the floor team.</span>
-          )}
-        </footer>
+        {from === 'live' && changed && (
+          <footer className="simfoot">
+            {canSend ? (
+              <>
+                <button type="button" className="btn primary" disabled={sending || sent} onClick={send}>
+                  <Icon name={sent ? 'check' : 'send'} size={14} />
+                  {sent ? 'Sent to floor team' : sending ? 'Sending…' : sendPlan.actions.length > 1 ? `Send ${sendPlan.actions.length} tasks to floor team` : 'Send to floor team'}
+                </button>
+                {sendErr && <span className="err-s">{sendErr}</span>}
+              </>
+            ) : (
+              <span className="muted small">
+                {sendPlan.later ? 'Choose "now" for each change to send it to the floor team.' : 'Closing a checkout or changing speed is not a task for the floor team.'}
+              </span>
+            )}
+          </footer>
         )}
       </aside>
     </div>

@@ -149,21 +149,31 @@ export type ScenarioPatch = Partial<Omit<ScenarioControls, 'checkouts'>> & {
 }
 export type SettingsPatch = Partial<Settings> & { api_key?: string }
 
+/** After a floor plan is saved, deleted or switched, tell the sidebar list to reload at once, and
+ *  the floor views to re-read the plan (saving the active plan changes it in place). */
+function sitesChanged<T>(p: Promise<T>): Promise<T> {
+  return p.then((r) => {
+    window.dispatchEvent(new Event('flowline:sites-changed'))
+    window.dispatchEvent(new Event('flowline:site-changed'))
+    return r
+  })
+}
+
 const SOLO_ME: Me = { name: 'You', role: 'manager', room: null }
 const started = new Date().toISOString()
 
 export const api = {
   space: () => (local ? viaLocal((e) => e.space()) : http<Space>('/api/space')),
   sites: () => (local ? viaLocal((e) => e.sites()) : http<SiteInfo[]>('/api/sites')),
-  setSite: (id: string) => (local ? viaLocal((e) => e.setSite(id)) : http<SiteInfo>('/api/site', 'POST', { id })),
+  setSite: (id: string) => sitesChanged(local ? viaLocal((e) => e.setSite(id)) : http<SiteInfo>('/api/site', 'POST', { id })),
   /** Any site's floor plan (built-in or custom), e.g. to open it in the editor. */
   siteSpace: (id: string) => (local ? viaLocal((e) => e.siteSpace(id)) : http<Space>(`/api/sites/${encodeURIComponent(id)}/space`)),
   /** Validate a floor plan without saving it. */
   checkSpace: (s: Space) => (local ? viaLocal((e) => e.checkSpace(s)) : http<SpaceCheck>('/api/spaces/check', 'POST', s)),
   /** Save a custom floor plan (new id when `s.id` is empty or built-in). Fails (400) when the check fails. */
-  saveSpace: (s: Space) => (local ? viaLocal((e) => e.saveSpace(s)) : http<SiteInfo>('/api/spaces', 'POST', s)),
+  saveSpace: (s: Space) => sitesChanged(local ? viaLocal((e) => e.saveSpace(s)) : http<SiteInfo>('/api/spaces', 'POST', s)),
   deleteSpace: (id: string) =>
-    local ? viaLocal((e) => e.deleteSpace(id)) : http<{ ok: boolean }>(`/api/spaces/${encodeURIComponent(id)}`, 'DELETE'),
+    sitesChanged(local ? viaLocal((e) => e.deleteSpace(id)) : http<{ ok: boolean }>(`/api/spaces/${encodeURIComponent(id)}`, 'DELETE')),
   scenario: () => (local ? viaLocal((e) => e.scenario()) : http<ScenarioControls>('/api/scenario')),
   setScenario: (p: ScenarioPatch) =>
     local ? viaLocal((e) => e.setScenario(p as Parameters<LocalEngine['setScenario']>[0])) : http<ScenarioControls>('/api/scenario', 'POST', p),

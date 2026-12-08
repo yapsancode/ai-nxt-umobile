@@ -16,6 +16,9 @@ export interface Dot {
 export interface FloorView {
   dots: Dot[]
   lanesOpen: number
+  /** Open state per checkout id, from the live stream. Any checkout can be opened or closed by
+   *  name, so "the first N are open" is wrong; replays without it fall back to that rule. */
+  openById?: Record<string, boolean>
   walkway: Level
   entrance: Level
   heat?: Frame['heat'] | null
@@ -35,7 +38,44 @@ export function viewFromFrame(f: Frame, heat = false): FloorView {
     serving: p.state === 'serving',
   }))
   const lv = (l: Los): Level => (l === 'A' || l === 'B' ? 'clear' : l === 'C' ? 'busy' : l === 'D' ? 'crowded' : 'blocked')
-  return { dots, lanesOpen: f.lanes_open, walkway: lv(f.passage.los), entrance: lv(f.entrance.los), heat: heat ? f.heat : null, smooth: true }
+  const openById: Record<string, boolean> = {}
+  for (const l of f.lanes ?? []) if (l.id) openById[l.id] = l.open
+  return { dots, lanesOpen: f.lanes_open, openById, walkway: lv(f.passage.los), entrance: lv(f.entrance.los), heat: heat ? f.heat : null, smooth: true }
+}
+
+type SpaceLane = Space['service_points'][number]['lanes'][number]
+
+/** Is each checkout of the plan open (same order as the plan's lanes)? Self-checkouts are always
+ *  open. Without per-id states (replays), the first `lanesOpen` staffed checkouts are. */
+export function laneOpenFlags(space: Space, view: Pick<FloorView, 'lanesOpen' | 'openById'>): boolean[] {
+  const lanes: SpaceLane[] = space.service_points.flatMap((sp) => sp.lanes)
+  let staffed = 0
+  return lanes.map((l) => {
+    const known = view.openById?.[l.id]
+    if (known !== undefined) return known
+    if (l.kind === 'self_checkout') return true
+    return staffed++ < view.lanesOpen
+  })
+}
+
+/** A counter shows as staffed when an open checkout stands at it (nearest checkout within 3 m). */
+export function counterOpenFlags(space: Space, flags: boolean[]): (id: string) => boolean {
+  const lanes = space.service_points.flatMap((sp) => sp.lanes)
+  const counters = space.fixtures.filter((f) => f.kind === 'counter')
+  const on = new Set<string>()
+  lanes.forEach((l, i) => {
+    if (!flags[i]) return
+    let best: { id: string; d: number } | null = null
+    for (const c of counters) {
+      const b = bbox(c.poly)
+      const dx = Math.max(b.x0 - l.pos[0], 0, l.pos[0] - b.x1)
+      const dy = Math.max(b.y0 - l.pos[1], 0, l.pos[1] - b.y1)
+      const d = Math.hypot(dx, dy)
+      if (d <= 3 && (!best || d < best.d)) best = { id: c.id, d }
+    }
+    if (best) on.add(best.id)
+  })
+  return (id) => on.has(id)
 }
 
 const CODE: DotKind[] = ['shopper', 'passer', 'staff', 'group', 'waiting']
@@ -118,17 +158,21 @@ export function FloorPlan({ space, view, className }: { space: Space; view: Floo
   const queues = space.zones.filter((z) => z.kind === 'queue')
   const lanes = space.service_points.flatMap((sp) => sp.lanes)
   const counters = space.fixtures.filter((f) => f.kind === 'counter')
+  const openKey = JSON.stringify(view.openById ?? {}) + view.lanesOpen
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the open states' content
+  const laneOpen = useMemo(() => laneOpenFlags(space, view), [space, openKey])
+  const counterOn = useMemo(() => counterOpenFlags(space, laneOpen), [space, laneOpen])
 
   const spill = useMemo(() => (passage ? view.dots.filter((d) => d.k === 'waiting' && pointInPoly([d.x, d.y], passage.poly)) : []), [view.dots, passage])
   const spillKey = spill.length === 0 ? '' : `${Math.round(Math.min(...spill.map((d) => d.x)))}-${Math.round(Math.max(...spill.map((d) => d.x)))}`
 
-  // label layout: tills first, then areas, then the spill callout; each avoids what is already placed
+  // label layout: checkouts first, then areas, then the spill callout; each avoids what is already placed
   const layout = useMemo(() => {
     const taken: Box[] = []
     for (const f of space.fixtures) if (f.kind !== 'barrier') taken.push(bbox(f.poly))
     const tillBadges = lanes.map((l, i) => {
-      const open = i < view.lanesOpen
-      const text = `Till ${i + 1} · ${open ? 'open' : 'closed'}`
+      const open = laneOpen[i]
+      const text = `${l.label ?? `${l.kind === 'self_checkout' ? 'Self-checkout' : 'Checkout'} ${i + 1}`} · ${open ? 'open' : 'closed'}`
       const near = counters
         .map((c) => ({ c, b: bbox(c.poly) }))
         .sort((a, b) => Math.hypot(l.pos[0] - (a.b.x0 + a.b.x1) / 2, l.pos[1] - (a.b.y0 + a.b.y1) / 2) - Math.hypot(l.pos[0] - (b.b.x0 + b.b.x1) / 2, l.pos[1] - (b.b.y0 + b.b.y1) / 2))[0]
@@ -141,7 +185,7 @@ export function FloorPlan({ space, view, className }: { space: Space; view: Floo
     const areas: Placed[] = []
     const fs = 0.42
     if (passage) areas.push(place('Walkway', fs, C.ink, zoneCands(bbox(passage.poly), fs), taken, bounds))
-    queues.forEach((q, i) => areas.push(place(`Line for till ${i + 1}`, fs, C.ink, zoneCands(bbox(q.poly), fs), taken, bounds)))
+    queues.forEach((q, i) => areas.push(place(`Line for checkout ${i + 1}`, fs, C.ink, zoneCands(bbox(q.poly), fs), taken, bounds)))
     if (entry) areas.push(place('Entrance', fs, C.ink, zoneCands(bbox(entry.poly), fs), taken, bounds))
     let spillLbl: Placed | null = null
     let br: Box | null = null
@@ -155,7 +199,7 @@ export function FloorPlan({ space, view, className }: { space: Space; view: Floo
     }
     return { tillBadges, areas, spillLbl, br }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [space, view.lanesOpen, spillKey, P])
+  }, [space, laneOpen, spillKey, P])
 
   const heat = view.heat
   const heatCells = useMemo(() => {
@@ -205,8 +249,7 @@ export function FloorPlan({ space, view, className }: { space: Space; view: Floo
             </g>
           )
         }
-        const counterIdx = f.kind === 'counter' ? counters.findIndex((c) => c.id === f.id) : -1
-        const on = counterIdx >= 0 && counterIdx < view.lanesOpen
+        const on = f.kind === 'counter' && counterOn(f.id)
         return (
           <polygon
             key={f.id}

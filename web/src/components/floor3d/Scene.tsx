@@ -3,7 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import type { Level, Pt, Space } from '../../api/types'
-import type { Dot } from '../FloorPlan'
+import { counterOpenFlags, laneOpenFlags, type Dot } from '../FloorPlan'
 import { People } from './People'
 import { useTheme } from '../../theme'
 import {
@@ -346,16 +346,18 @@ function Fixture({ f, r, ctl, open, shadowTex }: { f: Space['fixtures'][number];
   )
 }
 
-function Fixtures({ space, ctl, lanesOpen }: { space: Space; ctl: Ctl; lanesOpen: number }) {
+function Fixtures({ space, ctl, lanesOpen, openById }: { space: Space; ctl: Ctl; lanesOpen: number; openById?: Record<string, boolean> }) {
   const shadowTex = useMemo(() => softShadowTexture(), [])
   useEffect(() => () => shadowTex.dispose(), [shadowTex])
-  const counters = space.fixtures.filter((f) => f.kind === 'counter')
+  const openKey = JSON.stringify(openById ?? {})
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the open states' content
+  const counterOn = useMemo(() => counterOpenFlags(space, laneOpenFlags(space, { lanesOpen, openById })), [space, lanesOpen, openKey])
   return (
     <>
       {space.fixtures
         .filter((f) => f.kind !== 'barrier')
         .map((f) => (
-          <Fixture key={f.id} f={f} r={bboxOf(f.poly)} ctl={ctl} open={f.kind === 'counter' && counters.findIndex((c) => c.id === f.id) < lanesOpen} shadowTex={shadowTex} />
+          <Fixture key={f.id} f={f} r={bboxOf(f.poly)} ctl={ctl} open={f.kind === 'counter' && counterOn(f.id)} shadowTex={shadowTex} />
         ))}
     </>
   )
@@ -675,12 +677,14 @@ export interface SceneProps {
   walkway: Level
   entrance: Level
   lanesOpen: number
+  /** Open state per checkout id (live); replays leave it out. */
+  openById?: Record<string, boolean>
   hatch: Rect | null
   defsRef: MutableRefObject<LabelDef[]>
   rootRef: MutableRefObject<HTMLElement | null>
 }
 
-export function Scene({ space, ctl, dots, smooth, walkway, entrance, lanesOpen, hatch, defsRef, rootRef }: SceneProps) {
+export function Scene({ space, ctl, dots, smooth, walkway, entrance, lanesOpen, openById, hatch, defsRef, rootRef }: SceneProps) {
   const passage = useMemo(() => space.zones.find((z) => z.kind === 'passage')?.poly ?? null, [space])
   const gl = useThree((s) => s.gl)
   const { theme, palette } = useTheme()
@@ -697,7 +701,7 @@ export function Scene({ space, ctl, dots, smooth, walkway, entrance, lanesOpen, 
       <Rig space={space} ctl={ctl} />
       <Floor space={space} />
       <Zones space={space} walkway={walkway} entrance={entrance} lanesOpen={lanesOpen} hatch={hatch} />
-      <Fixtures space={space} ctl={ctl} lanesOpen={lanesOpen} />
+      <Fixtures space={space} ctl={ctl} lanesOpen={lanesOpen} openById={openById} />
       <Barriers space={space} ctl={ctl} />
       <Walls space={space} ctl={ctl} />
       <People dots={dots} smooth={smooth} passage={passage} ctl={ctl} />

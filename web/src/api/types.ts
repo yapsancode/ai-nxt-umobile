@@ -188,7 +188,7 @@ export interface SiteInfo {
   name: string
   width_m: number
   depth_m: number
-  tills: number // staffed checkouts available
+  tills: number // staffed checkouts available (a custom plan needs at least one)
   self_checkouts: number
   active: boolean
   /** Made in the floor-plan editor (can be edited and deleted); built-in sites are templates. */
@@ -313,8 +313,8 @@ Endpoints (all JSON; dev server proxies /api to http://localhost:8080):
   POST /api/site      { id }              → SiteInfo        (switch the live floor to this plan)
   GET  /api/sites/{id}/space              → Space           (any site, e.g. to open it in the editor)
   POST /api/spaces/check  Space           → SpaceCheck      (validate only, nothing saved)
-  POST /api/spaces        Space           → SiteInfo        (save a custom plan: create, or update when the id
-                                             is an existing custom id; a built-in or empty id gets a new
+  POST /api/spaces        Space           → SiteInfo        (save a custom plan: a "custom-<n>" id is kept (update,
+                                             or restore under that id); a built-in or empty id gets a new
                                              "custom-<n>" id. 400 { error, check: SpaceCheck } when check fails)
   DELETE /api/spaces/{id}                 → { ok: true }    (custom only; 400 for the active site or a built-in)
   Custom plans are saved on the server in data/spaces/<id>.json and loaded at start. Spaces routes: manager only.

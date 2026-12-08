@@ -103,16 +103,16 @@ export function recordFor(space: Space | null, records: ZoneRecord[], kind: stri
 
 export const ACTION_LABEL: Record<string, string> = {
   do_nothing: 'Do nothing',
-  open_lane_2: 'Open another till',
+  open_lane_2: 'Open another checkout',
   fold_line: 'Fold the line inside the barriers',
   reroute: 'Send the line into the shop aisle',
-  single_line: 'One shared line for all tills',
+  single_line: 'One shared line for all checkouts',
 }
 
 /** Short owner labels for buttons. */
 export const SHORT_LABEL: Record<string, string> = {
   do_nothing: 'Do nothing',
-  open_lane_2: 'Open another till',
+  open_lane_2: 'Open another checkout',
   fold_line: 'Fold the line',
   reroute: 'Line into aisle',
   single_line: 'One shared line',
@@ -120,23 +120,25 @@ export const SHORT_LABEL: Record<string, string> = {
 
 export const ACTION_DONE: Record<string, string> = {
   do_nothing: 'Nothing changed',
-  open_lane_2: 'Another till opened',
+  open_lane_2: 'Another checkout opened',
   fold_line: 'Line folded inside the barriers',
   reroute: 'Line sent into the shop aisle',
   single_line: 'One shared line started',
 }
 
-/** Owner words for server text: lane -> till, passage -> walkway, queue -> line. */
+/** Owner words for server text: lane -> checkout, passage -> walkway, queue -> line (and an older server's "till" -> checkout). */
 export function owner(text: string): string {
   return text
-    .replace(/\blane (\d)/gi, (_m, n: string) => `till ${n}`)
-    .replace(/\bLane (\d)/g, 'Till $1')
+    .replace(/\blane (\d)/gi, (_m, n: string) => `checkout ${n}`)
+    .replace(/\bLane (\d)/g, 'Checkout $1')
     .replace(/\bpassage\b/g, 'walkway')
     .replace(/\bPassage\b/g, 'Walkway')
     .replace(/\bqueue\b/g, 'line')
     .replace(/\bQueue\b/g, 'Line')
-    .replace(/\bcheckout\b/g, 'till')
-    .replace(/\bCheckout\b/g, 'Till')
+    .replace(/\btills\b/g, 'checkouts')
+    .replace(/\bTills\b/g, 'Checkouts')
+    .replace(/\btill\b/g, 'checkout')
+    .replace(/\bTill\b/g, 'Checkout')
 }
 
 export function levelOf(l: Los): Level {

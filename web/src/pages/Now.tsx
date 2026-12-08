@@ -216,19 +216,20 @@ export function Now() {
   const a = frame.alert
   const lineLevel: Level = level === 'alert' || level === 'critical' ? 'blocked' : level === 'review' ? 'crowded' : level === 'watch' || q.length >= 4 ? 'busy' : 'clear'
   const f = frame.forecast
-  const tills = frame.lanes_open >= 2 ? 'Tills 1–2' : 'Till 1'
+  const open = frame.lanes_open
+  const checkouts = open >= 2 ? `Checkouts 1–${open}` : 'Checkout 1'
   const blocking = level === 'alert' || level === 'critical' || level === 'review'
 
   let strip: string
   if (level === 'ok') strip = 'All clear · line fits its area'
   else if (blocking) strip = `${level === 'review' ? 'Review · people standing in walkway' : 'Line blocking walkway'} · ${standing} in walkway${a.overlap_s > 0 ? ` · ${Math.round(a.overlap_s)} s` : ''}`
-  else strip = f.spill_in_s !== null && f.spill_in_s >= 5 ? `Getting busy · line reaches walkway in ~${mmss(f.spill_in_s)}` : 'Getting busy · arrivals above till capacity'
+  else strip = f.spill_in_s !== null && f.spill_in_s >= 5 ? `Getting busy · line reaches walkway in ~${mmss(f.spill_in_s)}` : 'Getting busy · arrivals above checkout capacity'
   const stripTone = level === 'ok' ? 'green' : level === 'watch' ? 'amber' : level === 'review' ? 'amber' : 'red'
 
   let fc: string
   if (blocking) fc = 'Line is in the walkway now'
   else if (f.spill_in_s !== null) fc = f.spill_in_s < 5 ? 'Line is reaching the walkway now' : `Line reaches walkway in ~${mmss(f.spill_in_s)}`
-  else fc = 'Steady: till keeps up'
+  else fc = 'Steady: checkouts keep up'
 
   const active = (id: string) => frame.tasks.some((t) => t.action === id && (t.status === 'sent' || t.status === 'acknowledged'))
   const tasks = [...frame.tasks].sort((x, y) => y.id - x.id)
@@ -238,18 +239,22 @@ export function Now() {
   return (
     <div className="ctl">
       <section className="stage">
-        {space ? <Floor3D space={space} view={viewFromFrame(frame)} density={frame.passage.density} /> : <div className="empty">Loading floor plan</div>}
-        <div className={`strip ${stripTone}`} role="status">
-          <span className={`zchip ${stripTone}`}>
-            <i />
-            {level === 'ok' ? 'Clear' : level === 'watch' ? 'Watch' : level === 'review' ? 'Review' : 'Alert'}
-          </span>
-          <span>{strip}</span>
-          {stale && <span className="muted">· some counts stale</span>}
+        <div className="stage-view">
+          {space ? <Floor3D space={space} view={viewFromFrame(frame)} density={frame.passage.density} /> : <div className="empty">Loading floor plan</div>}
+          <span className="feedlabel mono">Simulated camera feed</span>
+          {space?.assumed_dimensions && <span className="assumed mono">Floor size assumed · {space.width_m} × {space.depth_m} m</span>}
         </div>
-        <FloorLegend />
-        <span className="feedlabel mono">Camera feed (simulated for the demo)</span>
-        {space?.assumed_dimensions && <span className="assumed mono">Floor size assumed · {space.width_m} × {space.depth_m} m</span>}
+        <div className="stage-foot">
+          <div className={`strip ${stripTone}`} role="status">
+            <span className={`zchip ${stripTone}`}>
+              <i />
+              {level === 'ok' ? 'Clear' : level === 'watch' ? 'Watch' : level === 'review' ? 'Review' : 'Alert'}
+            </span>
+            <span>{strip}</span>
+            {stale && <span className="muted">· some counts stale</span>}
+          </div>
+          <FloorLegend />
+        </div>
       </section>
 
       <aside className="rpanel">
@@ -265,7 +270,7 @@ export function Now() {
         </section>
         <section className="sec">
           <h4>Zones</h4>
-          <ZoneRow icon="till" name={`Line · ${tills}`} chip={lineLevel} extra={<Spark trend={frame.trend} />}>
+          <ZoneRow icon="till" name={`Line · ${checkouts}`} chip={lineLevel} extra={<Spark trend={frame.trend} />}>
             {q.length} waiting · ~{mmss(q.est_wait_s)}
           </ZoneRow>
           <ZoneRow icon="arrows" name="Walkway" chip={pl}>
@@ -305,7 +310,7 @@ export function Now() {
                   <div className="seg">
                     {others.map((o) => (
                       <button key={o.id} type="button" disabled={busy !== null || active(o.id)} onClick={() => dispatch(o.id)} title={`Send: ${ACTION_LABEL[o.id] ?? owner(o.label)}`}>
-                        {o.id === 'fold_line' ? 'Fold line' : o.id === 'reroute' ? 'Into aisle' : o.id === 'open_lane_2' ? 'Another till' : o.id === 'single_line' ? 'Shared line' : owner(o.label)} · {minutes(o.blocked_s / 60)}
+                        {o.id === 'fold_line' ? 'Fold line' : o.id === 'reroute' ? 'Into aisle' : o.id === 'open_lane_2' ? 'Another checkout' : o.id === 'single_line' ? 'Shared line' : owner(o.label)} · {minutes(o.blocked_s / 60)}
                       </button>
                     ))}
                   </div>
