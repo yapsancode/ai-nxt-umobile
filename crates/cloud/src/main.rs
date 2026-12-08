@@ -3,6 +3,7 @@
 //! `web/src/api/types.ts`. If `web/dist` exists it is served at `/`.
 
 mod ai;
+mod auth;
 mod ids;
 mod link;
 mod routes;
@@ -36,7 +37,13 @@ async fn main() {
     let store = SettingsStore::load(Some(root.join("data").join("settings.json")), env_key);
     tracing::info!("AI key available: {}", store.public().api_key_set);
 
-    let state = state::AppState::new(space::Space::demo_concourse(), store);
+    let auth = auth::Auth::from_env();
+    match auth.room() {
+        // The code is meant to be read off the host's screen; the PIN is never printed.
+        Some(code) => tracing::info!("room code: {code} (visitors must join; settings need FLOWLINE_ADMIN_PIN)"),
+        None => tracing::info!("no room code: the server is open (local use)"),
+    }
+    let state = state::AppState::with_auth(space::Space::demo_concourse(), store, auth);
     tokio::spawn(state::run_sim_loop(state.clone()));
 
     let dist = root.join("web").join("dist");

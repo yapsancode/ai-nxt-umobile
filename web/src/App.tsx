@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'react'
-import { api, useStream } from './api/client'
-import type { Space } from './api/types'
+import { ApiError, UNAUTH_EVENT, api, useStream } from './api/client'
+import type { Me, Space } from './api/types'
 import { DemoControls } from './components/DemoControls'
 import { Icon, type IconName } from './components/Icon'
+import { Join } from './components/Join'
+import { PresenceBar } from './components/Presence'
 import { Pill } from './components/Widgets'
 import { Evaluation } from './pages/Evaluation'
 import { Floor } from './pages/Floor'
 import { Now } from './pages/Now'
 import { Settings } from './pages/Settings'
 import { Simulate } from './pages/Simulate'
-import { AppCtx } from './util'
+import { AppCtx, SessionCtx } from './util'
 
 const NAV: { path: string; label: string; icon: IconName }[] = [
   { path: '/floor', label: 'Floor team', icon: 'users' },
@@ -28,7 +30,114 @@ function useHash(): string {
   return h
 }
 
+const OFFLINE = 'Demo offline · the host has stopped the session. Trying again every 5 s'
+
+function Offline({ shown }: { shown: boolean }) {
+  return shown ? (
+    <div className="offline" role="alert">
+      {OFFLINE}.
+    </div>
+  ) : null
+}
+
+/** Phone-first view for floor staff: just their tasks and a Leave link. */
+function StaffApp({ me, leave }: { me: Me; leave: () => void }) {
+  const { frame, online } = useStream()
+  useEffect(() => {
+    if (window.location.hash !== '#/floor') window.location.replace('#/floor')
+  }, [])
+  return (
+    <AppCtx.Provider value={{ frame, online, space: null }}>
+      <div className="staff-shell">
+        <header className="staff-top">
+          <div className="wordmark">Flowline</div>
+          <span className="muted small staff-name">{me.name}</span>
+          <span className="spacer" />
+          <button type="button" className="linkbtn small" onClick={leave}>
+            Leave
+          </button>
+        </header>
+        <Offline shown={!online} />
+        <main className="staff-main">
+          <Floor staff />
+        </main>
+      </div>
+    </AppCtx.Provider>
+  )
+}
+
+/** Asks the server who we are; shows Join when a room code is needed. */
 export function App() {
+  const [me, setMe] = useState<Me | null>(null)
+  const [phase, setPhase] = useState<'loading' | 'join' | 'ready'>('loading')
+  const [notice, setNotice] = useState<string | undefined>()
+  const [down, setDown] = useState(false)
+
+  useEffect(() => {
+    if (phase !== 'loading') return
+    let dead = false
+    let t: number | undefined
+    const ask = () => {
+      api
+        .me()
+        .then((m) => {
+          if (dead) return
+          setMe(m)
+          setPhase('ready')
+          setDown(false)
+        })
+        .catch((e: unknown) => {
+          if (dead) return
+          if (e instanceof ApiError && e.status === 401) setPhase('join')
+          else {
+            setDown(true)
+            t = window.setTimeout(ask, 5000)
+          }
+        })
+    }
+    ask()
+    return () => {
+      dead = true
+      window.clearTimeout(t)
+    }
+  }, [phase])
+
+  useEffect(() => {
+    const f = () => {
+      setMe(null)
+      setNotice('Your session ended (the host may have restarted). Join again.')
+      setPhase('join')
+    }
+    window.addEventListener(UNAUTH_EVENT, f)
+    return () => window.removeEventListener(UNAUTH_EVENT, f)
+  }, [])
+
+  const leave = () => {
+    void api.leave().finally(() => {
+      setMe(null)
+      setNotice(undefined)
+      setPhase('join')
+    })
+  }
+
+  if (phase === 'loading') return <div className="join-wrap">{down ? <div className="notice">{OFFLINE}.</div> : <div className="muted">Loading</div>}</div>
+  if (phase === 'join' || !me)
+    return (
+      <Join
+        notice={notice}
+        onJoined={(m) => {
+          setMe(m)
+          setNotice(undefined)
+          setPhase('ready')
+        }}
+      />
+    )
+  return (
+    <SessionCtx.Provider value={{ me, leave }}>{me.role === 'staff' ? <StaffApp me={me} leave={leave} /> : <ManagerApp me={me} leave={leave} />}</SessionCtx.Provider>
+  )
+}
+
+function ManagerApp({ me, leave }: { me: Me; leave: () => void }) {
   const { frame, online } = useStream()
   const [space, setSpace] = useState<Space | null>(null)
   const route = useHash()
@@ -74,20 +183,17 @@ export function App() {
           <span className="spacer" />
           {frame && (
             <>
-              <Pill tone="neutral" title="The camera link is simulated in this demo">
+              <Pill tone="neutral" title="The camera link is simulated in this demo" className="link-pill">
                 {frame.link.mode === '5g' ? '5G slice' : 'Crowded Wi-Fi'} · {frame.link.latency_ms} ms (simulated)
               </Pill>
               {frame.scenario && <Pill tone="amber">SCENARIO</Pill>}
               {frame.paused && <Pill tone="neutral">Paused</Pill>}
             </>
           )}
+          <PresenceBar me={me} devices={frame?.devices ?? []} onLeave={leave} />
           <DemoControls />
         </header>
-        {!online && (
-          <div className="offline" role="alert">
-            Server offline. Retrying every 3 s{frame ? '; showing the last update' : ''}.
-          </div>
-        )}
+        <Offline shown={!online} />
         <nav className="nav" aria-label="More">
           {NAV.map((n) => (
             <a key={n.path} href={`#${n.path}`} className={route.startsWith(n.path) ? 'on' : ''} title={n.label} aria-label={n.label}>

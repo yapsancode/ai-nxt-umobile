@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, type SettingsPatch } from '../api/client'
+import { ApiError, adminPin, api, type SettingsPatch } from '../api/client'
 import type { Settings as S, SettingsTest } from '../api/types'
 import { DataKept, Pill } from '../components/Widgets'
 
@@ -13,9 +13,30 @@ export function Settings() {
   const [test, setTest] = useState<SettingsTest | null>(null)
   const [busy, setBusy] = useState<'save' | 'test' | null>(null)
 
-  useEffect(() => {
-    api.settings().then(setS).catch((e: Error) => setErr(e.message))
-  }, [])
+  const [pin, setPin] = useState(adminPin.get())
+  const [needPin, setNeedPin] = useState(false)
+
+  const load = () => {
+    api
+      .settings()
+      .then((v) => {
+        setS(v)
+        setNeedPin(false)
+        setErr(null)
+      })
+      .catch((e: Error) => {
+        setErr(e.message)
+        if (e instanceof ApiError && e.status === 403) setNeedPin(true)
+      })
+  }
+
+  useEffect(load, [])
+
+  // PIN lives in this tab's sessionStorage only
+  const applyPin = () => {
+    adminPin.set(pin.trim())
+    load()
+  }
 
   if (!s) {
     return (
@@ -23,7 +44,25 @@ export function Settings() {
         <div className="page-head">
           <h1>Settings</h1>
         </div>
-        {err ? <div className="err">{err}</div> : <div className="card empty">Loading</div>}
+        {needPin ? (
+          <div className="card form">
+            <label>
+              Admin PIN
+              <input className="input mono" type="password" inputMode="numeric" autoComplete="off" value={pin} onChange={(e) => setPin(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && applyPin()} />
+              <span className="hint">Settings are locked on a shared demo. The host knows the PIN. It stays in this tab only.</span>
+            </label>
+            <div className="actions">
+              <button type="button" className="btn primary" onClick={applyPin}>
+                Unlock
+              </button>
+            </div>
+            {err && <div className="err">{err}</div>}
+          </div>
+        ) : err ? (
+          <div className="err">{err}</div>
+        ) : (
+          <div className="card empty">Loading</div>
+        )}
         <DataKept defaultOpen />
       </div>
     )
@@ -75,6 +114,10 @@ export function Settings() {
       </div>
 
       <div className="card form">
+        <label>
+          Admin PIN (only on a shared demo)
+          <input className="input mono" type="password" inputMode="numeric" autoComplete="off" value={pin} placeholder="Only needed when the host set one" onChange={(e) => { setPin(e.target.value); adminPin.set(e.target.value.trim()) }} />
+        </label>
         <label>
           Provider
           <select

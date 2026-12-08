@@ -1,12 +1,14 @@
 //! REST + SSE routes: exactly the endpoints listed at the bottom of `web/src/api/types.ts`.
 
 use crate::ai;
+use crate::auth::{self, ApiErr as ApiError, Ctx, Role};
 use crate::settings::{Settings, SettingsUpdate};
 use crate::state::{Shared, TASK_ZONE, Task, TaskStatus};
+use axum::Extension;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
-use axum::response::{IntoResponse, Response};
+use axum::response::{AppendHeaders, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use proto::{WhatIf, WhatIfId};
@@ -17,7 +19,6 @@ use std::convert::Infallible;
 use std::path::PathBuf;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
-use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
 
 /// Horizon and seeds for the live what-if (10 min ahead, two seeded forks per option).
@@ -37,15 +38,6 @@ struct DataKept {
     stored: Vec<&'static str>,
     never_stored: Vec<&'static str>,
     retention: Vec<&'static str>,
-}
-
-/// JSON error `{ "error": "..." }` with a status code.
-pub struct ApiError(StatusCode, String);
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        (self.0, Json(json!({ "error": self.1 }))).into_response()
-    }
 }
 
 fn bad(msg: impl Into<String>) -> ApiError {
@@ -75,25 +67,51 @@ pub fn router(state: Shared, dist: Option<PathBuf>) -> Router {
         .route("/settings/test", post(test_settings))
         .route("/data-kept", get(data_kept))
         .route("/plan", post(post_plan))
-        .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "unknown endpoint".into()) });
+        .route("/health", get(health).options(health_options))
+        .route("/join", post(join))
+        .route("/me", get(me))
+        .route("/leave", post(leave))
+        .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "unknown endpoint".into()) })
+        // Added last so it wraps every route above (join/me/leave/health are let through inside).
+        .layer(axum::middleware::from_fn_with_state(state.clone(), auth::guard));
     let app = Router::new().nest("/api", api).with_state(state);
-    let app = match dist {
+    match dist {
         // SPA: unknown paths serve index.html so client-side routes survive a refresh.
         Some(d) => app.fallback_service(ServeDir::new(&d).fallback(ServeFile::new(d.join("index.html")))),
         None => app.route(
             "/",
             get(|| async { "Flowline API is running. Start the dashboard with: cd web && npm run dev" }),
         ),
-    };
-    app.layer(CorsLayer::permissive())
+    }
 }
 
 async fn get_space(State(s): State<Shared>) -> Json<space::Space> {
     Json(s.space.clone())
 }
 
-async fn stream(State(s): State<Shared>) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
-    let frames = BroadcastStream::new(s.tx.subscribe()).filter_map(|r| {
+/// Counts this stream as a connected device until it is dropped.
+struct StreamGuard {
+    state: Shared,
+    key: String,
+}
+
+impl Drop for StreamGuard {
+    fn drop(&mut self) {
+        self.state.auth.stream_closed(&self.key);
+    }
+}
+
+async fn stream(
+    State(s): State<Shared>,
+    Extension(ctx): Extension<Ctx>,
+) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
+    s.auth.stream_opened(&ctx.key);
+    let guard = StreamGuard {
+        state: s.clone(),
+        key: ctx.key,
+    };
+    let frames = BroadcastStream::new(s.tx.subscribe()).filter_map(move |r| {
+        let _held = &guard;
         // A lagging client just skips frames.
         r.ok()
             .map(|json| Ok(Event::default().event("frame").data(json.as_str())))
@@ -181,20 +199,20 @@ async fn compute_whatif(s: &Shared) -> Result<(sim::Snapshot, WhatIf), ApiError>
 /// CPU-bound (~0.2-3 s), so it runs on the blocking pool against a clone of the live floor.
 /// With `from: live`, plans start from a frozen copy of the floor; `recopy: true` (or no copy yet)
 /// takes a fresh one. The response carries `copied_at`, the clock of that copy.
-async fn post_plan(State(s): State<Shared>, Json(body): Json<Value>) -> ApiResult<Value> {
+async fn post_plan(
+    State(s): State<Shared>,
+    Extension(ctx): Extension<Ctx>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    // one plan at a time per visitor, 20 a minute; released when this handler returns
+    let _slot = auth::plan_slot(&s, &ctx.key)?;
     let recopy = body.get("recopy").and_then(Value::as_bool).unwrap_or(false);
     let req: sim::plan::PlanRequest =
         serde_json::from_value(body).map_err(|e| bad(format!("bad plan request: {e}")))?;
     if !(5.0..=30.0).contains(&req.minutes) {
         return Err(bad("minutes must be between 5 and 30"));
     }
-    let live = {
-        let mut inner = s.lock();
-        if recopy || inner.snapshot.is_none() {
-            inner.snapshot = Some(inner.sim.clone());
-        }
-        inner.snapshot.clone().expect("snapshot just set")
-    };
+    let live = s.snapshot_for(&ctx.key, recopy);
     let copied_at = live.clock();
     let space = s.space.clone();
     let r = tokio::task::spawn_blocking(move || sim::plan::plan(&space, Some(&live), &req))
@@ -226,7 +244,13 @@ async fn get_whatif(State(s): State<Shared>) -> ApiResult<Value> {
     Ok(Json(crate::ids::whatif_json(&compute_whatif(&s).await?.1)))
 }
 
-async fn recommend(State(s): State<Shared>) -> ApiResult<ai::Recommendation> {
+async fn recommend(State(s): State<Shared>, Extension(ctx): Extension<Ctx>) -> ApiResult<ai::Recommendation> {
+    if !s
+        .auth
+        .rate_ok(&ctx.key, "recommend", 5, std::time::Duration::from_secs(60))
+    {
+        return Err(ApiError::busy());
+    }
     let (snap, w) = compute_whatif(&s).await?;
     let cfg = s.settings().ai_config();
     let rec = ai::recommend(&s.http, &cfg, &snap, &w).await;
@@ -246,7 +270,11 @@ struct DispatchBody {
     action: WhatIfId,
 }
 
-async fn dispatch(State(s): State<Shared>, Json(b): Json<DispatchBody>) -> ApiResult<Task> {
+async fn dispatch(
+    State(s): State<Shared>,
+    Extension(ctx): Extension<Ctx>,
+    Json(b): Json<DispatchBody>,
+) -> ApiResult<Task> {
     let mut inner = s.lock();
     inner.note_dispatch();
     let task = Task {
@@ -258,6 +286,9 @@ async fn dispatch(State(s): State<Shared>, Json(b): Json<DispatchBody>) -> ApiRe
         created: inner.sim.clock(),
         ack: None,
         done: None,
+        sent_by: ctx.name.clone(),
+        ack_by: None,
+        acted_by: None,
     };
     inner.next_task_id += 1;
     inner.tasks.push(task.clone());
@@ -270,7 +301,7 @@ async fn get_tasks(State(s): State<Shared>) -> Json<Vec<Task>> {
 }
 
 /// Move a task to `next` if its current status allows it.
-fn transition(s: &Shared, id: u32, next: TaskStatus) -> ApiResult<Task> {
+fn transition(s: &Shared, who: Option<String>, id: u32, next: TaskStatus) -> ApiResult<Task> {
     use TaskStatus::*;
     let mut inner = s.lock();
     let clock = inner.sim.clock();
@@ -292,8 +323,12 @@ fn transition(s: &Shared, id: u32, next: TaskStatus) -> ApiResult<Task> {
         ));
     }
     task.status = next;
+    task.acted_by = who.clone();
     match next {
-        Acknowledged => task.ack = Some(clock),
+        Acknowledged => {
+            task.ack = Some(clock);
+            task.ack_by = who;
+        }
         Done => task.done = Some(clock),
         _ => {}
     }
@@ -312,14 +347,14 @@ fn transition(s: &Shared, id: u32, next: TaskStatus) -> ApiResult<Task> {
     Ok(Json(task))
 }
 
-async fn ack(State(s): State<Shared>, Path(id): Path<u32>) -> ApiResult<Task> {
-    transition(&s, id, TaskStatus::Acknowledged)
+async fn ack(State(s): State<Shared>, Extension(c): Extension<Ctx>, Path(id): Path<u32>) -> ApiResult<Task> {
+    transition(&s, c.name, id, TaskStatus::Acknowledged)
 }
-async fn done(State(s): State<Shared>, Path(id): Path<u32>) -> ApiResult<Task> {
-    transition(&s, id, TaskStatus::Done)
+async fn done(State(s): State<Shared>, Extension(c): Extension<Ctx>, Path(id): Path<u32>) -> ApiResult<Task> {
+    transition(&s, c.name, id, TaskStatus::Done)
 }
-async fn decline(State(s): State<Shared>, Path(id): Path<u32>) -> ApiResult<Task> {
-    transition(&s, id, TaskStatus::Declined)
+async fn decline(State(s): State<Shared>, Extension(c): Extension<Ctx>, Path(id): Path<u32>) -> ApiResult<Task> {
+    transition(&s, c.name, id, TaskStatus::Declined)
 }
 
 async fn get_history(State(s): State<Shared>) -> Json<Vec<HistoryEvent>> {
@@ -345,6 +380,75 @@ async fn get_evaluation(State(s): State<Shared>) -> ApiResult<Evaluation> {
     // The one number that is not simulated: measured from live use.
     ev.operator_decision_s = s.lock().operator_decision_s();
     Ok(Json(ev))
+}
+
+#[derive(serde::Deserialize)]
+struct JoinBody {
+    code: String,
+    name: String,
+    role: Role,
+}
+
+fn me_json(name: &str, role: Role, room: Option<&str>) -> Value {
+    json!({ "name": name, "role": role, "room": room })
+}
+
+/// Open a session. The code is the only secret; the cookie it sets is HttpOnly.
+async fn join(State(s): State<Shared>, headers: HeaderMap, Json(b): Json<JoinBody>) -> Result<Response, ApiError> {
+    let (token, name) = s.auth.join(&b.code, &b.name, b.role)?;
+    let body = Json(me_json(&name, b.role, s.auth.room()));
+    Ok((
+        AppendHeaders([(header::SET_COOKIE, auth::set_cookie(&token, &headers))]),
+        body,
+    )
+        .into_response())
+}
+
+async fn me(State(s): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
+    if s.auth.room().is_none() {
+        return Ok(Json(me_json("This device", Role::Manager, None)));
+    }
+    s.auth
+        .whoami(&auth::token_from(&headers).unwrap_or_default())
+        .map(|(n, r)| Json(me_json(&n, r, s.auth.room())))
+        .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "join required"))
+}
+
+async fn leave(State(s): State<Shared>, headers: HeaderMap) -> Response {
+    if let Some(t) = auth::token_from(&headers) {
+        s.auth.leave(&t);
+    }
+    (
+        AppendHeaders([(header::SET_COOKIE, auth::clear_cookie(&headers))]),
+        Json(json!({ "ok": true })),
+    )
+        .into_response()
+}
+
+/// Public. Never carries the room code.
+async fn health(State(s): State<Shared>) -> Response {
+    (
+        AppendHeaders([(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"))]),
+        Json(json!({
+            "ok": true,
+            "room_required": s.auth.room_required(),
+            "started_at": s.auth.started_at,
+            "devices": s.auth.devices().len(),
+        })),
+    )
+        .into_response()
+}
+
+async fn health_options() -> Response {
+    (
+        StatusCode::NO_CONTENT,
+        AppendHeaders([
+            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+            (header::ACCESS_CONTROL_ALLOW_METHODS, "GET, OPTIONS"),
+            (header::ACCESS_CONTROL_ALLOW_HEADERS, "content-type"),
+        ]),
+    )
+        .into_response()
 }
 
 async fn get_settings(State(s): State<Shared>) -> Json<Settings> {
@@ -482,6 +586,361 @@ mod tests {
         assert!(v.get("api_key").is_none());
     }
 
+    // ---- rooms, roles, sessions ----
+
+    fn room_app() -> (Router, Shared) {
+        let auth = crate::auth::Auth::new(Some("4821".into()), Some("0000".into()));
+        let state = AppState::with_auth(space::Space::demo_concourse(), SettingsStore::load(None, None), auth);
+        (router(state.clone(), None), state)
+    }
+
+    /// (status, body, cookie) for a request, optionally with a session cookie and extra headers.
+    async fn call_as(
+        app: &Router,
+        method: &str,
+        uri: &str,
+        cookie: Option<&str>,
+        body: Option<Value>,
+        extra: &[(&str, &str)],
+    ) -> (StatusCode, Value, Option<String>) {
+        let mut b = Request::builder().method(method).uri(uri);
+        if let Some(c) = cookie {
+            b = b.header("cookie", format!("flowline_session={c}"));
+        }
+        for (k, v) in extra {
+            b = b.header(*k, *v);
+        }
+        let req = match body {
+            Some(v) => b
+                .header("content-type", "application/json")
+                .body(Body::from(v.to_string())),
+            None => b.body(Body::empty()),
+        }
+        .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let set = res
+            .headers()
+            .get("set-cookie")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 24).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null), set)
+    }
+
+    async fn join_as(app: &Router, name: &str, role: &str) -> String {
+        let (st, v, set) = call_as(
+            app,
+            "POST",
+            "/api/join",
+            None,
+            Some(json!({"code": "4821", "name": name, "role": role})),
+            &[],
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["name"], name);
+        assert_eq!(v["room"], "4821");
+        let set = set.expect("join sets a cookie");
+        assert!(set.contains("HttpOnly") && set.contains("SameSite=Lax"), "{set}");
+        assert!(!set.contains("Secure"), "plain http must not be Secure: {set}");
+        set.split(';')
+            .next()
+            .unwrap()
+            .trim_start_matches("flowline_session=")
+            .to_string()
+    }
+
+    #[tokio::test]
+    async fn open_mode_needs_no_join() {
+        let (app, _) = app();
+        let (st, v, _) = call_as(&app, "GET", "/api/me", None, None, &[]).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(v["role"], "manager");
+        assert!(v["room"].is_null());
+        let (st, _, _) = call_as(
+            &app,
+            "POST",
+            "/api/scenario",
+            None,
+            Some(json!({"preset": "spot"})),
+            &[],
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let (st, _, _) = call_as(&app, "POST", "/api/settings", None, Some(json!({})), &[]).await;
+        assert_eq!(st, StatusCode::OK, "settings need no PIN in open mode");
+        let (st, _, _) = call_as(
+            &app,
+            "POST",
+            "/api/join",
+            None,
+            Some(json!({"code":"1","name":"x","role":"staff"})),
+            &[],
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "no room to join");
+    }
+
+    #[tokio::test]
+    async fn room_requires_a_session_and_the_right_code() {
+        let (app, _) = room_app();
+        for (m, u) in [
+            ("GET", "/api/space"),
+            ("GET", "/api/tasks"),
+            ("POST", "/api/scenario"),
+            ("GET", "/api/stream"),
+        ] {
+            let (st, v, _) = call_as(&app, m, u, None, if m == "POST" { Some(json!({})) } else { None }, &[]).await;
+            assert_eq!(st, StatusCode::UNAUTHORIZED, "{m} {u}");
+            assert_eq!(v["error"], "join required");
+        }
+        let (st, _, _) = call_as(&app, "GET", "/api/me", None, None, &[]).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED);
+        let (st, _, set) = call_as(
+            &app,
+            "POST",
+            "/api/join",
+            None,
+            Some(json!({"code": "9999", "name": "Eve", "role": "manager"})),
+            &[],
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        assert!(set.is_none(), "a wrong code sets no cookie");
+        let (st, _, _) = call_as(&app, "GET", "/api/space", Some("deadbeef"), None, &[]).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED, "a made-up token is refused");
+    }
+
+    #[tokio::test]
+    async fn join_cookie_is_secure_behind_https_and_leave_clears_it() {
+        let (app, _) = room_app();
+        let (_, _, set) = call_as(
+            &app,
+            "POST",
+            "/api/join",
+            None,
+            Some(json!({"code": "4821", "name": "Tuan", "role": "manager"})),
+            &[("x-forwarded-proto", "https")],
+        )
+        .await;
+        assert!(set.unwrap().contains("; Secure"));
+        let tok = join_as(&app, "Tuan", "manager").await;
+        let (st, v, _) = call_as(&app, "GET", "/api/me", Some(&tok), None, &[]).await;
+        assert_eq!((st, v["name"].as_str()), (StatusCode::OK, Some("Tuan")));
+        let (_, _, set) = call_as(&app, "POST", "/api/leave", Some(&tok), Some(json!({})), &[]).await;
+        assert!(set.unwrap().contains("Max-Age=0"));
+        let (st, _, _) = call_as(&app, "GET", "/api/me", Some(&tok), None, &[]).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED, "leaving ends the session");
+    }
+
+    #[tokio::test]
+    async fn staff_can_ack_a_task_but_not_steer_the_floor() {
+        let (app, state) = room_app();
+        let boss = join_as(&app, "Tuan", "manager").await;
+        let aina = join_as(&app, "Aina", "staff").await;
+        let (st, _, _) = call_as(
+            &app,
+            "POST",
+            "/api/scenario",
+            Some(&aina),
+            Some(json!({"preset": "spot"})),
+            &[],
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        for (m, u) in [
+            ("POST", "/api/dispatch"),
+            ("POST", "/api/plan"),
+            ("POST", "/api/recommend"),
+            ("GET", "/api/whatif"),
+            ("GET", "/api/settings"),
+            ("GET", "/api/evaluation"),
+        ] {
+            let (st, _, _) = call_as(
+                &app,
+                m,
+                u,
+                Some(&aina),
+                if m == "POST" { Some(json!({})) } else { None },
+                &[("x-admin-pin", "0000")],
+            )
+            .await;
+            assert_eq!(st, StatusCode::FORBIDDEN, "staff {m} {u}");
+        }
+        let (st, _, _) = call_as(&app, "GET", "/api/tasks", Some(&aina), None, &[]).await;
+        assert_eq!(st, StatusCode::OK);
+
+        let (st, t, _) = call_as(
+            &app,
+            "POST",
+            "/api/dispatch",
+            Some(&boss),
+            Some(json!({"action": "open_lane_2"})),
+            &[],
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(t["sent_by"], "Tuan");
+        let id = t["id"].as_u64().unwrap();
+        let (st, t, _) = call_as(
+            &app,
+            "POST",
+            &format!("/api/tasks/{id}/ack"),
+            Some(&aina),
+            Some(json!({})),
+            &[],
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(
+            (t["ack_by"].as_str(), t["acted_by"].as_str()),
+            (Some("Aina"), Some("Aina"))
+        );
+        let (_, t, _) = call_as(
+            &app,
+            "POST",
+            &format!("/api/tasks/{id}/done"),
+            Some(&aina),
+            Some(json!({})),
+            &[],
+        )
+        .await;
+        assert_eq!(t["status"], "done");
+        assert!(state.lock().sim.controls().lane2);
+    }
+
+    #[tokio::test]
+    async fn settings_need_the_admin_pin() {
+        let (app, _) = room_app();
+        let boss = join_as(&app, "Tuan", "manager").await;
+        let (st, _, _) = call_as(&app, "GET", "/api/settings", Some(&boss), None, &[]).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        let (st, _, _) = call_as(
+            &app,
+            "POST",
+            "/api/settings",
+            Some(&boss),
+            Some(json!({})),
+            &[("x-admin-pin", "1111")],
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        let (st, _, _) = call_as(
+            &app,
+            "POST",
+            "/api/settings",
+            Some(&boss),
+            Some(json!({})),
+            &[("x-admin-pin", "0000")],
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+
+        // a room without FLOWLINE_ADMIN_PIN: read-only
+        let auth = crate::auth::Auth::new(Some("4821".into()), None);
+        let state = AppState::with_auth(space::Space::demo_concourse(), SettingsStore::load(None, None), auth);
+        let app = router(state, None);
+        let boss = join_as(&app, "Tuan", "manager").await;
+        let (st, _, _) = call_as(&app, "GET", "/api/settings", Some(&boss), None, &[]).await;
+        assert_eq!(st, StatusCode::OK);
+        let (st, _, _) = call_as(
+            &app,
+            "POST",
+            "/api/settings",
+            Some(&boss),
+            Some(json!({})),
+            &[("x-admin-pin", "0000")],
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+    }
+
+    fn plan_body() -> Value {
+        json!({"from": "live", "situation": "as_now", "crowd_pct": 0, "lanes": 1, "minutes": 5, "recopy": false})
+    }
+
+    #[tokio::test]
+    async fn manager_can_plan_and_snapshots_are_per_session() {
+        let (app, state) = room_app();
+        let a = join_as(&app, "Tuan", "manager").await;
+        let b = join_as(&app, "Mei", "manager").await;
+        let (st, ra, _) = call_as(&app, "POST", "/api/plan", Some(&a), Some(plan_body()), &[]).await;
+        assert_eq!(st, StatusCode::OK, "{ra}");
+        let a_at = ra["copied_at"].as_str().unwrap().to_string();
+        state.lock().advance(600); // one minute of sim time
+        let (st, rb, _) = call_as(&app, "POST", "/api/plan", Some(&b), Some(plan_body()), &[]).await;
+        assert_eq!(st, StatusCode::OK, "{rb}");
+        assert_ne!(rb["copied_at"].as_str().unwrap(), a_at, "B copied later than A");
+        // A keeps its own frozen copy; a recopy takes a new one
+        let (_, ra2, _) = call_as(&app, "POST", "/api/plan", Some(&a), Some(plan_body()), &[]).await;
+        assert_eq!(ra2["copied_at"].as_str().unwrap(), a_at);
+        let mut again = plan_body();
+        again["recopy"] = json!(true);
+        let (_, ra3, _) = call_as(&app, "POST", "/api/plan", Some(&a), Some(again), &[]).await;
+        assert_ne!(ra3["copied_at"].as_str().unwrap(), a_at);
+        assert_eq!(state.snapshot_count(), 2);
+    }
+
+    #[test]
+    fn snapshots_are_capped_and_oldest_goes_first() {
+        let state = AppState::new(space::Space::demo_concourse(), SettingsStore::load(None, None));
+        for i in 0..(crate::state::MAX_SNAPSHOTS + 5) {
+            state.snapshot_for(&format!("k{i}"), false);
+        }
+        assert_eq!(state.snapshot_count(), crate::state::MAX_SNAPSHOTS);
+    }
+
+    #[tokio::test]
+    async fn recommend_is_rate_limited() {
+        let (app, state) = room_app();
+        let boss = join_as(&app, "Tuan", "manager").await;
+        // the settings engine is off in tests, so the built-in fallback answers quickly
+        state
+            .settings()
+            .update(crate::settings::SettingsUpdate {
+                engine: Some(crate::settings::Engine::Off),
+                ..Default::default()
+            })
+            .ok();
+        let mut codes = Vec::new();
+        for _ in 0..6 {
+            codes.push(
+                call_as(&app, "POST", "/api/recommend", Some(&boss), Some(json!({})), &[])
+                    .await
+                    .0,
+            );
+        }
+        assert_eq!(codes[5], StatusCode::TOO_MANY_REQUESTS, "{codes:?}");
+        assert_eq!(codes[0], StatusCode::OK, "{codes:?}");
+    }
+
+    #[tokio::test]
+    async fn health_is_public_and_never_has_the_code() {
+        let (app, _) = room_app();
+        let res = app
+            .clone()
+            .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()["access-control-allow-origin"], "*");
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(!text.contains("4821"), "{text}");
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            (v["ok"].clone(), v["room_required"].clone()),
+            (json!(true), json!(true))
+        );
+        assert!(v["started_at"].is_string() && v["devices"] == 0);
+        let (st, _, _) = call_as(&app, "OPTIONS", "/api/health", None, None, &[]).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        // /api/me with a bad session must not leak the code either
+        let (_, v, _) = call_as(&app, "GET", "/api/me", None, None, &[]).await;
+        assert!(!v.to_string().contains("4821"));
+    }
+
     #[test]
     fn frame_has_every_contract_key() {
         let sim = sim::Sim::new(space::Space::demo_concourse(), Controls::default());
@@ -506,6 +965,7 @@ mod tests {
             "trend",
             "heat",
             "tasks",
+            "devices",
         ] {
             assert!(v.get(k).is_some(), "Frame is missing `{k}`");
         }

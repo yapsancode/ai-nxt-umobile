@@ -137,6 +137,7 @@ name = "cloud"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "getrandom 0.4.4",
  "proto",
  "reqwest",
  "serde",
@@ -997,6 +998,7 @@ dependencies = [
  "serde",
  "serde_json",
  "space",
+ "web-time",
 ]
 
 [[package]]

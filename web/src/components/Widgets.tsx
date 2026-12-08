@@ -3,9 +3,9 @@ import { api } from '../api/client'
 import type { Alert, DataKept as DataKeptT, Frame, Space, ZoneRecord } from '../api/types'
 import { f1, f2, mmss, recordFor } from '../util'
 
-export function Pill({ tone, children, title }: { tone: 'neutral' | 'amber' | 'red' | 'green'; children: React.ReactNode; title?: string }) {
+export function Pill({ tone, children, title, className = '' }: { tone: 'neutral' | 'amber' | 'red' | 'green'; children: React.ReactNode; title?: string; className?: string }) {
   return (
-    <span className={`pill ${tone}`} title={title}>
+    <span className={`pill ${tone} ${className}`} title={title}>
       {children}
     </span>
   )

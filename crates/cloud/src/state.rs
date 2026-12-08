@@ -1,5 +1,6 @@
 //! Shared server state: the live sim, history, tasks, link and the sim loop.
 
+use crate::auth::{Auth, Device};
 use crate::link::LinkSim;
 use crate::settings::SettingsStore;
 use proto::{AlertLevel, WhatIfId};
@@ -33,6 +34,15 @@ pub struct Task {
     pub created: String,
     pub ack: Option<String>,
     pub done: Option<String>,
+    /// Who sent it (session name); absent in open mode.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sent_by: Option<String>,
+    /// Who pressed Got it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ack_by: Option<String>,
+    /// Who made the latest change (Got it, Done or Can't).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acted_by: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -53,6 +63,8 @@ pub struct Frame {
     pub speed: f64,
     pub link: LinkInfo,
     pub tasks: Vec<Task>,
+    /// Devices with an open live stream (empty in open mode).
+    pub devices: Vec<Device>,
 }
 
 // Let the link code read `frame.t`, `frame.alert`, `frame.records` directly.
@@ -84,6 +96,7 @@ impl Frame {
                 dropped_pct: 0.0,
             },
             tasks,
+            devices: Vec::new(),
         }
     }
 }
@@ -101,9 +114,6 @@ pub struct Inner {
     pub decisions: Vec<f64>,
     pub link: LinkSim,
     pub eval: Option<Evaluation>,
-    /// The frozen copy of the live floor that Simulate works on, so every adjustment starts from
-    /// the same moment. Replaced when the owner asks to copy the live floor again.
-    pub snapshot: Option<Sim>,
 }
 
 impl Inner {
@@ -118,7 +128,6 @@ impl Inner {
             decisions: Vec::new(),
             link: LinkSim::new(0x5EED_F10E),
             eval: None,
-            snapshot: None,
         }
     }
 
@@ -194,8 +203,15 @@ impl Inner {
     }
 }
 
+/// Most Simulate snapshots kept at once (one per visitor); the oldest is dropped first.
+pub const MAX_SNAPSHOTS: usize = 20;
+
 pub struct AppState {
     pub space: Space,
+    pub auth: Auth,
+    /// The frozen copy of the live floor that each visitor's Simulate works on, keyed by session
+    /// token (`local` when open), oldest first.
+    snapshots: Mutex<Vec<(String, Sim)>>,
     inner: Mutex<Inner>,
     pub settings: Mutex<SettingsStore>,
     pub tx: broadcast::Sender<Arc<String>>,
@@ -205,9 +221,16 @@ pub struct AppState {
 pub type Shared = Arc<AppState>;
 
 impl AppState {
+    #[cfg(test)]
     pub fn new(space: Space, settings: SettingsStore) -> Shared {
+        Self::with_auth(space, settings, Auth::open())
+    }
+
+    pub fn with_auth(space: Space, settings: SettingsStore, auth: Auth) -> Shared {
         let (tx, _) = broadcast::channel(16);
         Arc::new(AppState {
+            auth,
+            snapshots: Mutex::new(Vec::new()),
             inner: Mutex::new(Inner::new(space.clone())),
             space,
             settings: Mutex::new(settings),
@@ -219,6 +242,29 @@ impl AppState {
     /// Lock the floor state; a poisoned lock still holds valid data, so keep serving.
     pub fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// This visitor's frozen copy of the live floor; takes a fresh one when asked or when none exists.
+    pub fn snapshot_for(&self, key: &str, recopy: bool) -> Sim {
+        let mut snaps = self.snapshots.lock().unwrap_or_else(|e| e.into_inner());
+        let pos = snaps.iter().position(|(k, _)| k == key);
+        if let (Some(i), false) = (pos, recopy) {
+            return snaps[i].1.clone();
+        }
+        let fresh = self.lock().sim.clone();
+        if let Some(i) = pos {
+            snaps.remove(i);
+        }
+        snaps.push((key.to_string(), fresh.clone()));
+        while snaps.len() > MAX_SNAPSHOTS {
+            snaps.remove(0);
+        }
+        fresh
+    }
+
+    #[cfg(test)]
+    pub fn snapshot_count(&self) -> usize {
+        self.snapshots.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     pub fn settings(&self) -> MutexGuard<'_, SettingsStore> {
@@ -246,8 +292,9 @@ pub async fn run_sim_loop(state: Shared) {
         if n.is_multiple_of(5) {
             let live = inner.frame();
             let mode = inner.sim.controls().link;
-            if let Some(out) = inner.link.process(live, mode) {
+            if let Some(mut out) = inner.link.process(live, mode) {
                 drop(inner);
+                out.devices = state.auth.devices();
                 if let Ok(json) = serde_json::to_string(&out) {
                     // No receivers is fine: nobody is watching.
                     let _ = state.tx.send(Arc::new(json));

@@ -78,6 +78,36 @@ export interface Task {
   created: string
   ack: string | null
   done: string | null
+  /** Session name of whoever sent it (absent when the server is open, i.e. no room code). */
+  sent_by?: string
+  /** Who pressed Got it. */
+  ack_by?: string
+  /** Who made the latest change (Got it, Done or Can't). */
+  acted_by?: string
+}
+
+export type Role = 'manager' | 'staff'
+
+/** A device with an open live stream. */
+export interface Device {
+  name: string
+  role: Role
+  since: string // ISO-8601 UTC, when it joined
+}
+
+/** GET /api/me and POST /api/join. `room` is null when the server is open (no room code). */
+export interface Me {
+  name: string
+  role: Role
+  room: string | null
+}
+
+/** GET /api/health: public, never contains the room code. */
+export interface Health {
+  ok: boolean
+  room_required: boolean
+  started_at: string
+  devices: number
 }
 
 export interface Frame {
@@ -100,6 +130,7 @@ export interface Frame {
   trend: { clock: string; queue: number; passage_density: number }[] // last 10 min, one point per 10 s
   heat: { cell_m: number; cols: number; rows: number; values: number[] } // density p/m², row-major, row 0 at y=0
   tasks: Task[]
+  devices: Device[] // sessions with an open stream; empty when the server is open
 }
 
 export interface ScenarioControls {
@@ -225,6 +256,17 @@ Endpoints (all JSON; dev server proxies /api to http://localhost:8080):
   POST /api/settings/test                 → SettingsTest
   GET  /api/data-kept                     → DataKept
   POST /api/plan      PlanRequest         → PlanResult      (~1-3 s; runs several futures side by side)
+
+Rooms and roles (when the server has FLOWLINE_ROOM, or FLOWLINE_PUBLIC=1 which makes a random code):
+  GET  /api/health                        → Health          (public; CORS *)
+  POST /api/join { code, name, role }     → Me              (sets the HttpOnly cookie flowline_session; 403 wrong code)
+  GET  /api/me                            → Me              (401 {error:'join required'} when not joined; always 200 when open)
+  POST /api/leave                         → { ok: true }    (clears the cookie)
+  Without a session every other /api route is 401. role 'staff' may only call GET space/stream/tasks/history and
+  POST tasks/{id}/ack|done|decline (anything else: 403 'Manager only'). Settings need header X-Admin-Pin matching
+  FLOWLINE_ADMIN_PIN (403 otherwise; read-only if the server has no PIN). POST /api/plan: one in flight and 20/min per
+  session; POST /api/recommend: 5/min per session; both answer 429 'Busy, try again in a moment'.
+  Each session has its own Simulate snapshot (POST /api/plan with from 'live').
 */
 
 // ---------------------------------------------------------------------------------------------

@@ -7,7 +7,7 @@ import { Floor3D } from '../components/Floor3D'
 import { FloorLegend } from '../components/FloorLegend'
 import { standingInWalkway } from '../components/Owner'
 import { AlertCard, DataKept, ForecastLine, Measures, RecordsTable, Trend } from '../components/Widgets'
-import { ACTION_LABEL, LEVEL_TONE, LEVEL_WORD, levelOf, minutes, mmss, owner, useApp } from '../util'
+import { ACTION_LABEL, LEVEL_TONE, LEVEL_WORD, clockSecs, levelOf, minutes, mmss, owner, taskLine, useApp } from '../util'
 
 const SOURCE: Record<Recommendation['source'], string> = { hy4: 'HY4', codebuddy: 'CodeBuddy', fallback: 'Built-in advice' }
 
@@ -31,17 +31,7 @@ function effect(o: WhatIfOption, dn: WhatIfOption | null): string {
   return parts.join(' · ')
 }
 
-const secs = (c: string | null | undefined): number | null => {
-  if (!c) return null
-  const [h, m, s] = c.split(':').map(Number)
-  return Number.isFinite(h) && Number.isFinite(m) ? h * 3600 + m * 60 + (s || 0) : null
-}
-const hms = (c: string) => c.slice(0, 8)
-const gap = (a: string | null, b: string | null) => {
-  const x = secs(a)
-  const y = secs(b)
-  return x !== null && y !== null && y >= x ? ` (${Math.round(y - x)} s)` : ''
-}
+const secs = clockSecs
 
 function Spark({ trend }: { trend: Frame['trend'] }) {
   const pts = trend.slice(-60)
@@ -120,9 +110,7 @@ function TaskRow({ t, nowS, onResend, busy }: { t: Task; nowS: number | null; on
         </span>
       </div>
       <div className="trow-sub mono">
-        Sent {hms(t.created)}
-        {t.ack && ` · Got it ${hms(t.ack)}${gap(t.created, t.ack)}`}
-        {t.done && ` · Done ${hms(t.done)}${gap(t.ack ?? t.created, t.done)}`}
+        {taskLine(t)}
       </div>
       {noReply && (
         <button type="button" className="btn small" disabled={busy} onClick={() => onResend(t)}>

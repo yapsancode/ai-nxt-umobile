@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { Frame, Level, Los, Pt, Space, ZoneRecord } from './api/types'
+import type { Frame, Level, Los, Me, Pt, Space, Task, ZoneRecord } from './api/types'
 
 export interface AppState {
   frame: Frame | null
@@ -8,6 +8,40 @@ export interface AppState {
 }
 export const AppCtx = createContext<AppState>({ frame: null, online: false, space: null })
 export const useApp = () => useContext(AppCtx)
+
+/** Who is signed in (null while open/local) and how to leave. */
+export interface Session {
+  me: Me
+  leave: () => void
+}
+export const SessionCtx = createContext<Session | null>(null)
+export const useSession = () => useContext(SessionCtx)
+
+/** Clock text "12:04:09" → seconds, or null. */
+export const clockSecs = (c: string | null | undefined): number | null => {
+  if (!c) return null
+  const [h, m, s] = c.split(':').map(Number)
+  return Number.isFinite(h) && Number.isFinite(m) ? h * 3600 + m * 60 + (s || 0) : null
+}
+export const hms = (c: string) => c.slice(0, 8)
+/** " (11 s)" between two clock strings, or "". */
+export const gap = (a: string | null, b: string | null) => {
+  const x = clockSecs(a)
+  const y = clockSecs(b)
+  return x !== null && y !== null && y >= x ? ` (${Math.round(y - x)} s)` : ''
+}
+
+/** "sent by Tuan 12:04:09 · Aina got it 12:04:20 (11 s) · done 12:04:41" (names only when the server knows them). */
+export function taskLine(t: Task): string {
+  const parts = [`${t.sent_by ? `sent by ${t.sent_by} ` : 'sent '}${hms(t.created)}`]
+  if (t.ack) parts.push(`${t.ack_by ? `${t.ack_by} got it` : 'got it'} ${hms(t.ack)}${gap(t.created, t.ack)}`)
+  if (t.status === 'declined') parts.push(`${t.acted_by ? `${t.acted_by} can't` : "can't"}`)
+  if (t.done) {
+    const by = t.acted_by && t.acted_by !== t.ack_by ? ` by ${t.acted_by}` : ''
+    parts.push(`done${by} ${hms(t.done)}${gap(t.ack ?? t.created, t.done)}`)
+  }
+  return parts.join(' · ')
+}
 
 export function losOf(d: number): Los {
   if (d < 0.31) return 'A'
