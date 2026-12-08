@@ -5,6 +5,7 @@ import { DemoControls } from './components/DemoControls'
 import { ThemeToggle } from './components/ThemeToggle'
 import { Icon, type IconName } from './components/Icon'
 import { Join } from './components/Join'
+import { Logo } from './components/Logo'
 import { PresenceBar } from './components/Presence'
 import { Pill } from './components/Widgets'
 import { Evaluation } from './pages/Evaluation'
@@ -76,7 +77,7 @@ function StaffApp({ me, leave }: { me: Me; leave: () => void }) {
     <AppCtx.Provider value={{ frame, online, space: null }}>
       <div className="staff-shell">
         <header className="staff-top">
-          <div className="wordmark">Flowline</div>
+          <Logo />
           <span className="muted small staff-name">{me.name}</span>
           <span className="spacer" />
           <ThemeToggle />
@@ -194,7 +195,7 @@ function ManagerApp({ me, leave }: { me: Me; leave: () => void }) {
     <AppCtx.Provider value={{ frame, online, space }}>
       <div className="shell compact">
         <header className="topbar">
-          <div className="wordmark">Flowline</div>
+          <Logo />
           <nav className="views" aria-label="Views">
             <a href="#/" className={isLive ? 'on' : ''} aria-current={isLive ? 'page' : undefined}>
               <span className="vdot" />
