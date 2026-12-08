@@ -1,0 +1,255 @@
+import { useEffect, useRef, useState } from 'react'
+import type {
+  DataKept,
+  Evaluation,
+  Frame,
+  Health,
+  Me,
+  Role,
+  PlanRequest,
+  PlanResult,
+  HistoryEvent,
+  Preset,
+  Recommendation,
+  ScenarioControls,
+  ScenarioEvent,
+  Settings,
+  SettingsTest,
+  Space,
+  Task,
+  WhatIf,
+  WhatIfId,
+} from './types'
+import { loadEngine, startLoop, type LocalEngine } from '../engine/local'
+
+// ---------------------------------------------------------------------------------------------
+// Backend: a Flowline server (shared floor, multiplayer) when this page is served by one, else the
+// in-browser engine (solo; e.g. the static copy at tuandev.app/flowline/). Decided once at start.
+// ---------------------------------------------------------------------------------------------
+
+let local: LocalEngine | null = null
+export const isSolo = () => local !== null
+
+/** Pick the backend before the app renders. `?solo` forces solo mode (testing). */
+export async function initBackend(): Promise<'server' | 'solo'> {
+  const force = new URLSearchParams(window.location.search).has('solo')
+  if (!force) {
+    try {
+      const ctl = new AbortController()
+      const t = window.setTimeout(() => ctl.abort(), 3000)
+      const r = await fetch('/api/health', { cache: 'no-store', signal: ctl.signal })
+      window.clearTimeout(t)
+      if (r.ok && ((await r.json()) as Health).ok) return 'server'
+    } catch {
+      /* no server here: fall through to solo */
+    }
+  }
+  local = await loadEngine(42)
+  return 'solo'
+}
+
+/** Run an engine call as a promise; engine errors carry the same text the server would send. */
+function viaLocal<T>(f: (e: LocalEngine) => T): Promise<T> {
+  try {
+    return Promise.resolve(f(local!))
+  } catch (e) {
+    return Promise.reject(new ApiError(400, e instanceof Error ? e.message : String(e)))
+  }
+}
+
+const needsServer = (what: string) => Promise.reject(new ApiError(503, `${what} is available in the live session`))
+
+/** An API failure with its HTTP status, so pages can react to 401/403/429. */
+export class ApiError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+export const UNAUTH_EVENT = 'flowline:unauth'
+const PIN_KEY = 'flowline_admin_pin'
+
+/** The admin PIN lives in sessionStorage only (gone when the tab closes). */
+export const adminPin = {
+  get: () => {
+    try {
+      return window.sessionStorage.getItem(PIN_KEY) ?? ''
+    } catch {
+      return ''
+    }
+  },
+  set: (v: string) => {
+    try {
+      if (v) window.sessionStorage.setItem(PIN_KEY, v)
+      else window.sessionStorage.removeItem(PIN_KEY)
+    } catch {
+      /* private mode: keep going without storage */
+    }
+  },
+}
+
+async function http<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {}
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const pin = path.startsWith('/api/settings') ? adminPin.get() : ''
+  if (pin) headers['X-Admin-Pin'] = pin
+  const res = await fetch(path, {
+    method,
+    headers,
+    credentials: 'same-origin',
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (!res.ok) {
+    let msg = ''
+    try {
+      msg = (await res.text()).slice(0, 300)
+    } catch {
+      /* ignore */
+    }
+    let said = ''
+    try {
+      said = (JSON.parse(msg) as { error?: string }).error ?? ''
+    } catch {
+      /* not JSON */
+    }
+    if (res.status === 401 && path !== '/api/me' && path !== '/api/join') window.dispatchEvent(new Event(UNAUTH_EVENT))
+    if (res.status === 429) throw new ApiError(429, 'Busy, try again in a moment')
+    if (res.status === 403) throw new ApiError(403, said || 'Manager only')
+    if (res.status === 401) throw new ApiError(401, said || 'join required')
+    throw new ApiError(res.status, `${method} ${path} failed: ${res.status}${msg ? ' ' + msg : ''}`)
+  }
+  return (await res.json()) as T
+}
+
+const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms))
+
+/** The planner allows one run per visitor at a time: a 429 means our previous run is finishing, so wait and retry. */
+async function planWithRetry(r: PlanRequest): Promise<PlanResult> {
+  for (let i = 0; ; i++) {
+    try {
+      return await http<PlanResult>('/api/plan', 'POST', r)
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 429) || i >= 4) throw e
+      await sleep(1200)
+    }
+  }
+}
+
+export type ScenarioPatch = Partial<ScenarioControls> & { preset?: Preset; event?: ScenarioEvent; reset?: boolean }
+export type SettingsPatch = Partial<Settings> & { api_key?: string }
+
+const SOLO_ME: Me = { name: 'You', role: 'manager', room: null }
+const started = new Date().toISOString()
+
+export const api = {
+  space: () => (local ? viaLocal((e) => e.space()) : http<Space>('/api/space')),
+  scenario: () => (local ? viaLocal((e) => e.scenario()) : http<ScenarioControls>('/api/scenario')),
+  setScenario: (p: ScenarioPatch) =>
+    local ? viaLocal((e) => e.setScenario(p as Parameters<LocalEngine['setScenario']>[0])) : http<ScenarioControls>('/api/scenario', 'POST', p),
+  whatif: () => (local ? viaLocal((e) => e.whatif()) : http<WhatIf>('/api/whatif')),
+  recommend: () => (local ? needsServer('AI advice') : http<Recommendation>('/api/recommend', 'POST', {})),
+  dispatch: (action: WhatIfId) => (local ? viaLocal((e) => e.dispatch(action)) : http<Task>('/api/dispatch', 'POST', { action })),
+  taskAct: (id: number, act: 'ack' | 'done' | 'decline') =>
+    local ? viaLocal((e) => e.taskAct(id, act)) : http<Task>(`/api/tasks/${id}/${act}`, 'POST', {}),
+  tasks: () => (local ? viaLocal((e) => e.tasks()) : http<Task[]>('/api/tasks')),
+  history: () => (local ? viaLocal((e) => e.history()) : http<HistoryEvent[]>('/api/history')),
+  evaluation: () => (local ? needsServer('Results') : http<Evaluation>('/api/evaluation')),
+  settings: () => (local ? needsServer('Settings') : http<Settings>('/api/settings')),
+  saveSettings: (p: SettingsPatch) => (local ? needsServer('Settings') : http<Settings>('/api/settings', 'POST', p)),
+  testSettings: () => (local ? needsServer('Settings') : http<SettingsTest>('/api/settings/test', 'POST', {})),
+  plan: (r: PlanRequest) => (local ? viaLocal((e) => e.plan(r) as PlanResult) : planWithRetry(r)),
+  health: () =>
+    local ? Promise.resolve<Health>({ ok: true, room_required: false, started_at: started, devices: 0 }) : http<Health>('/api/health'),
+  me: () => (local ? Promise.resolve(SOLO_ME) : http<Me>('/api/me')),
+  join: (code: string, name: string, role: Role) =>
+    local ? Promise.resolve(SOLO_ME) : http<Me>('/api/join', 'POST', { code, name, role }),
+  leave: () => (local ? Promise.resolve({ ok: true }) : http<{ ok: boolean }>('/api/leave', 'POST', {})),
+  dataKept: () => (local ? needsServer('Data kept') : http<DataKept>('/api/data-kept')),
+}
+
+/** Solo mode only: the host's live session, if one is running (read from live.json next to the page). */
+export async function findLiveSession(): Promise<string | null> {
+  try {
+    const live = (await (await fetch(`live.json?t=${Date.now()}`, { cache: 'no-store' })).json()) as { url?: string | null }
+    if (!live.url) return null
+    const base = live.url.replace(/\/$/, '')
+    const h = (await (await fetch(`${base}/api/health`, { cache: 'no-store' })).json()) as Health
+    return h.ok ? base : null
+  } catch {
+    return null
+  }
+}
+
+export interface StreamState {
+  frame: Frame | null
+  online: boolean
+}
+
+/** Subscribes to the SSE stream; marks offline on error and retries every 5 s. A stream that ends because the session is gone sends the user back to Join. */
+export function useStream(): StreamState {
+  const [frame, setFrame] = useState<Frame | null>(null)
+  const [online, setOnline] = useState(false)
+  const lastRef = useRef(0)
+
+  useEffect(() => {
+    if (local) {
+      const loop = startLoop(local, (f) => {
+        setFrame(f)
+        setOnline(true)
+      })
+      return () => loop.stop()
+    }
+    let es: EventSource | null = null
+    let retry: number | undefined
+    let dead = false
+
+    const connect = () => {
+      if (dead) return
+      es = new EventSource('/api/stream')
+      es.addEventListener('frame', (ev) => {
+        try {
+          const f = JSON.parse((ev as MessageEvent<string>).data) as Frame
+          lastRef.current = Date.now()
+          setFrame(f)
+          setOnline(true)
+        } catch {
+          /* ignore malformed frame */
+        }
+      })
+      es.onerror = () => {
+        setOnline(false)
+        es?.close()
+        es = null
+        if (dead) return
+        // EventSource hides the status code: ask /api/me whether we were signed out
+        void api.me().catch((e) => {
+          if (e instanceof ApiError && e.status === 401) window.dispatchEvent(new Event(UNAUTH_EVENT))
+        })
+        retry = window.setTimeout(connect, 5000)
+      }
+    }
+    connect()
+
+    // watchdog: a silent stream is treated as offline and reopened
+    const dog = window.setInterval(() => {
+      if (lastRef.current && Date.now() - lastRef.current > 8000 && es) {
+        setOnline(false)
+        es.close()
+        es = null
+        lastRef.current = 0
+        connect()
+      }
+    }, 2000)
+
+    return () => {
+      dead = true
+      es?.close()
+      window.clearTimeout(retry)
+      window.clearInterval(dog)
+    }
+  }, [])
+
+  return { frame, online }
+}

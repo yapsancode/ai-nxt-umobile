@@ -1,0 +1,12 @@
+[package]
+name = "proto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Record and message types shared by the simulator, server and (later) the edge detector. Mirrors web/src/api/types.ts."
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

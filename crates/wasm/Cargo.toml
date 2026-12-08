@@ -1,0 +1,18 @@
+[package]
+name = "flowline-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Flowline simulator in the browser (WebAssembly): solo mode with no server."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+proto.workspace = true
+space.workspace = true
+sim.workspace = true
+wasm-bindgen = "=0.2.130"
+

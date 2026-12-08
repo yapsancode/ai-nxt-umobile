@@ -1,0 +1,26 @@
+[package]
+name = "cloud"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Flowline API server: runs the simulator live, serves REST + SSE, settings and the HY4 recommendation."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+proto.workspace = true
+space.workspace = true
+sim.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+axum.workspace = true
+tower-http.workspace = true
+reqwest.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+# OS randomness for session tokens and the room code (already in the tree via rustls)
+getrandom = "0.4"
+
+[dev-dependencies]
+tower.workspace = true

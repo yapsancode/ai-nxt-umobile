@@ -1,0 +1,20 @@
+[package]
+name = "sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Scenario Lab: simulated floor (collision-free speed model, service stations), what-if engine, policy evaluation."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+proto.workspace = true
+space.workspace = true
+
+[[bin]]
+name = "sim"
+path = "src/main.rs"
+
+# Browser builds only: `std::time::Instant` panics on wasm32-unknown-unknown.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time = "1"

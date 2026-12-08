@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flowline · Architecture</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{--bg:#141412;--card:#1B1B19;--muted:#232321;--line:#2F2F2C;--text:#F3F3EE;--sub:#A6A69E;--dim:#6E6E67;
+        --blue:#0000F2;--link:#7FA2FF;--amber:#EDB045;--red:#FF6B5E;--green:#7ED79B;
+        --mono:'IBM Plex Mono',ui-monospace,Consolas,monospace;--sans:'Inter',system-ui,'Segoe UI',sans-serif}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:13px/1.45 var(--sans);
+       background-image:radial-gradient(rgba(127,162,255,.07) 1px,transparent 1.4px);background-size:14px 14px}
+  header{padding:28px 36px 10px;display:flex;justify-content:space-between;align-items:flex-end;gap:24px;flex-wrap:wrap}
+  .kicker{font:500 10px var(--mono);letter-spacing:.14em;color:var(--link);text-transform:uppercase}
+  h1{font:300 34px/1.1 var(--sans);margin:6px 0 0;letter-spacing:-.01em}
+  .legend{display:flex;gap:18px;flex-wrap:wrap;font:10px var(--mono);color:var(--sub)}
+  .legend i{display:inline-block;width:22px;height:0;border-top:2px solid var(--link);vertical-align:middle;margin-right:6px}
+  .legend i.dash{border-top-style:dashed;border-color:var(--sub)}
+  .legend i.ai{border-color:var(--amber)}
+  .legend b{display:inline-block;width:9px;height:9px;border:1px solid var(--link);margin-right:6px;vertical-align:-1px}
+  .legend b.pick{border-style:dashed;border-color:var(--amber)}
+  main{padding:16px 36px 36px;position:relative}
+  #wires{position:absolute;inset:0;pointer-events:none;overflow:visible;z-index:0}
+  .grid{display:grid;grid-template-columns:1fr 150px 1.35fr 1fr;gap:0 34px;position:relative;z-index:1}
+  .col{display:flex;flex-direction:column;gap:14px}
+  .colhead{font:500 10px var(--mono);letter-spacing:.14em;color:var(--sub);text-transform:uppercase;
+           border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:2px;display:flex;justify-content:space-between}
+  .colhead span{color:var(--dim)}
+  .box{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:12px 14px}
+  .box h3{margin:0 0 4px;font:500 13px var(--sans);display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+  .box h3 em{font:400 9.5px var(--mono);color:var(--link);font-style:normal;letter-spacing:.04em;white-space:nowrap}
+  .box p{margin:0;color:var(--sub);font-size:11.5px}
+  .box ul{margin:6px 0 0;padding:0;list-style:none}
+  .box li{font:10.5px var(--mono);color:var(--sub);padding:3px 0;border-top:1px solid var(--muted)}
+  .box li:first-child{border-top:0}
+  .box li b{color:var(--text);font-weight:500}
+  .box.accent{border-color:var(--link);box-shadow:inset 3px 0 0 var(--blue)}
+  .box.ai{border-color:rgba(237,176,69,.55);box-shadow:inset 3px 0 0 var(--amber)}
+  .box.pick{border-style:dashed}
+  .tag{display:inline-block;font:500 9px var(--mono);padding:2px 6px;border-radius:3px;border:1px solid var(--line);color:var(--sub);margin:6px 4px 0 0}
+  .tag.p{border-color:var(--amber);color:var(--amber)}
+  .tag.ok{border-color:rgba(126,215,155,.5);color:var(--green)}
+  .link5g{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+  .pipe{writing-mode:vertical-rl;transform:rotate(180deg);font:500 10px var(--mono);letter-spacing:.2em;color:var(--link)}
+  .slice{width:100%;border:1px solid var(--link);border-radius:6px;padding:12px 10px;text-align:center;
+         background:linear-gradient(180deg,rgba(0,0,242,.16),rgba(0,0,242,.04))}
+  .slice b{display:block;font:300 26px var(--sans);color:var(--text)}
+  .slice span{display:block;font:9.5px var(--mono);color:var(--sub);margin-top:2px}
+  .slice.bad{border-color:var(--line);background:none;opacity:.8}
+  .slice.bad b{color:var(--red);font-size:20px}
+  .db{border-color:var(--link)}
+  .db .cyl{height:10px;border:1px solid var(--link);border-bottom:0;border-radius:50%/100% 100% 0 0;margin:-4px -2px 8px}
+  .loop{margin-top:26px;display:grid;grid-template-columns:repeat(5,1fr);gap:0;border:1px solid var(--line);border-radius:6px;background:var(--card);overflow:hidden}
+  .step{padding:12px 14px;border-left:1px solid var(--line);position:relative}
+  .step:first-child{border-left:0}
+  .step .n{font:500 9.5px var(--mono);color:var(--link);letter-spacing:.12em}
+  .step b{display:block;font:500 14px var(--sans);margin:3px 0 2px}
+  .step p{margin:0;font-size:11px;color:var(--sub)}
+  .step:not(:last-child):after{content:"›";position:absolute;right:-7px;top:40%;color:var(--link);font-size:18px;background:var(--card);line-height:1;padding:0 2px;z-index:2}
+  footer{padding:0 36px 30px;display:flex;justify-content:space-between;color:var(--dim);font:10px var(--mono);gap:20px;flex-wrap:wrap}
+  footer .priv{color:var(--green)}
+  svg path{fill:none}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="kicker">AI NXT 2026 · Challenge 01 · Visitor flow</div>
+    <h1>Flowline: system architecture</h1>
+  </div>
+  <div class="legend">
+    <span><i></i>numbers (counts, grids)</span>
+    <span><i class="ai"></i>AI calls (HY4 via TokenHub)</span>
+    <span><i class="dash"></i>actions / control</span>
+    <span><b></b>decided</span>
+    <span><b class="pick"></b>open choice (current pick)</span>
+  </div>
+</header>
+
+<main>
+<svg id="wires"></svg>
+<div class="grid">
+
+  <!-- EDGE -->
+  <section class="col">
+    <div class="colhead">1 · Edge <span>at the mall</span></div>
+    <div class="box" id="cam">
+      <h3>Cameras &amp; sensors <em>wire-free · 5G</em></h3>
+      <p>Placed where crowds form: entrance, pop-up counter, passage. Synthetic or anonymised clip for the demo.</p>
+    </div>
+    <div class="box pick" id="det">
+      <h3>Detect &amp; track <em>Rust · ort</em></h3>
+      <ul>
+        <li><b>RF-DETR</b> (Apache) on ONNX Runtime <span class="tag p">pick · vs YOLO26</span></li>
+        <li><b>jamtrack-rs</b> OC-SORT: same person across frames</li>
+        <li>TensorRT / CUDA, CPU fallback</li>
+      </ul>
+    </div>
+    <div class="box accent" id="agg">
+      <h3>Edge aggregator <em>crate: edge</em></h3>
+      <ul>
+        <li>zone counts: <b>arrivals · waiting · passing</b></li>
+        <li>0.5 m floor grid: occupancy · dwell · flow</li>
+        <li>frame time + confidence per record</li>
+        <li><b>video discarded here</b></li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- 5G -->
+  <section class="col">
+    <div class="colhead">2 · Link</div>
+    <div class="link5g">
+      <div class="slice" id="slice">
+        <b>20 ms</b>
+        <span>5G network slice</span>
+        <span>guaranteed in crowds</span>
+      </div>
+      <div class="pipe">MQTT 5 · site/zone topics</div>
+      <span class="tag p">pick · vs Zenoh</span>
+      <div class="slice bad">
+        <b>2.5 s</b>
+        <span>crowded Wi-Fi</span>
+        <span>zones go uncertain</span>
+      </div>
+      <span class="tag">demo: simulated, labelled</span>
+    </div>
+  </section>
+
+  <!-- CORE -->
+  <section class="col">
+    <div class="colhead">3 · Rust core <span>tokio · axum · localhost</span></div>
+    <div class="box accent" id="ingest">
+      <h3>Ingest <em>crate: cloud</em></h3>
+      <p>Subscribes to MQTT, validates records, batches writes every 1 s, keeps live state in memory per site.</p>
+    </div>
+    <div class="box accent" id="rules">
+      <h3>Rules engine <em>every second</em></h3>
+      <ul>
+        <li>queue outline ∩ passage → <b>overlap seconds</b></li>
+        <li>stationary group (position + duration) → <b>Review</b></li>
+        <li>stale data → zone <b>uncertain</b> · missing → <b>unknown</b></li>
+      </ul>
+    </div>
+    <div class="box accent" id="sim">
+      <h3>What-if simulator <em>crate: sim</em></h3>
+      <p>Forks live state, runs each move 10–15 min ahead: do nothing · open lane 2 · split line · reroute. Thousands of runs/s; also compiles to WASM.</p>
+    </div>
+    <div class="box ai" id="agent">
+      <h3>HY4 agent <em>function calling</em></h3>
+      <ul>
+        <li><b>hy4-flash</b>: alert sentence, staff message (fast)</li>
+        <li><b>hy4</b>: recommendation card (deep reasoning)</li>
+        <li>tools: zone_metrics · heatmap_summary · similar_past_events · run_simulation · data_quality</li>
+      </ul>
+    </div>
+    <div class="box" id="api">
+      <h3>axum API <em>REST + SSE</em></h3>
+      <p>Serves the dashboard, pushes live updates, receives decisions and interventions.</p>
+    </div>
+  </section>
+
+  <!-- DATA + PEOPLE -->
+  <section class="col">
+    <div class="colhead">4 · Data &amp; people</div>
+    <div class="box db" id="db">
+      <div class="cyl"></div>
+      <h3>PostgreSQL <em>sqlx</em></h3>
+      <ul>
+        <li><b>TimescaleDB</b>: zone_counts, cell_* hypertables, rollups</li>
+        <li><b>PostGIS</b>: zones, 0.5 m floor grid</li>
+        <li>alerts · interventions · outcomes</li>
+        <li>LISTEN/NOTIFY → live push</li>
+      </ul>
+    </div>
+    <div class="box ai" id="tokenhub">
+      <h3>Tencent TokenHub <em>over 5G</em></h3>
+      <p>hy4 and hy4-flash, OpenAI-compatible API. Receives numbers only, never video.</p>
+    </div>
+    <div class="box accent" id="dash">
+      <h3>Supervisor dashboard <em>browser</em></h3>
+      <ul>
+        <li>React + Vite · <b>three.js r187</b> WebGPU + TSL</li>
+        <li>R3F v10 beta · digital twin + 6 heatmap layers</li>
+        <li>alert · simulate · decide · history · evaluation</li>
+      </ul>
+    </div>
+    <div class="box" id="staff">
+      <h3>Floor team &amp; signs <em>phones · displays</em></h3>
+      <p>Task "Open lane 2 now", confirm on site with a photo. Signage reroutes arrivals.</p>
+    </div>
+  </section>
+</div>
+
+<div class="loop">
+  <div class="step"><span class="n">01 · SENSE</span><b>Count</b><p>Arrivals, waiting, passing per zone + floor grid</p></div>
+  <div class="step"><span class="n">02 · ALERT</span><b>Explain</b><p>Zone, reason, overlap, data age, confidence</p></div>
+  <div class="step"><span class="n">03 · SIMULATE</span><b>Test moves</b><p>HY4 compares futures with past outcomes</p></div>
+  <div class="step"><span class="n">04 · ACT</span><b>Dispatch</b><p>Supervisor decides; staff and signs act over 5G</p></div>
+  <div class="step"><span class="n">05 · VERIFY</span><b>Learn</b><p>Passage and entrance checked; outcome stored</p></div>
+</div>
+</main>
+
+<footer>
+  <span class="priv">● Privacy: only counts, grids and timestamps are stored. No video, no faces.</span>
+  <span>Dev: CodeBuddy CLI (builds code, headless reports) · Hermes Ultramarine theme</span>
+</footer>
+
+<script>
+const wires = [
+  ['cam','det','n'], ['det','agg','n'],
+  ['agg','slice','n'], ['slice','ingest','n'],
+  ['ingest','db','n'], ['ingest','rules','n'], ['rules','sim','n'],
+  ['sim','agent','ai'], ['db','agent','ai'], ['agent','tokenhub','ai'],
+  ['rules','api','n'], ['agent','api','ai'], ['api','dash','n'],
+  ['dash','api','c'], ['api','staff','c']
+];
+const colors = {n:'#7FA2FF', ai:'#EDB045', c:'#A6A69E'};
+function draw(){
+  const svg = document.getElementById('wires'), main = svg.parentElement.getBoundingClientRect();
+  svg.setAttribute('width', main.width); svg.setAttribute('height', main.height);
+  let out = '<defs>' + Object.entries(colors).map(([k,c]) =>
+    `<marker id="m${k}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="${c}" stroke="none"/></marker>`).join('') + '</defs>';
+  const seen = {};
+  for (const [a,b,k] of wires){
+    const A = document.getElementById(a).getBoundingClientRect(), B = document.getElementById(b).getBoundingClientRect();
+    const key = [a,b].sort().join('|'); const off = seen[key] ? 8 : 0; seen[key] = 1;
+    let x1,y1,x2,y2,d;
+    if (B.left > A.right - 4){ // left -> right
+      x1 = A.right - main.left; y1 = A.top + A.height/2 - main.top + off;
+      x2 = B.left - main.left - 2; y2 = B.top + B.height/2 - main.top + off;
+      const mx = (x1+x2)/2; d = `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+    } else if (A.left > B.right - 4){ // right -> left
+      x1 = A.left - main.left; y1 = A.top + A.height/2 - main.top + off;
+      x2 = B.right - main.left + 2; y2 = B.top + B.height/2 - main.top + off;
+      const mx = (x1+x2)/2; d = `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+    } else { // same column
+      const down = B.top > A.top;
+      x1 = A.left + A.width*(0.5) - main.left + off*2; y1 = (down ? A.bottom : A.top) - main.top;
+      x2 = x1; y2 = (down ? B.top - 2 : B.bottom + 2) - main.top;
+      d = `M${x1},${y1} L${x2},${y2}`;
+    }
+    out += `<path d="${d}" stroke="${colors[k]}" stroke-width="1.4" ${k==='c'?'stroke-dasharray="4 4"':''} opacity=".9" marker-end="url(#m${k})"/>`;
+  }
+  svg.innerHTML = out;
+}
+addEventListener('load', draw); addEventListener('resize', draw);
+document.fonts && document.fonts.ready.then(draw);
+</script>
+</body>
+</html>

@@ -1,1 +1,9 @@
 .env
+target/
+node_modules/
+dist/
+
+# local data (settings with API keys)
+data/
+web/node_modules/
+web/dist/

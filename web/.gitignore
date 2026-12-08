@@ -1,0 +1,3 @@
+
+# in-browser engine build output (npm run build:engine)
+src/engine/pkg/

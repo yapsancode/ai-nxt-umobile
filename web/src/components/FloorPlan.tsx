@@ -1,0 +1,287 @@
+import { useMemo } from 'react'
+import type { Frame, Level, Los, PlanSample, Pt, Space } from '../api/types'
+import { bbox, losOf, pointInPoly } from '../util'
+import { useTheme, type Palette } from '../theme'
+
+export type DotKind = 'shopper' | 'passer' | 'staff' | 'group' | 'waiting'
+export interface Dot {
+  x: number
+  y: number
+  k: DotKind
+  serving?: boolean
+  /** Stable person id. Without it React reuses dots by list position, so when anyone enters or
+   * leaves, every later dot slides to someone else's spot (people appear to teleport). */
+  id?: number
+}
+export interface FloorView {
+  dots: Dot[]
+  lanesOpen: number
+  walkway: Level
+  entrance: Level
+  heat?: Frame['heat'] | null
+  smooth?: boolean
+  spillLabel?: boolean
+}
+
+export type DotColors = Record<DotKind, string>
+export const dotColors = (p: Palette): DotColors => ({ shopper: p.shopper, passer: p.passer, staff: p.staff, group: p.group, waiting: p.amber })
+
+export function viewFromFrame(f: Frame, heat = false): FloorView {
+  const dots: Dot[] = f.people.map((p) => ({
+    id: p.id,
+    x: p.x,
+    y: p.y,
+    k: p.state === 'queuing' ? 'waiting' : p.kind,
+    serving: p.state === 'serving',
+  }))
+  const lv = (l: Los): Level => (l === 'A' || l === 'B' ? 'clear' : l === 'C' ? 'busy' : l === 'D' ? 'crowded' : 'blocked')
+  return { dots, lanesOpen: f.lanes_open, walkway: lv(f.passage.los), entrance: lv(f.entrance.los), heat: heat ? f.heat : null, smooth: true }
+}
+
+const CODE: DotKind[] = ['shopper', 'passer', 'staff', 'group', 'waiting']
+export function dotsFromSample(s: PlanSample): Dot[] {
+  return s.people.map(([x, y, c]) => ({ x, y, k: CODE[c] ?? 'shopper' }))
+}
+
+const pts = (p: Pt[]) => p.map(([x, y]) => `${x},${y}`).join(' ')
+const FILL: Record<Level, number> = { clear: 0.1, busy: 0.14, crowded: 0.22, blocked: 0.28 }
+
+interface Box {
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+}
+const hit = (a: Box, b: Box) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0
+
+interface Cand {
+  x: number
+  y: number
+  anchor: 'start' | 'middle' | 'end'
+}
+interface Placed {
+  text: string
+  fs: number
+  x: number
+  y: number
+  anchor: Cand['anchor']
+  fill: string
+  box: Box
+}
+
+function boxOf(text: string, fs: number, c: Cand): Box {
+  const w = text.length * fs * 0.6 + 0.2
+  const x0 = c.anchor === 'start' ? c.x : c.anchor === 'end' ? c.x - w : c.x - w / 2
+  return { x0: x0 - 0.05, x1: x0 + w, y0: c.y - fs * 0.95, y1: c.y + fs * 0.3 }
+}
+
+/** Place a label at the first candidate that collides with nothing already placed and stays inside the plan. */
+function place(text: string, fs: number, fill: string, cands: Cand[], taken: Box[], bounds: Box): Placed {
+  let pick = cands[cands.length - 1]
+  for (const c of cands) {
+    const b = boxOf(text, fs, c)
+    if (b.x0 < bounds.x0 || b.x1 > bounds.x1 || b.y0 < bounds.y0 || b.y1 > bounds.y1) continue
+    if (taken.some((t) => hit(t, b))) continue
+    pick = c
+    break
+  }
+  const box = boxOf(text, fs, pick)
+  taken.push(box)
+  return { text, fs, x: pick.x, y: pick.y, anchor: pick.anchor, fill, box }
+}
+
+function zoneCands(b: Box, fs: number): Cand[] {
+  const pad = 0.25
+  return [
+    { x: b.x0 + pad, y: b.y0 - 0.22, anchor: 'start' },
+    { x: b.x0 + pad, y: b.y0 + fs + 0.15, anchor: 'start' },
+    { x: b.x1 - pad, y: b.y0 + fs + 0.15, anchor: 'end' },
+    { x: b.x0 + pad, y: b.y1 - 0.2, anchor: 'start' },
+    { x: b.x1 - pad, y: b.y1 - 0.2, anchor: 'end' },
+    { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 + fs * 0.35, anchor: 'middle' },
+  ]
+}
+
+export function FloorPlan({ space, view, className }: { space: Space; view: FloorView; className?: string }) {
+  const { palette: P } = useTheme()
+  const C = { wall: P.wall, ink: P.ink, sub: P.sub, dim: P.dim, fix: P.fix, fixL: P.fixL, link: P.link, blue: P.blue, red: P.red, amber: P.amber, green: P.green, bg: P.planBg }
+  const DOT_COLOR = dotColors(P)
+  const levelColor: Record<Level, string> = { clear: P.green, busy: P.amber, crowded: P.amber, blocked: P.red }
+  const W = space.width_m
+  const D = space.depth_m
+  const m = 0.7
+  const vb = `${-m} ${-m} ${W + 2 * m} ${D + 2 * m}`
+  const bounds: Box = { x0: -m + 0.1, y0: -m + 0.1, x1: W + m - 0.1, y1: D + m - 0.1 }
+
+  const passage = space.zones.find((z) => z.kind === 'passage')
+  const entry = space.zones.find((z) => z.kind === 'entry')
+  const queues = space.zones.filter((z) => z.kind === 'queue')
+  const lanes = space.service_points.flatMap((sp) => sp.lanes)
+  const counters = space.fixtures.filter((f) => f.kind === 'counter')
+
+  const spill = useMemo(() => (passage ? view.dots.filter((d) => d.k === 'waiting' && pointInPoly([d.x, d.y], passage.poly)) : []), [view.dots, passage])
+  const spillKey = spill.length === 0 ? '' : `${Math.round(Math.min(...spill.map((d) => d.x)))}-${Math.round(Math.max(...spill.map((d) => d.x)))}`
+
+  // label layout: tills first, then areas, then the spill callout; each avoids what is already placed
+  const layout = useMemo(() => {
+    const taken: Box[] = []
+    for (const f of space.fixtures) if (f.kind !== 'barrier') taken.push(bbox(f.poly))
+    const tillBadges = lanes.map((l, i) => {
+      const open = i < view.lanesOpen
+      const text = `Till ${i + 1} · ${open ? 'open' : 'closed'}`
+      const near = counters
+        .map((c) => ({ c, b: bbox(c.poly) }))
+        .sort((a, b) => Math.hypot(l.pos[0] - (a.b.x0 + a.b.x1) / 2, l.pos[1] - (a.b.y0 + a.b.y1) / 2) - Math.hypot(l.pos[0] - (b.b.x0 + b.b.x1) / 2, l.pos[1] - (b.b.y0 + b.b.y1) / 2))[0]
+      const cx = near ? (near.b.x0 + near.b.x1) / 2 : l.pos[0]
+      const top = near ? near.b.y0 : l.pos[1]
+      const fs = 0.42
+      const p = place(text, fs, open ? C.ink : C.sub, [{ x: cx, y: top - 0.45, anchor: 'middle' }, { x: cx, y: (near ? near.b.y1 : l.pos[1]) + 0.9, anchor: 'middle' }], taken, bounds)
+      return { ...p, open }
+    })
+    const areas: Placed[] = []
+    const fs = 0.42
+    if (passage) areas.push(place('Walkway', fs, C.ink, zoneCands(bbox(passage.poly), fs), taken, bounds))
+    queues.forEach((q, i) => areas.push(place(`Line for till ${i + 1}`, fs, C.ink, zoneCands(bbox(q.poly), fs), taken, bounds)))
+    if (entry) areas.push(place('Entrance', fs, C.ink, zoneCands(bbox(entry.poly), fs), taken, bounds))
+    let spillLbl: Placed | null = null
+    let br: Box | null = null
+    if (spill.length > 0 && passage) {
+      const pb = bbox(passage.poly)
+      const x0 = Math.max(pb.x0 + 0.2, Math.min(...spill.map((d) => d.x)) - 0.6)
+      const x1 = Math.min(pb.x1 - 0.2, Math.max(...spill.map((d) => d.x)) + 0.6)
+      br = { x0, x1, y0: pb.y1 + 0.12, y1: pb.y1 + 0.42 }
+      const cx = (x0 + x1) / 2
+      spillLbl = place('Line spills here', 0.46, C.red, [{ x: cx, y: pb.y1 + 1.05, anchor: 'middle' }, { x: x0, y: pb.y1 + 1.05, anchor: 'start' }, { x: x1, y: pb.y1 + 1.05, anchor: 'end' }, { x: cx, y: pb.y0 - 0.25, anchor: 'middle' }], taken, bounds)
+    }
+    return { tillBadges, areas, spillLbl, br }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [space, view.lanesOpen, spillKey, P])
+
+  const heat = view.heat
+  const heatCells = useMemo(() => {
+    if (!heat) return []
+    const out: { x: number; y: number; los: Los }[] = []
+    for (let r = 0; r < heat.rows; r++)
+      for (let c = 0; c < heat.cols; c++) {
+        const v = heat.values[r * heat.cols + c]
+        if (v >= 0.15) out.push({ x: c * heat.cell_m, y: r * heat.cell_m, los: losOf(v) })
+      }
+    return out
+  }, [heat])
+
+  const wcol = levelColor[view.walkway]
+  const ecol = levelColor[view.entrance]
+  const halo = { stroke: P.halo, strokeWidth: 0.16, paintOrder: 'stroke' as const, strokeLinejoin: 'round' as const }
+
+  return (
+    <svg className={`plan ${className ?? ''}`} viewBox={vb} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`Floor plan of ${space.name}`}>
+      <rect x={-m} y={-m} width={W + 2 * m} height={D + 2 * m} fill={P.halo} />
+      <rect x={0} y={0} width={W} height={D} fill={C.bg} />
+
+      {/* areas: solid soft fills */}
+      {passage && <polygon points={pts(passage.poly)} fill={wcol} fillOpacity={FILL[view.walkway]} stroke={wcol} strokeOpacity={0.5} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
+      {entry && <polygon points={pts(entry.poly)} fill={ecol} fillOpacity={FILL[view.entrance]} stroke={ecol} strokeOpacity={0.45} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
+      {queues.map((q, i) => (
+        <polygon key={q.id} points={pts(q.poly)} fill={C.amber} fillOpacity={i < Math.max(1, view.lanesOpen) ? 0.1 : 0.04} stroke={C.amber} strokeOpacity={i < Math.max(1, view.lanesOpen) ? 0.4 : 0.18} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+      ))}
+
+      {heat && (
+        <g shapeRendering="crispEdges">
+          {heatCells.map((c) => (
+            <rect key={`${c.x}-${c.y}`} x={c.x} y={c.y} width={heat.cell_m} height={heat.cell_m} fill={c.los < 'C' ? C.link : c.los < 'E' ? C.amber : C.red} opacity={c.los < 'C' ? 0.25 : 0.55} />
+          ))}
+        </g>
+      )}
+
+      {/* fixtures: no names except one small "Shelves" */}
+      {space.fixtures.map((f) => {
+        if (f.kind === 'barrier') {
+          return (
+            <g key={f.id}>
+              <polyline points={pts(f.poly)} fill="none" stroke={C.sub} strokeOpacity={0.7} strokeWidth={0.06} />
+              {f.poly.map((p, i) => (
+                <circle key={i} cx={p[0]} cy={p[1]} r={0.1} fill={C.sub} />
+              ))}
+            </g>
+          )
+        }
+        const counterIdx = f.kind === 'counter' ? counters.findIndex((c) => c.id === f.id) : -1
+        const on = counterIdx >= 0 && counterIdx < view.lanesOpen
+        return (
+          <polygon
+            key={f.id}
+            points={pts(f.poly)}
+            rx={0.1}
+            fill={f.kind === 'counter' ? (on ? P.counterOn : P.counterOff) : C.fix}
+            stroke={f.kind === 'counter' ? (on ? C.link : C.dim) : C.fixL}
+            strokeWidth={f.kind === 'counter' ? 0.09 : 0.05}
+          />
+        )
+      })}
+      {(() => {
+        const sh = space.fixtures.filter((f) => f.kind === 'shelf')
+        if (sh.length === 0) return null
+        const b = bbox(sh[0].poly)
+        return (
+          <text x={(b.x0 + b.x1) / 2} y={(b.y0 + b.y1) / 2 + 0.14} textAnchor="middle" fontFamily="Inter, sans-serif" fontSize={0.36} fill={C.dim}>
+            Shelves
+          </text>
+        )
+      })()}
+
+      {/* walls and openings */}
+      <g strokeLinecap="square">
+        {space.walls.map((w, i) => (
+          <line key={i} x1={w.a[0]} y1={w.a[1]} x2={w.b[0]} y2={w.b[1]} stroke={C.wall} strokeWidth={Math.max(w.thickness_m, 0.15)} />
+        ))}
+        {space.openings.map((o, i) => (
+          <line key={`o${i}`} x1={o.a[0]} y1={o.a[1]} x2={o.b[0]} y2={o.b[1]} stroke={P.halo} strokeWidth={0.34} strokeLinecap="butt" />
+        ))}
+      </g>
+
+      {/* spill bracket */}
+      {layout.br && (
+        <g stroke={C.red} strokeWidth={0.1} fill="none" strokeLinecap="round" strokeLinejoin="round">
+          <path d={`M${layout.br.x0},${layout.br.y0} L${layout.br.x0},${layout.br.y1} L${layout.br.x1},${layout.br.y1} L${layout.br.x1},${layout.br.y0}`} />
+          {layout.spillLbl && <path d={`M${(layout.br.x0 + layout.br.x1) / 2},${layout.br.y1 + 0.05} L${(layout.br.x0 + layout.br.x1) / 2},${layout.br.y1 + 0.2}`} />}
+        </g>
+      )}
+
+      {/* people */}
+      <g>
+        {view.dots.map((d, i) => {
+          const ring = d.k === 'waiting' && passage && pointInPoly([d.x, d.y], passage.poly)
+          return (
+            <g key={d.id ?? `i${i}`} style={view.smooth ? { transform: `translate(${d.x}px, ${d.y}px)`, transition: 'transform 280ms linear' } : undefined} transform={view.smooth ? undefined : `translate(${d.x} ${d.y})`}>
+              {d.k === 'staff' ? <rect x={-0.26} y={-0.26} width={0.52} height={0.52} rx={0.1} fill={DOT_COLOR.staff} stroke={C.bg} strokeWidth={0.05} /> : <circle r={0.3} fill={DOT_COLOR[d.k]} stroke={d.serving ? C.blue : C.bg} strokeWidth={d.serving ? 0.1 : 0.05} />}
+              {ring && <circle r={0.46} fill="none" stroke={C.red} strokeWidth={0.1} />}
+            </g>
+          )
+        })}
+      </g>
+
+      {/* labels, one each */}
+      {layout.areas.map((a) => (
+        <text key={a.text} x={a.x} y={a.y} textAnchor={a.anchor} fontFamily="Inter, sans-serif" fontSize={a.fs} fontWeight={500} fill={a.fill} {...halo}>
+          {a.text}
+        </text>
+      ))}
+      {layout.tillBadges.map((t) => {
+        const w = t.box.x1 - t.box.x0 + 0.3
+        return (
+          <g key={t.text}>
+            <rect x={(t.box.x0 + t.box.x1) / 2 - w / 2} y={t.box.y0 - 0.1} width={w} height={t.box.y1 - t.box.y0 + 0.2} rx={0.2} fill={t.open ? C.blue : P.counterOff} stroke={t.open ? C.link : C.dim} strokeWidth={0.05} />
+            <text x={(t.box.x0 + t.box.x1) / 2} y={t.y} textAnchor="middle" fontFamily="Inter, sans-serif" fontSize={t.fs} fontWeight={600} fill={t.open ? '#ffffff' : t.fill}>
+              {t.text}
+            </text>
+          </g>
+        )
+      })}
+      {layout.spillLbl && (
+        <text x={layout.spillLbl.x} y={layout.spillLbl.y} textAnchor={layout.spillLbl.anchor} fontFamily="Inter, sans-serif" fontSize={layout.spillLbl.fs} fontWeight={600} fill={C.red} {...halo}>
+          {layout.spillLbl.text}
+        </text>
+      )}
+    </svg>
+  )
+}
