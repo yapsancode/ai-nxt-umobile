@@ -22,14 +22,16 @@ Waves: **W1** runs first in parallel; **W2** needs W1's engine/API; **W3** joins
 Proof for every W0 item: `cargo test --workspace` passes, clippy clean, and the seeded CLI
 evaluation (`cargo run --release -p sim -- --eval`) prints byte-identical output before and after.
 
-- [ ] W0 Split `sim/engine.rs` (2,611 lines) into modules: controls, agents/movement, arrivals, lines + service, actions, measures/forecast, log
-- [ ] W0 Split `sim/plan.rs` (1,627) into requests/validation, runs, panel mode, verdict text
-- [ ] W0 Split `sim/layout.rs` (1,168) by concern (lines/slots, spawns, site hints)
-- [ ] W0 Split `cloud/routes.rs` (1,368) by area: live/scenario, plan/whatif, sites/spaces, team/tasks, settings/ai, eval
-- [ ] W0 Split `web/src/api/types.ts` by domain and `styles.css` per page/component (re-exported, no import churn)
-- [ ] W0 Remove dead code and duplicate helpers found while splitting (list them in the commit)
-- [ ] W0 Speed: measure a 15-min plan and a live tick on the supermarket at peak; fix the worst hotspot if one dominates (numbers before/after in the commit)
-- [ ] Ongoing rule: no source file over ~600 lines; new features go in their own module
+- [x] W0 Split `sim/engine.rs` (2,611 lines) into modules: controls, agents/movement, arrivals, lines + service, actions, measures/forecast, log (`52f775c`)
+- [x] W0 Split `sim/plan.rs` (1,627) into requests/validation, runs, panel mode, verdict text (`52f775c`)
+- [x] W0 Split `sim/layout.rs` (1,168) by concern (lines/slots, spawns, site hints) (`52f775c`)
+- [x] W0 Split `cloud/routes.rs` (1,368) by area: live/scenario, plan/whatif, sites/spaces, team/tasks, settings/ai, eval (`a60583f`)
+- [x] W0 Split `web/src/api/types.ts` by domain and `styles.css` per page/component (re-exported, no import churn) (`a60583f`)
+- [x] W0 Remove dead code and duplicate helpers found while splitting (6 unused helpers, 1 duplicate; `52f775c`)
+- [~] W0 Speed: measured: 15-min supermarket plan ~4.8 s, 1,000 live steps ~350 ms. Hotspot = distance-field (Dijkstra) recompute in `Nav::field` (~60%). No safe fix yet; retry on a quiet machine
+- [ ] Ongoing rule: no source file over ~600 lines; new features go in their own module (still over: `cloud/ai.rs` 673, `wasm/core.rs` 744)
+
+Verified W0 myself: fmt + clippy clean, 117 tests pass, seeded eval identical to the baseline, web typecheck OK.
 
 ## Already built (before this checklist)
 
