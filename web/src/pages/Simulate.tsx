@@ -281,16 +281,16 @@ export function Simulate() {
                   <thead>
                     <tr>
                       <th />
-                      <th>{doNothing ? 'Doing nothing' : 'Your change'}</th>
-                      {!doNothing && <th>Do nothing</th>}
+                      {!doNothing && <th title="Do nothing">Before</th>}
+                      <th title={doNothing ? undefined : 'With your change'}>{doNothing ? 'Doing nothing' : 'After'}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {ROWS.map((r) => (
                       <tr key={r.label}>
                         <td>{r.label}</td>
-                        <td className="y">{r.f(res.suggested.summary)}</td>
                         {!doNothing && <td className="n">{r.f(res.baseline.summary)}</td>}
+                        <td className="y">{r.f(res.suggested.summary)}</td>
                       </tr>
                     ))}
                   </tbody>

@@ -195,8 +195,9 @@ export function SimStage({ res, space }: { res: PlanResult; space: Space }) {
       <section className="stage">
         <div className="stage-head">
           <div className="seg" role="group" aria-label="Floor view">
-            <button type="button" className={mode === 'mine' ? 'on' : ''} onClick={() => setMode('mine')}>Your change</button>
-            <button type="button" className={mode === 'nothing' ? 'on' : ''} onClick={() => setMode('nothing')}>Do nothing</button>
+            {/* before → after: doing nothing on the left, the change on the right */}
+            <button type="button" className={mode === 'nothing' ? 'on' : ''} onClick={() => setMode('nothing')}>Before: do nothing</button>
+            <button type="button" className={mode === 'mine' ? 'on' : ''} onClick={() => setMode('mine')}>After: your change</button>
             <button type="button" className={mode === 'side' ? 'on' : ''} onClick={() => setMode('side')}>Side by side</button>
           </div>
           <span className="spacer" />
@@ -204,8 +205,8 @@ export function SimStage({ res, space }: { res: PlanResult; space: Space }) {
         </div>
         <div className="stage-view">
           <div className={`panes ${mode === 'side' ? 'two' : ''}`}>
-            {mode !== 'nothing' && <Pane title="Your change" run={mine} space={space} pos={pos} />}
-            {mode !== 'mine' && <Pane title="Do nothing" run={nothing} space={space} pos={pos} />}
+            {mode !== 'mine' && <Pane title="Before · do nothing" run={nothing} space={space} pos={pos} />}
+            {mode !== 'nothing' && <Pane title="After · your change" run={mine} space={space} pos={pos} />}
           </div>
         </div>
         <div className="stage-foot">
@@ -226,8 +227,8 @@ export function SimStage({ res, space }: { res: PlanResult; space: Space }) {
           <span className="mono pb-clock">{clock}</span>
           <span className="spacer" />
           <span className="pb-legend">
-            <span><i className="ln" />Change</span>
-            <span><i className="ln dash" />Nothing</span>
+            <span><i className="ln dash" />Before</span>
+            <span><i className="ln" />After</span>
             <span><i className="sw blue" />Line</span>
             <span><i className="sw white" />Walkway</span>
             {marked !== null && <span><i className="mk" />Change time</span>}
