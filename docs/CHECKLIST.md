@@ -17,6 +17,20 @@ Waves: **W1** runs first in parallel; **W2** needs W1's engine/API; **W3** joins
 - 3D: secondary view; the graph is the main view.
 - "Floor team" is renamed **Team**. Service points keep the owner's word ("Checkout" in shops).
 
+## 0. Clean-up first (W0): organise, simplify, speed; no behaviour change
+
+Proof for every W0 item: `cargo test --workspace` passes, clippy clean, and the seeded CLI
+evaluation (`cargo run --release -p sim -- --eval`) prints byte-identical output before and after.
+
+- [ ] W0 Split `sim/engine.rs` (2,611 lines) into modules: controls, agents/movement, arrivals, lines + service, actions, measures/forecast, log
+- [ ] W0 Split `sim/plan.rs` (1,627) into requests/validation, runs, panel mode, verdict text
+- [ ] W0 Split `sim/layout.rs` (1,168) by concern (lines/slots, spawns, site hints)
+- [ ] W0 Split `cloud/routes.rs` (1,368) by area: live/scenario, plan/whatif, sites/spaces, team/tasks, settings/ai, eval
+- [ ] W0 Split `web/src/api/types.ts` by domain and `styles.css` per page/component (re-exported, no import churn)
+- [ ] W0 Remove dead code and duplicate helpers found while splitting (list them in the commit)
+- [ ] W0 Speed: measure a 15-min plan and a live tick on the supermarket at peak; fix the worst hotspot if one dominates (numbers before/after in the commit)
+- [ ] Ongoing rule: no source file over ~600 lines; new features go in their own module
+
 ## Already built (before this checklist)
 
 - [x] Live floor + Simulate (Before -> After, same customers) (`c01ff84`)
