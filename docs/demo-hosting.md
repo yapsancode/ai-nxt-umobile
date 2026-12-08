@@ -22,9 +22,12 @@ tuandev.app/flowline/ (always on)  --reads-->  flowline/live.json {url}  --Join-
 
 ## Where the page lives
 
-- `site/index.html` in this repo is the source.
-- Published copies: `flowline/index.html` on the portfolio's `gh-pages` branch (live) and
-  `public/flowline/index.html` on its `main` branch (so a portfolio rebuild keeps it).
+- tuandev.app/flowline/ is the full dashboard (the `web/dist` build). With no server it runs **solo**:
+  the simulator runs in the visitor's browser (WebAssembly). When `live.json` points at a running
+  session it shows "Live session running · Join"; joining opens the tunnel link (shared floor).
+- Publish a new build with `scripts\publish-site.ps1`: copies `web/dist` to `flowline/` on the
+  portfolio's `gh-pages` branch (live) and `public/flowline/` on its `main` branch (kept by portfolio
+  rebuilds), preserving `live.json`.
 - Needs `gh` logged in (`gh auth status`) and `cloudflared` installed.
 
 ## What is and isn't kept
