@@ -44,7 +44,7 @@ fn ser_action<S: serde::Serializer>(a: &WhatIfId, s: S) -> Result<S::Ok, S::Erro
 
 fn parse_action(s: &str) -> Option<WhatIfId> {
     let s = s.trim().to_lowercase();
-    WhatIfId::ALL
+    WhatIfId::EVERY
         .into_iter()
         .find(|id| id.id_str() == s || (s == "open_lane2" && *id == WhatIfId::OpenLane2))
 }
@@ -70,6 +70,31 @@ struct Frame {
     devices: Vec<Value>,
 }
 
+/// One built-in site (the same shape as `GET /api/sites`).
+#[derive(Serialize)]
+struct SiteInfo {
+    id: String,
+    name: String,
+    width_m: f64,
+    depth_m: f64,
+    tills: usize,
+    self_checkouts: usize,
+    active: bool,
+}
+
+fn site_info(sp: &Space, active: &str) -> SiteInfo {
+    let (tills, self_checkouts) = sp.till_counts();
+    SiteInfo {
+        id: sp.id.clone(),
+        name: sp.name.clone(),
+        width_m: sp.width_m,
+        depth_m: sp.depth_m,
+        tills,
+        self_checkouts,
+        active: sp.id == active,
+    }
+}
+
 pub struct Core {
     space: Space,
     sim: Sim,
@@ -89,7 +114,7 @@ impl Core {
                 space.clone(),
                 Controls {
                     seed,
-                    ..Controls::default()
+                    ..Controls::for_space(&space)
                 },
             ),
             space,
@@ -149,6 +174,40 @@ impl Core {
                 self.advance(steps);
             }
         }
+    }
+
+    /// Same as `GET /api/sites`.
+    pub fn sites_json(&self) -> Result<String, String> {
+        let sites: Vec<SiteInfo> = Space::SITE_IDS
+            .iter()
+            .filter_map(|id| Space::by_id(id))
+            .map(|sp| site_info(&sp, &self.space.id))
+            .collect();
+        to_json(&sites)
+    }
+
+    /// Same as `POST /api/site`: reset the floor to another site (history, tasks and the frozen
+    /// plan copy go; the seed and speed stay). Returns the site.
+    pub fn set_site(&mut self, id: &str) -> Result<String, String> {
+        let space =
+            Space::by_id(id.trim()).ok_or_else(|| format!("unknown site (one of: {})", Space::SITE_IDS.join(", ")))?;
+        let old = self.sim.controls();
+        let c = Controls {
+            seed: old.seed,
+            speed: old.speed,
+            link: old.link,
+            ..Controls::for_space(&space)
+        };
+        let name = space.name.clone();
+        self.sim = Sim::new(space.clone(), c);
+        let _ = self.sim.take_history();
+        self.history.clear();
+        self.tasks.clear();
+        self.snapshot = None;
+        self.acc_s = 0.0;
+        self.space = space;
+        self.log("scenario", format!("Site set to {name}"));
+        to_json(&site_info(&self.space, &self.space.id))
     }
 
     pub fn space_json(&self) -> Result<String, String> {
@@ -220,6 +279,10 @@ impl Core {
         if merged.service_s <= 0.0 || merged.walk_speed <= 0.0 {
             return Err("service_s and walk_speed must be above 0".into());
         }
+        let max_tills = self.sim.max_tills();
+        if merged.tills < 1 || merged.tills > max_tills {
+            return Err(format!("tills must be between 1 and {max_tills} for this site"));
+        }
 
         if reset {
             self.sim.reset();
@@ -254,6 +317,10 @@ impl Core {
         if !(5.0..=30.0).contains(&req.minutes) {
             return Err("minutes must be between 5 and 30".into());
         }
+        let max_tills = self.space.till_counts().0 as u32;
+        if req.lanes < 1 || req.lanes > max_tills {
+            return Err(format!("lanes must be between 1 and {max_tills} for this site"));
+        }
         if self.snapshot.is_none() || recopy {
             self.snapshot = Some(self.sim.clone());
         }
@@ -274,7 +341,8 @@ impl Core {
     }
 
     pub fn dispatch(&mut self, action: &str) -> Result<String, String> {
-        let action = parse_action(action).ok_or("unknown action (do_nothing|open_lane_2|fold_line|reroute)")?;
+        let action =
+            parse_action(action).ok_or("unknown action (do_nothing|open_lane_2|fold_line|reroute|single_line)")?;
         let task = Task {
             id: self.next_task_id,
             action,
@@ -497,5 +565,50 @@ mod tests {
         let d = v(&c.plan(&req2).unwrap());
         assert_ne!(d["copied_at"], at.as_str(), "recopy takes a fresh copy");
         assert!(c.plan(&req.replace("15", "2")).is_err(), "minutes out of range");
+    }
+    #[test]
+    fn sites_and_set_site_mirror_the_server() {
+        let mut c = Core::new(42);
+        let v0 = v(&c.sites_json().unwrap());
+        assert_eq!(v0[0]["id"], "demo-concourse");
+        assert_eq!(v0[0]["active"], true);
+        assert_eq!(v0[1]["tills"], 6);
+        c.dispatch("open_lane_2").unwrap();
+        c.advance(50);
+        let site = v(&c.set_site("mall-supermarket").unwrap());
+        assert_eq!(
+            (site["id"].clone(), site["active"].clone()),
+            ("mall-supermarket".into(), true.into())
+        );
+        assert_eq!(v(&c.sites_json().unwrap())[1]["active"], true);
+        let want = serde_json::to_value(Space::demo_supermarket()).unwrap();
+        assert_eq!(v(&c.space_json().unwrap()), want);
+        assert_eq!(c.sim().t(), 0.0, "restarted");
+        assert!(v(&c.tasks_json().unwrap()).as_array().unwrap().is_empty());
+        let f = v(&c.frame_json().unwrap());
+        assert_eq!(f["site_id"], "mall-supermarket");
+        assert_eq!(f["lanes"].as_array().unwrap().len(), 10);
+        assert_eq!(f["lanes_open"], 3);
+        assert_eq!(f["lanes"][0]["kind"], "staffed");
+        assert_eq!(f["lanes"][9]["kind"], "self_checkout");
+        // a preset and a till count work, and the plan checks lanes against the site
+        let s = v(&c.set_scenario(r#"{"preset":"spot"}"#).unwrap());
+        assert_eq!(
+            (s["tills"].clone(), s["checkout_per_min"].clone()),
+            (3.into(), 13.0.into())
+        );
+        let s = v(&c.set_scenario(r#"{"tills":5}"#).unwrap());
+        assert_eq!((s["tills"].clone(), s["lane2"].clone()), (5.into(), true.into()));
+        assert!(c.set_scenario(r#"{"tills":7}"#).is_err());
+        let req = |lanes: u32| format!(r#"{{"from":"fresh","situation":"normal","lanes":{lanes},"minutes":5}}"#);
+        assert!(c.plan(&req(7)).unwrap_err().contains("between 1 and 6"));
+        assert!(c.plan(&req(3)).is_ok());
+        assert!(c.set_site("nowhere").is_err());
+        c.set_site("demo-concourse").unwrap();
+        assert!(c.plan(&req(3)).unwrap_err().contains("between 1 and 2"));
+        assert_eq!(
+            v(&c.space_json().unwrap()),
+            serde_json::to_value(Space::demo_concourse()).unwrap()
+        );
     }
 }

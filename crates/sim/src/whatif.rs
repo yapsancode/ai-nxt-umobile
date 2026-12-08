@@ -84,20 +84,21 @@ fn mean(xs: impl Iterator<Item = f64>) -> f64 {
     }
 }
 
-/// Lower is better, in seconds of walkway blocking. Same weights as the owner planner
-/// (`plan::score`): walkway, wait and above all customers who walk out; an extra cashier for the
-/// horizon costs ~2 per staff-minute; a crowded entrance is the brief's trap.
 fn score(o: &WhatIfOption, gave_up: f64, horizon: f64) -> f64 {
-    o.blocked_s
-        + 0.5 * o.avg_wait_s
-        + 25.0 * gave_up
-        + 2.0 * o.staff_delta as f64 * (horizon - RESPONSE_DELAY_S).max(0.0) / 60.0
-        + if o.entrance_los >= Los::D { 120.0 } else { 0.0 }
+    crate::score::score(
+        o.blocked_s,
+        o.avg_wait_s,
+        gave_up,
+        o.staff_delta as f64 * (horizon - RESPONSE_DELAY_S).max(0.0) / 60.0,
+        o.entrance_los >= Los::D,
+    )
 }
 
 pub fn whatif(base: &Sim, horizon: f64, seeds: &[u64]) -> WhatIf {
     let started = Instant::now();
-    let forks: Vec<(WhatIfId, Vec<Outcome>)> = par_map(&WhatIfId::ALL, |&id| {
+    let actions = base.actions();
+    let max_tills = base.max_tills();
+    let forks: Vec<(WhatIfId, Vec<Outcome>)> = par_map(&actions, |&id| {
         let outs: Vec<Outcome> = seeds
             .iter()
             .map(|&sd| run_fork(base, id, horizon, RESPONSE_DELAY_S, sd))
@@ -126,7 +127,7 @@ pub fn whatif(base: &Sim, horizon: f64, seeds: &[u64]) -> WhatIf {
                 } else {
                     "Passage does not clear within 10 min".to_string()
                 };
-                let staff_delta = if id == WhatIfId::OpenLane2 && base.lanes_open() < 2 {
+                let staff_delta = if id == WhatIfId::OpenLane2 && base.lanes_open() < max_tills {
                     1
                 } else {
                     0
@@ -134,6 +135,7 @@ pub fn whatif(base: &Sim, horizon: f64, seeds: &[u64]) -> WhatIf {
                 let extra = match id {
                     WhatIfId::DoNothing => "",
                     WhatIfId::OpenLane2 => "; one extra cashier",
+                    WhatIfId::SingleLine => "; one shared line, the next free till calls the head",
                     WhatIfId::FoldLine => "; wait unchanged, line held inside the barriers",
                     WhatIfId::Reroute => "; line moves into the shop aisle, slows browsing",
                 };

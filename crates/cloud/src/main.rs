@@ -43,7 +43,18 @@ async fn main() {
         Some(code) => tracing::info!("room code: {code} (visitors must join; settings need FLOWLINE_ADMIN_PIN)"),
         None => tracing::info!("no room code: the server is open (local use)"),
     }
-    let state = state::AppState::with_auth(space::Space::demo_concourse(), store, auth);
+    // FLOWLINE_SITE picks the starting site (demo-concourse, mall-supermarket); managers can switch later
+    let site = std::env::var("FLOWLINE_SITE").ok().filter(|s| !s.trim().is_empty());
+    let space = match site.as_deref().map(|id| (id, space::Space::by_id(id.trim()))) {
+        Some((_, Some(sp))) => sp,
+        Some((id, None)) => {
+            tracing::warn!("unknown FLOWLINE_SITE {id}: using demo-concourse");
+            space::Space::demo_concourse()
+        }
+        None => space::Space::demo_concourse(),
+    };
+    tracing::info!("site: {}", space.name);
+    let state = state::AppState::with_auth(space, store, auth);
     tokio::spawn(state::run_sim_loop(state.clone()));
 
     let dist = root.join("web").join("dist");

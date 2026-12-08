@@ -4,6 +4,8 @@
 //!   cargo run -p sim -- --checkout 9 --passers 25 --service 12 --lane2 --minutes 10
 //!   cargo run -p sim -- --preset spot --minutes 4 --whatif
 //!   cargo run -p sim -- --eval
+//!   cargo run -p sim -- --site mall-supermarket --preset spot --seed 42 --minutes 10
+//!   cargo run -p sim -- --site mall-supermarket --erlang      (queueing-theory check of the tills)
 //!   cargo run -p sim -- --preset spot --json        (one snapshot per 30 s as JSON lines)
 
 use sim::{Barrier, Controls, DT, Preset, ScenarioEvent, Sim, evaluate, whatif};
@@ -11,18 +13,31 @@ use space::Space;
 
 fn usage() -> ! {
     eprintln!(
-        "usage: sim [--preset observe|spot|respond] [--seed N] [--minutes M]\n           [--checkout PER_MIN] [--passers PER_MIN] [--service S] [--walk M_PER_S]\n           [--lane2] [--folded] [--reroute] [--event rush|group|camera|break|observe|spot|respond@SECONDS]\n           [--whatif] [--eval] [--json]"
+        "usage: sim [--preset observe|spot|respond] [--seed N] [--minutes M]\n           [--checkout PER_MIN] [--passers PER_MIN] [--service S] [--walk M_PER_S]\n           [--site demo-concourse|mall-supermarket] [--tills N] [--lane2] [--folded] [--reroute] [--single-line]\n           [--event rush|group|camera|break|observe|spot|respond@SECONDS]\n           [--whatif] [--eval] [--runs N] [--erlang] [--json]"
     );
     std::process::exit(2)
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut c = Controls::default();
+    // the site first: its own defaults are the starting controls
+    let site_id = args
+        .iter()
+        .position(|a| a == "--site")
+        .and_then(|i| args.get(i + 1))
+        .cloned()
+        .unwrap_or_else(|| "demo-concourse".into());
+    let space = Space::by_id(&site_id).unwrap_or_else(|| {
+        eprintln!("unknown site {site_id} (known: {})", Space::SITE_IDS.join(", "));
+        std::process::exit(2)
+    });
+    let mut c = Controls::for_space(&space);
     let mut preset = None;
     let mut minutes = 6.0;
     let mut do_whatif = false;
     let mut do_eval = false;
+    let mut do_erlang = false;
+    let mut runs = 3u64;
     let mut json = false;
     let mut events: Vec<(f64, ScenarioEvent)> = vec![];
     let mut presets_at: Vec<(f64, Preset)> = vec![];
@@ -41,11 +56,21 @@ fn main() {
             "--passers" => c.passers_per_min = num(val(&mut i)),
             "--service" => c.service_s = num(val(&mut i)),
             "--walk" => c.walk_speed = num(val(&mut i)),
-            "--lane2" => c.lane2 = true,
+            "--site" => {
+                val(&mut i);
+            }
+            "--tills" => c.tills = num(val(&mut i)) as u32,
+            "--lane2" => {
+                c.lane2 = true;
+                c.tills = c.tills.max(2);
+            }
+            "--single-line" => c.single_line = true,
             "--folded" => c.barrier = Barrier::Folded,
             "--reroute" => c.reroute = true,
             "--whatif" => do_whatif = true,
             "--eval" => do_eval = true,
+            "--erlang" => do_erlang = true,
+            "--runs" => runs = num(val(&mut i)).max(1.0) as u64,
             "--json" => json = true,
             "--plan" => {
                 // --plan lunch_rush:30:1   (situation : crowd % : tills at start)
@@ -57,7 +82,7 @@ fn main() {
                 let crowd_pct = it.next().map(|x| x.parse().unwrap_or_else(|_| usage())).unwrap_or(0.0);
                 let lanes = it.next().map(|x| x.parse().unwrap_or_else(|_| usage())).unwrap_or(1);
                 let r = sim::plan::plan(
-                    &Space::demo_concourse(),
+                    &space,
                     None,
                     &sim::plan::PlanRequest {
                         from: sim::plan::From::Fresh,
@@ -113,12 +138,44 @@ fn main() {
         }
         i += 1;
     }
-    let space = Space::demo_concourse();
+    if do_erlang {
+        let tills = c.tills.max(1);
+        println!(
+            "{}: {} staffed tills as one M/G/c pool, service {:.0} s (gamma, CV 0.5); simulation: tills only, 3 seeds x 300 min, walk to the queue taken off
+",
+            space.name, tills, c.service_s
+        );
+        println!(
+            "{:>6} {:>9} {:>8} {:>13} {:>14} {:>11} {:>9}",
+            "rho", "arr/min", "P(wait)", "Wq M/M/c s", "Wq M/G/c s", "Wq sim s", "util sim"
+        );
+        for rho in [0.5, 0.7, 0.85, 0.95] {
+            let lambda = rho * tills as f64 * 60.0 / c.service_s;
+            let e = sim::qtheory::erlang_c(tills, lambda, c.service_s);
+            let runs: Vec<(f64, f64)> = (1..=3)
+                .map(|seed| {
+                    let (wq, r) = sim::qtheory::simulated_wq_s(&space, tills, lambda, 300.0, seed);
+                    (wq, r.utilisation)
+                })
+                .collect();
+            let n = runs.len() as f64;
+            println!(
+                "{rho:>6.2} {lambda:>9.2} {:>8.2} {:>13.1} {:>14.1} {:>11.1} {:>9.2}",
+                e.p_wait,
+                e.wq_mmc_s,
+                e.wq_mgc_s,
+                runs.iter().map(|r| r.0).sum::<f64>() / n,
+                runs.iter().map(|r| r.1).sum::<f64>() / n
+            );
+        }
+        return;
+    }
 
     if do_eval {
         let t0 = std::time::Instant::now();
-        let ev = evaluate(&space, &[1, 2, 3]);
-        println!("{}\n", ev.scenario);
+        let seeds: Vec<u64> = (1..=runs).collect();
+        let ev = evaluate(&space, &seeds);
+        println!("{} · {}\n", ev.site_id, ev.scenario);
         println!(
             "{:<44} {:>9} {:>10} {:>7} {:>6} {:>9} {:>9} {:>9}",
             "policy", "blocked s", "obs→alert", "missed", "false", "wait s", "abandon", "staff min"
@@ -146,13 +203,11 @@ fn main() {
         return;
     }
 
-    let mut s = Sim::new(
-        space,
-        Controls {
-            seed: c.seed,
-            ..Controls::default()
-        },
-    );
+    let start = Controls {
+        seed: c.seed,
+        ..Controls::for_space(&space)
+    };
+    let mut s = Sim::new(space, start);
     s.heat_enabled = json;
     if let Some(p) = preset {
         s.apply_preset(p);

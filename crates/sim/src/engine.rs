@@ -10,7 +10,7 @@ use proto::{
     Alert, AlertLevel, Forecast, Grade, Los, Person, PersonKind, PersonState, Pt, RecordStatus, WhatIfId, ZoneRecord,
 };
 use serde::{Deserialize, Serialize};
-use space::{Space, area, bbox, contains};
+use space::{LaneKind, Space, area, bbox, contains};
 use std::collections::{HashMap, VecDeque};
 
 pub const DT: f64 = 0.1;
@@ -20,7 +20,6 @@ const T_GAP: f64 = 0.8; // time gap (s)
 const REP_A: f64 = 1.4;
 const REP_D: f64 = 0.12;
 const DENSITY_TAU: f64 = 15.0; // smoothing for LOS (s), within the 15-30 s rule
-const ABANDON_QUEUE: usize = 14;
 const ABANDON_P: f64 = 0.25;
 const START_CLOCK_S: f64 = 12.0 * 3600.0; // the scenario starts at 12:00:00
 
@@ -39,8 +38,12 @@ pub struct Controls {
     pub service_s: f64,
     pub walk_speed: f64,
     pub lane2: bool,
+    /// Staffed tills the supervisor wants open (1 to the site's staffed tills); `lane2` mirrors `tills >= 2`.
+    pub tills: u32,
     pub barrier: Barrier,
     pub reroute: bool,
+    /// One shared snake line feeding every open staffed till (sites that offer it).
+    pub single_line: bool,
     pub link: Link,
     pub speed: f64,
     pub paused: bool,
@@ -55,12 +58,29 @@ impl Default for Controls {
             service_s: 10.0,
             walk_speed: 1.3,
             lane2: false,
+            tills: 1,
             barrier: Barrier::Straight,
             reroute: false,
+            single_line: false,
             link: Link::FiveG,
             speed: 1.0,
             paused: false,
             seed: 42,
+        }
+    }
+}
+
+impl Controls {
+    /// The site's own starting rates and staffing (the concourse's are `Controls::default()`).
+    pub fn for_space(space: &Space) -> Controls {
+        let d = SimLayout::for_space(space).defaults;
+        Controls {
+            checkout_per_min: d.checkout_per_min,
+            passers_per_min: d.passers_per_min,
+            service_s: d.service_s,
+            tills: d.tills,
+            lane2: d.tills >= 2,
+            ..Controls::default()
         }
     }
 }
@@ -125,13 +145,32 @@ pub struct Heat {
     pub values: Vec<f64>,
 }
 
+/// One till as the dashboard shows it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LaneInfo {
+    pub id: String,
+    pub kind: LaneKind,
+    /// Staffed and wanted open (self-checkouts are always open).
+    pub open: bool,
+    /// Open and not on a break.
+    pub serving: bool,
+    /// A customer is at the till right now.
+    pub busy: bool,
+    /// People in the line this till draws from (self-checkouts share one line).
+    pub queue: u32,
+}
+
 /// Everything in the dashboard `Frame` that comes from the floor itself.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
+    pub site_id: String,
     pub t: f64,
     pub clock: String,
     pub people: Vec<Person>,
+    /// Staffed tills open and serving.
     pub lanes_open: u32,
+    /// Every till (staffed first, then self-checkouts).
+    pub lanes: Vec<LaneInfo>,
     pub barrier: Barrier,
     pub reroute: bool,
     pub records: Vec<ZoneRecord>,
@@ -146,12 +185,22 @@ pub struct Snapshot {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Goal {
-    Browse { spot: Pt, until: f64, buyer: bool },
+    Browse {
+        spot: Pt,
+        until: f64,
+        buyer: bool,
+    },
+    /// Walking to the back of a line across the store (sites where the shop floor is far from the
+    /// tills); they join, and the clock on their wait starts, on arrival.
+    Heading(usize),
     Queue,
     ToTill(usize),
     Serving(usize),
     Exit(Pt),
-    Group { spot: Pt, until: f64 },
+    Group {
+        spot: Pt,
+        until: f64,
+    },
     Staff(usize),
     StaffLeave,
 }
@@ -174,6 +223,9 @@ struct Agent {
 
 #[derive(Clone, Debug)]
 struct Till {
+    kind: LaneKind,
+    /// Index of the line this till draws from (staffed: its own, or 0 with one shared line).
+    line: usize,
     /// Supervisor wants it open.
     wanted: bool,
     /// Staffed and serving.
@@ -181,6 +233,9 @@ struct Till {
     opens_at: Option<f64>,
     staff: Option<u32>,
     busy: Option<u32>,
+    /// The customer who just paid and is still at the till point: the next one is not called until
+    /// they have stepped away (sites where customers pass through a lane).
+    clearing: Option<u32>,
     break_until: f64,
 }
 
@@ -201,8 +256,10 @@ pub struct Sim {
     t: f64,
     next_id: u32,
     agents: Vec<Agent>,
-    lines: [VecDeque<u32>; 2],
-    slots: [Vec<Pt>; 2],
+    lines: Vec<VecDeque<u32>>,
+    slots: Vec<Vec<Pt>>,
+    /// Overflow route the staffed lines share once their lanes are full.
+    spill: Vec<Pt>,
     tills: Vec<Till>,
     next_shopper: f64,
     next_passer: f64,
@@ -222,6 +279,7 @@ pub struct Sim {
     entrance_ema: f64,
     overlap_since: Option<f64>,
     overlap_window: (i64, f64), // (minute index, seconds of overlap in that minute)
+    busy_s: f64,
     pub blocked_s: f64,
     pub peak_queue: u32,
     worst_passage: Los,
@@ -276,7 +334,21 @@ fn count_since(q: &VecDeque<f64>, t: f64, window: f64) -> f64 {
 impl Sim {
     pub fn new(space: Space, controls: Controls) -> Sim {
         let layout = SimLayout::for_space(&space);
+        Sim::with_layout(space, controls, layout)
+    }
+
+    /// Like `new`, with the site's layout hints changed first (the queueing-theory check turns the
+    /// browsing crowd and the self-checkouts off so only the tills are measured).
+    pub fn with_layout(space: Space, controls: Controls, layout: SimLayout) -> Sim {
         let nav = Nav::new(&space);
+        let mut controls = controls;
+        let max = layout.n_staffed.max(1) as u32;
+        if controls.lane2 && controls.tills < 2 {
+            controls.tills = 2;
+        }
+        controls.tills = controls.tills.clamp(1, max);
+        controls.lane2 = controls.tills >= 2;
+        controls.single_line &= layout.single_line;
         let (px0, _, px1, _) = bbox(&layout.passage);
         let win_x: Vec<f64> = {
             let mut v = vec![];
@@ -289,23 +361,34 @@ impl Sim {
         };
         let heat_cols = (space.width_m / 0.5).round() as usize;
         let heat_rows = (space.depth_m / 0.5).round() as usize;
-        let tills = layout
-            .lanes
-            .iter()
-            .enumerate()
-            .map(|(i, _)| Till {
-                wanted: i == 0,
-                open: i == 0,
-                opens_at: None,
-                staff: None,
-                busy: None,
-                break_until: 0.0,
+        let tills = (0..layout.lanes.len())
+            .map(|i| {
+                let selfs = layout.kinds[i] == LaneKind::SelfCheckout;
+                let on = selfs || (i as u32) < controls.tills;
+                Till {
+                    kind: layout.kinds[i],
+                    line: if selfs {
+                        layout.n_staffed
+                    } else if controls.single_line {
+                        0
+                    } else {
+                        i
+                    },
+                    wanted: on,
+                    open: on,
+                    opens_at: None,
+                    staff: None,
+                    busy: None,
+                    clearing: None,
+                    break_until: 0.0,
+                }
             })
             .collect();
-        let slots = [
-            layout.slots(0, controls.barrier, controls.reroute),
-            layout.slots(1, controls.barrier, controls.reroute),
-        ];
+        let slots: Vec<Vec<Pt>> = (0..layout.n_lines())
+            .map(|l| layout.lane_slots(l, controls.barrier, controls.reroute, controls.single_line))
+            .collect();
+        let spill = layout.spill_slots(controls.reroute);
+        let layout_queue_zone = layout.queue_zone_id.clone();
         let mut sim = Sim {
             rng: Rng::new(controls.seed),
             win_ema: vec![0.0; win_x.len()],
@@ -317,8 +400,9 @@ impl Sim {
             t: 0.0,
             next_id: 1,
             agents: vec![],
-            lines: [VecDeque::new(), VecDeque::new()],
+            lines: (0..slots.len()).map(|_| VecDeque::new()).collect(),
             slots,
+            spill,
             tills,
             next_shopper: 0.0,
             next_passer: 0.0,
@@ -335,6 +419,7 @@ impl Sim {
             entrance_ema: 0.0,
             overlap_since: None,
             overlap_window: (0, 0.0),
+            busy_s: 0.0,
             blocked_s: 0.0,
             peak_queue: 0,
             worst_passage: Los::A,
@@ -346,7 +431,7 @@ impl Sim {
                 level: AlertLevel::Ok,
                 title: "Flow normal".into(),
                 reason: "Queue inside its zone; passage clear.".into(),
-                zone: "checkout_a".into(),
+                zone: layout_queue_zone.clone(),
                 since: None,
                 overlap_s: 0.0,
                 confidence: 0.92,
@@ -372,10 +457,15 @@ impl Sim {
             history: vec![],
             checks: vec![],
         };
-        // cashier for lane 1 starts at the till
-        let post = sim.layout.staff_posts[0];
-        let id = sim.spawn(post, PersonKind::Staff, Goal::Staff(0), 1.0);
-        sim.tills[0].staff = Some(id);
+        // the cashiers of the tills that start open stand at their tills
+        for i in 0..sim.layout.n_staffed {
+            if sim.tills[i].open {
+                let post = sim.layout.staff_posts[i];
+                let id = sim.spawn(post, PersonKind::Staff, Goal::Staff(i), 1.0);
+                sim.tills[i].staff = Some(id);
+            }
+        }
+        sim.populate();
         sim.schedule_arrivals();
         sim.log("scenario", "Scenario started (simulated floor)".to_string());
         sim
@@ -397,6 +487,16 @@ impl Sim {
 
     pub fn set_controls(&mut self, c: Controls) {
         let old = self.controls.clone();
+        let mut c = c;
+        // `tills` is the authority; `lane2` (the older wire field) mirrors it
+        if c.tills != old.tills {
+            c.lane2 = c.tills >= 2;
+        } else if c.lane2 != old.lane2 {
+            c.tills = if c.lane2 { old.tills.max(2) } else { 1 };
+        }
+        c.tills = c.tills.clamp(1, self.layout.n_staffed.max(1) as u32);
+        c.lane2 = c.tills >= 2;
+        c.single_line &= self.layout.single_line;
         if (c.checkout_per_min - old.checkout_per_min).abs() > 1e-9 {
             self.log(
                 "scenario",
@@ -419,58 +519,97 @@ impl Sim {
             };
             self.log("link", text.to_string());
         }
-        let lane2_changed = c.lane2 != old.lane2;
-        let layout_changed = c.barrier != old.barrier || c.reroute != old.reroute;
+        let tills_changed = c.tills != old.tills;
+        let layout_changed = c.barrier != old.barrier || c.reroute != old.reroute || c.single_line != old.single_line;
         let reseed = c.seed != old.seed;
         self.controls = c;
         if reseed {
             self.rng = Rng::new(self.controls.seed);
         }
-        if lane2_changed {
-            self.want_lane(1, self.controls.lane2);
+        if self.controls.single_line != old.single_line {
+            self.regroup_lines();
+        }
+        if tills_changed {
+            for i in 0..self.layout.n_staffed {
+                let on = (i as u32) < self.controls.tills;
+                if self.tills[i].wanted != on {
+                    self.want_lane(i, on);
+                }
+            }
         }
         if layout_changed {
-            self.slots[0] = self.layout.slots(0, self.controls.barrier, self.controls.reroute);
-            let what = match (self.controls.barrier, self.controls.reroute) {
-                (Barrier::Folded, true) => "Line folded into the barriers and redirected into the store",
-                (Barrier::Folded, false) => "Line folded into the barriers",
-                (Barrier::Straight, true) => "Line redirected into the store aisle",
-                (Barrier::Straight, false) => "Line back to a straight barrier",
+            self.rebuild_slots();
+            let what = match (self.controls.single_line, self.controls.barrier, self.controls.reroute) {
+                (true, _, _) => "Line merged into one shared line for all tills",
+                (false, Barrier::Folded, true) => "Line folded into the barriers and redirected into the store",
+                (false, Barrier::Folded, false) => "Line folded into the barriers",
+                (false, Barrier::Straight, true) => "Line redirected into the store aisle",
+                (false, Barrier::Straight, false) => "Line back to a straight barrier",
             };
             self.log("dispatch", what.to_string());
-            if self.controls.barrier == Barrier::Folded || self.controls.reroute {
+            if self.controls.single_line || self.controls.barrier == Barrier::Folded || self.controls.reroute {
                 self.schedule_checks(what);
             }
         }
         self.schedule_arrivals();
     }
 
+    fn rebuild_slots(&mut self) {
+        let (b, r, single) = (self.controls.barrier, self.controls.reroute, self.controls.single_line);
+        self.slots = (0..self.layout.n_lines())
+            .map(|l| self.layout.lane_slots(l, b, r, single))
+            .collect();
+        self.spill = self.layout.spill_slots(r);
+    }
+
+    /// Switch between one line per till and one shared line: people keep their order.
+    fn regroup_lines(&mut self) {
+        let n = self.layout.n_staffed;
+        if self.controls.single_line {
+            let mut all: Vec<u32> = (0..n)
+                .flat_map(|l| self.lines[l].drain(..).collect::<Vec<_>>())
+                .collect();
+            let joined: HashMap<u32, f64> = self.agents.iter().map(|a| (a.id, a.join_t)).collect();
+            all.sort_by(|a, b| joined[a].partial_cmp(&joined[b]).expect("finite"));
+            self.lines[0].extend(all);
+            for t in self.tills.iter_mut().filter(|t| t.kind == LaneKind::Staffed) {
+                t.line = 0;
+            }
+        } else {
+            for (i, t) in self.tills.iter_mut().enumerate().take(n) {
+                t.line = i;
+            }
+            let open: Vec<usize> = (0..n).filter(|&i| self.tills[i].open).collect();
+            let all: Vec<u32> = self.lines[0].drain(..).collect();
+            for (k, id) in all.into_iter().enumerate() {
+                let line = open.get(k % open.len().max(1)).copied().unwrap_or(0);
+                self.lines[line].push_back(id);
+            }
+        }
+    }
+
     pub fn apply_preset(&mut self, p: Preset) {
+        let spec = self.layout.presets[match p {
+            Preset::Observe => 0,
+            Preset::Spot => 1,
+            Preset::Respond => 2,
+        }]
+        .clone();
         let mut c = self.controls.clone();
-        let name = match p {
-            Preset::Observe => {
-                c.checkout_per_min = 6.0;
-                c.passers_per_min = 18.0;
-                c.lane2 = false;
-                c.barrier = Barrier::Straight;
-                c.reroute = false;
-                "1 Observe flow: 6/min to checkout, one lane"
-            }
-            Preset::Spot => {
-                c.checkout_per_min = 12.0;
-                c.passers_per_min = 18.0;
-                c.lane2 = false;
-                c.barrier = Barrier::Straight;
-                c.reroute = false;
-                "2 Spot a queue: 12/min to checkout, one lane serving 6/min"
-            }
-            Preset::Respond => {
-                c.checkout_per_min = 8.0;
-                c.lane2 = true;
-                "3 Respond: lane 2 opens; rush easing to 8/min"
-            }
-        };
-        self.log("scenario", format!("Preset {name}"));
+        c.checkout_per_min = spec.checkout_per_min;
+        if let Some(pp) = spec.passers_per_min {
+            c.passers_per_min = pp;
+        }
+        if spec.reset_layout {
+            c.barrier = Barrier::Straight;
+            c.reroute = false;
+            c.single_line = false;
+            c.tills = spec.tills;
+        } else {
+            c.tills = c.tills.max(spec.tills);
+        }
+        c.lane2 = c.tills >= 2;
+        self.log("scenario", format!("Preset {}", spec.name));
         self.set_controls(c);
     }
 
@@ -478,7 +617,8 @@ impl Sim {
         match e {
             ScenarioEvent::Rush => {
                 self.rush_until = self.t + 90.0;
-                self.log("scenario", "Event: rush, +8/min to checkout for 90 s".into());
+                let extra = 8.0 * self.layout.demand_scale;
+                self.log("scenario", format!("Event: rush, +{extra:.0}/min to checkout for 90 s"));
                 self.schedule_arrivals();
             }
             ScenarioEvent::StationaryGroup => {
@@ -512,11 +652,15 @@ impl Sim {
                 self.log("scenario", "Event: camera cam2 stops sending frames for 40 s".into());
             }
             ScenarioEvent::StaffBreak => {
-                if let Some(i) = (0..self.tills.len()).rev().find(|&i| self.tills[i].open) {
+                if let Some(i) = (0..self.layout.n_staffed).rev().find(|&i| self.tills[i].open) {
                     self.tills[i].break_until = self.t + 120.0;
                     self.log(
                         "scenario",
-                        format!("Event: cashier on lane {} takes a 2 min break", i + 1),
+                        format!(
+                            "Event: cashier on {} {} takes a 2 min break",
+                            self.layout.till_word,
+                            i + 1
+                        ),
                     );
                 }
             }
@@ -534,9 +678,10 @@ impl Sim {
         let mut c = self.controls.clone();
         match a {
             WhatIfId::DoNothing => return,
-            WhatIfId::OpenLane2 => c.lane2 = true,
+            WhatIfId::OpenLane2 => c.tills = (c.tills + 1).min(self.layout.n_staffed.max(1) as u32),
             WhatIfId::FoldLine => c.barrier = Barrier::Folded,
             WhatIfId::Reroute => c.reroute = true,
+            WhatIfId::SingleLine => c.single_line = self.layout.single_line,
         }
         self.set_controls(c);
     }
@@ -554,16 +699,47 @@ impl Sim {
     }
 
     pub fn queue_len(&self) -> usize {
-        self.lines[0].len() + self.lines[1].len()
+        self.lines.iter().map(|l| l.len()).sum()
     }
 
-    /// Everyone waiting, in both lines.
+    /// Everyone waiting, in every line.
     fn waiting_ids(&self) -> impl Iterator<Item = &u32> {
-        self.lines[0].iter().chain(self.lines[1].iter())
+        self.lines.iter().flat_map(|l| l.iter())
     }
 
+    /// Seconds the tills have spent serving so far (summed over tills): customer called to done.
+    pub fn busy_s(&self) -> f64 {
+        self.busy_s
+    }
+
+    /// Staffed tills open and serving (self-checkouts are always open and not counted here).
     pub fn lanes_open(&self) -> u32 {
-        self.tills.iter().filter(|t| self.till_serving(t)).count() as u32
+        self.tills
+            .iter()
+            .filter(|t| t.kind == LaneKind::Staffed && self.till_serving(t))
+            .count() as u32
+    }
+
+    /// Staffed tills this site has (the most a plan can staff).
+    pub fn max_tills(&self) -> u32 {
+        self.layout.n_staffed.max(1) as u32
+    }
+
+    /// The responses this site offers, in display order.
+    pub fn actions(&self) -> Vec<WhatIfId> {
+        let mut v = WhatIfId::ALL.to_vec();
+        if self.layout.single_line {
+            v.push(WhatIfId::SingleLine);
+        }
+        v
+    }
+
+    pub fn single_line(&self) -> bool {
+        self.controls.single_line
+    }
+
+    pub fn site_id(&self) -> &str {
+        &self.space.id
     }
 
     pub fn overlapping(&self) -> bool {
@@ -611,16 +787,15 @@ impl Sim {
             .collect()
     }
 
-    /// Staff a till immediately (a plan that starts with two tills open).
+    /// Staff a till immediately (a plan that starts with several tills open).
     pub fn open_lane_now(&mut self, i: usize) {
-        if i >= self.tills.len() || self.tills[i].open {
+        if i >= self.layout.n_staffed || self.tills[i].open {
             return;
         }
         let mut c = self.controls.clone();
-        if i == 1 {
-            c.lane2 = true;
-            self.controls = c;
-        }
+        c.tills = c.tills.max(i as u32 + 1);
+        c.lane2 = c.tills >= 2;
+        self.controls = c;
         let post = self.layout.staff_posts[i];
         if self.tills[i].staff.is_none() {
             let id = self.spawn(post, PersonKind::Staff, Goal::Staff(i), 1.0);
@@ -674,7 +849,12 @@ impl Sim {
 
     /// Arrival rate the scenario is generating right now (per min).
     pub fn demand_per_min(&self) -> f64 {
-        self.controls.checkout_per_min + if self.t < self.rush_until { 8.0 } else { 0.0 }
+        self.controls.checkout_per_min
+            + if self.t < self.rush_until {
+                8.0 * self.layout.demand_scale
+            } else {
+                0.0
+            }
     }
 
     pub fn step(&mut self, dt: f64) {
@@ -727,11 +907,26 @@ impl Sim {
             .collect();
         let q = self.queue_len() as u32;
         let cap = self.capacity_per_min().max(0.1);
+        let lanes = self
+            .tills
+            .iter()
+            .enumerate()
+            .map(|(i, t)| LaneInfo {
+                id: self.layout.lane_ids[i].clone(),
+                kind: t.kind,
+                open: t.open,
+                serving: self.till_serving(t),
+                busy: t.busy.is_some(),
+                queue: self.lines[t.line].len() as u32,
+            })
+            .collect();
         Snapshot {
+            site_id: self.space.id.clone(),
             t: self.t,
             clock: self.clock(),
             people,
             lanes_open: self.lanes_open(),
+            lanes,
             barrier: self.controls.barrier,
             reroute: self.controls.reroute,
             records: self.records(),
@@ -833,7 +1028,60 @@ impl Sim {
         } else {
             f64::INFINITY
         };
-        self.next_browser = t + self.rng.exp(60.0 / 3.0);
+        self.next_browser = t + self.rng.exp(60.0 / self.browse_rate());
+    }
+
+    /// Shoppers who only look around enter at this rate (per min); it follows demand where the
+    /// site says so (a busier day fills the store).
+    fn browse_rate(&self) -> f64 {
+        let l = &self.layout;
+        if l.browse_ref_demand > 0.0 {
+            l.browse_per_min * (self.demand_per_min() / l.browse_ref_demand).clamp(0.4, 2.0)
+        } else {
+            l.browse_per_min
+        }
+    }
+
+    /// A browse spot with a little scatter; in a packed store a scatter that lands in a fixture is dropped.
+    fn scatter(&mut self, spot: Pt) -> Pt {
+        let p = [spot[0] + self.rng.range(-0.4, 0.4), spot[1] + self.rng.range(-0.2, 0.2)];
+        if self.layout.buyers_in_store && self.space.solid_at(p) {
+            spot
+        } else {
+            p
+        }
+    }
+
+    /// Shoppers already in the store when the floor starts (sites that have a busy floor).
+    fn populate(&mut self) {
+        if self.layout.initial_browsers == 0 {
+            return;
+        }
+        let ratio = if self.layout.browse_ref_demand > 0.0 {
+            self.browse_rate() / self.layout.browse_per_min
+        } else {
+            1.0
+        };
+        let n = (self.layout.initial_browsers as f64 * ratio).round() as usize;
+        let (_, hi) = self.layout.browse_dwell_s;
+        for _ in 0..n {
+            let spot = self.layout.browse[self.rng.below(self.layout.browse.len())];
+            let spot = self.scatter(spot);
+            let until = self.t + self.rng.range(1.0, hi);
+            let id = self.spawn(
+                spot,
+                PersonKind::Shopper,
+                Goal::Browse {
+                    spot,
+                    until,
+                    buyer: false,
+                },
+                0.9,
+            );
+            if let Some(a) = self.agents.iter_mut().find(|a| a.id == id) {
+                a.arrived = true;
+            }
+        }
     }
 
     fn random_on(&mut self, seg: (Pt, Pt)) -> Pt {
@@ -860,9 +1108,15 @@ impl Sim {
             };
             // Browse briefly so the arrival rate at the queue follows the slider within ~20 s.
             let spot = self.layout.browse[self.rng.below(self.layout.browse.len())];
-            let spot = [spot[0] + self.rng.range(-0.4, 0.4), spot[1] + self.rng.range(-0.2, 0.2)];
-            let until = self.rng.range(4.0, 12.0);
-            let p = self.entrance_spawn();
+            let spot = self.scatter(spot);
+            let until = self.rng.range(self.layout.buyer_dwell_s.0, self.layout.buyer_dwell_s.1);
+            // buyers who are already shopping appear in the store; at the concourse they walk in
+            let p = if self.layout.buyers_in_store {
+                spot
+            } else {
+                self.entries.push_back(self.t);
+                self.entrance_spawn()
+            };
             self.spawn(
                 p,
                 PersonKind::Shopper,
@@ -873,13 +1127,14 @@ impl Sim {
                 },
                 1.0,
             );
-            self.entries.push_back(self.t);
         }
         // shoppers who only browse
         while self.t >= self.next_browser {
-            self.next_browser += self.rng.exp(20.0);
+            self.next_browser += self.rng.exp(60.0 / self.browse_rate());
             let spot = self.layout.browse[self.rng.below(self.layout.browse.len())];
-            let until = self.rng.range(20.0, 60.0);
+            let until = self
+                .rng
+                .range(self.layout.browse_dwell_s.0, self.layout.browse_dwell_s.1);
             let p = self.entrance_spawn();
             self.spawn(
                 p,
@@ -933,44 +1188,98 @@ impl Sim {
     }
 
     fn capacity_per_min(&self) -> f64 {
-        self.lanes_open() as f64 * 60.0 / self.controls.service_s.max(1.0)
+        self.tills
+            .iter()
+            .filter(|t| self.till_serving(t))
+            .map(|t| 60.0 / self.service_mean(t.kind).max(1.0))
+            .sum()
+    }
+
+    /// What the open tills could serve per minute if nobody were on a break: the staffed tills open
+    /// (at least one) plus the self-checkouts.
+    pub fn nominal_capacity_per_min(&self) -> f64 {
+        let staffed = self.lanes_open().max(1) as f64 * 60.0 / self.controls.service_s.max(1.0);
+        let selfs = self.layout.kinds.len() - self.layout.n_staffed;
+        staffed + selfs as f64 * 60.0 / self.service_mean(LaneKind::SelfCheckout).max(1.0)
+    }
+
+    /// Mean service time of a till kind (s): self-checkouts are slower per customer.
+    fn service_mean(&self, kind: LaneKind) -> f64 {
+        match kind {
+            LaneKind::Staffed => self.controls.service_s,
+            LaneKind::SelfCheckout => self.controls.service_s * self.layout.self_factor,
+        }
     }
 
     fn want_lane(&mut self, i: usize, on: bool) {
-        if i >= self.tills.len() {
+        if i >= self.layout.n_staffed {
             return;
         }
+        let word = self.layout.till_word;
+        let cap = if word == "till" { "Till" } else { "Lane" };
         self.tills[i].wanted = on;
         if on && !self.tills[i].open && self.tills[i].staff.is_none() {
             let home = self.layout.staff_home;
             let id = self.spawn(home, PersonKind::Staff, Goal::Staff(i), 1.0);
             self.tills[i].staff = Some(id);
-            self.log("dispatch", format!("Lane {} requested: staff on the way", i + 1));
+            self.log("dispatch", format!("{cap} {} requested: staff on the way", i + 1));
         } else if !on && (self.tills[i].open || self.tills[i].opens_at.is_some() || self.tills[i].staff.is_some()) {
             self.tills[i].open = false;
             self.tills[i].opens_at = None;
-            if i > 0 {
-                let back: Vec<u32> = self.lines[i].drain(..).collect();
-                self.lines[0].extend(back);
+            if i > 0 && !self.controls.single_line {
+                // the line merges into the shortest line that stays open
+                let line = self.tills[i].line;
+                let back: Vec<u32> = self.lines[line].drain(..).collect();
+                let dst = self.shortest_open_line().unwrap_or(0);
+                self.lines[dst].extend(back);
             }
-            self.log("dispatch", format!("Lane {} closing after the current customer", i + 1));
+            self.log(
+                "dispatch",
+                format!("{cap} {} closing after the current customer", i + 1),
+            );
         }
     }
 
+    /// The shortest line among the open staffed tills (ties: the lowest till).
+    fn shortest_open_line(&self) -> Option<usize> {
+        let mut best: Option<(usize, usize)> = None;
+        for i in 0..self.layout.n_staffed {
+            if i == 0 || self.tills[i].open {
+                let line = self.tills[i].line;
+                let len = self.lines[line].len();
+                if best.is_none_or(|(_, l)| len < l) {
+                    best = Some((line, len));
+                }
+            }
+        }
+        best.map(|(line, _)| line)
+    }
+
     fn update_tills(&mut self) {
-        for i in 0..self.tills.len() {
+        for i in 0..self.layout.n_staffed {
             // staff arrived → 10 s to log in and open
             if self.tills[i].wanted && !self.tills[i].open {
                 if let Some(at) = self.tills[i].opens_at {
                     if self.t >= at {
                         self.tills[i].open = true;
                         self.tills[i].opens_at = None;
-                        let moved = self.balance_lines();
-                        self.log(
-                            "dispatch",
-                            format!("Lane {} open; {moved} people moved from the back of the line", i + 1),
-                        );
-                        self.schedule_checks(&format!("Open lane {}", i + 1));
+                        let moved = if self.controls.single_line {
+                            0
+                        } else {
+                            self.balance_lines(i)
+                        };
+                        let cap = if self.layout.till_word == "till" {
+                            "Till"
+                        } else {
+                            "Lane"
+                        };
+                        let text = if self.controls.single_line {
+                            format!("{cap} {} open; it draws from the shared line", i + 1)
+                        } else {
+                            format!("{cap} {} open; {moved} people moved from the back of the line", i + 1)
+                        };
+                        self.log("dispatch", text);
+                        self.schedule_checks(&format!("Open {} {}", self.layout.till_word, i + 1));
                     }
                 } else if let Some(sid) = self.tills[i].staff {
                     let post = self.layout.staff_posts[i];
@@ -992,26 +1301,59 @@ impl Sim {
         }
     }
 
+    /// Next customer for a free till: its own line, else the head of another staffed line whose
+    /// till is away or whose line has more than one waiting.
+    fn steal_from(&mut self, i: usize) -> Option<u32> {
+        if self.tills[i].kind != LaneKind::Staffed {
+            return None;
+        }
+        let own = self.tills[i].line;
+        let mut best: Option<(usize, usize)> = None;
+        for j in 0..self.layout.n_staffed {
+            let line = self.tills[j].line;
+            if line == own {
+                continue;
+            }
+            let len = self.lines[line].len();
+            if len == 0 || (self.till_serving(&self.tills[j]) && len <= 1) {
+                continue;
+            }
+            if best.is_none_or(|(_, l)| len > l) {
+                best = Some((line, len));
+            }
+        }
+        best.and_then(|(line, _)| self.lines[line].pop_front())
+    }
+
     fn assign_tills(&mut self) {
         for i in 0..self.tills.len() {
             if !self.till_serving(&self.tills[i]) || self.tills[i].busy.is_some() {
                 continue;
             }
-            // a till serves its own line; if that is empty it calls the head of the other line
-            let other = 1 - i.min(1);
-            let other_busy = self.tills.get(other).is_some_and(|t| self.till_serving(t));
-            let id = match self.lines[i.min(1)].pop_front() {
+            if let Some(id) = self.tills[i].clearing {
+                let at_till = self
+                    .agents
+                    .iter()
+                    .any(|a| a.id == id && dist(a.pos, self.layout.lanes[i]) < 0.9);
+                if at_till {
+                    continue;
+                }
+                self.tills[i].clearing = None;
+            }
+            let own = self.tills[i].line;
+            let id = match self.lines[own].pop_front() {
                 Some(id) => id,
-                None if !other_busy || self.lines[other].len() > 1 => match self.lines[other].pop_front() {
+                None => match self.steal_from(i) {
                     Some(id) => id,
                     None => continue,
                 },
-                None => continue,
             };
             self.tills[i].busy = Some(id);
             let t = self.t;
             // the service clock starts when the till calls the customer (walking up is part of it)
-            let service = self.rng.gamma_int(4, self.controls.service_s).max(2.0);
+            let mean = self.service_mean(self.tills[i].kind);
+            let service = self.rng.gamma_int(4, mean).max(2.0);
+            self.busy_s += service;
             if let Some(a) = self.agents.iter_mut().find(|a| a.id == id) {
                 self.waits.push(t - a.join_t);
                 self.wait_log.push((a.join_t, t - a.join_t));
@@ -1022,8 +1364,43 @@ impl Sim {
         }
     }
 
-    fn join_queue(&mut self, idx: usize) {
-        if self.queue_len() > ABANDON_QUEUE && self.rng.chance(ABANDON_P) {
+    /// Queue length above which newcomers may walk out instead of joining.
+    fn abandon_limit(&self) -> usize {
+        self.layout.abandon_fixed.unwrap_or_else(|| self.line_capacity() + 14)
+    }
+
+    /// Pick a line for a shopper who is ready to pay: some choose a self-checkout, the rest the
+    /// shortest open staffed line.
+    fn pick_line(&mut self) -> usize {
+        let self_line = self.layout.n_staffed;
+        if self.layout.has_self() && self.rng.chance(self.layout.self_share) && self.lines[self_line].len() < 12 {
+            self_line
+        } else {
+            self.shortest_open_line().unwrap_or(0)
+        }
+    }
+
+    /// Does a line still have an open till drawing from it?
+    fn line_usable(&self, line: usize) -> bool {
+        self.tills
+            .iter()
+            .enumerate()
+            .any(|(i, t)| t.line == line && (t.open || i == 0 || t.kind == LaneKind::SelfCheckout))
+    }
+
+    /// A shopper is ready to pay: join the line now, or head for the back of it.
+    fn start_queueing(&mut self, idx: usize) {
+        if self.layout.buyers_in_store {
+            let line = self.pick_line();
+            self.agents[idx].goal = Goal::Heading(line);
+            self.agents[idx].arrived = false;
+        } else {
+            self.join_queue(idx, None);
+        }
+    }
+
+    fn join_queue(&mut self, idx: usize, preferred: Option<usize>) {
+        if self.queue_len() > self.abandon_limit() && self.rng.chance(ABANDON_P) {
             self.abandoned += 1;
             let to = self.layout.entrance_out;
             self.agents[idx].goal = Goal::Exit(to);
@@ -1032,49 +1409,75 @@ impl Sim {
         self.agents[idx].goal = Goal::Queue;
         self.agents[idx].join_t = self.t;
         self.agents[idx].arrived = false;
-        // join the shorter open line
-        let line = if self.line_open(1) && self.lines[1].len() < self.lines[0].len() {
-            1
-        } else {
-            0
+        let line = match preferred {
+            Some(l) if self.line_usable(l) => l,
+            Some(_) => self.shortest_open_line().unwrap_or(0),
+            None => self.pick_line(),
         };
         self.lines[line].push_back(self.agents[idx].id);
         self.joins.push_back(self.t);
         self.peak_queue = self.peak_queue.max(self.queue_len() as u32);
     }
 
-    fn line_open(&self, i: usize) -> bool {
-        self.tills.get(i).is_some_and(|t| t.open)
-    }
-
-    /// When a second lane opens, people at the back of the long line move to the new one.
-    fn balance_lines(&mut self) -> usize {
+    /// When another till opens, people at the back of the longest lines move to the new one.
+    fn balance_lines(&mut self, new: usize) -> usize {
+        let nl = self.tills[new].line;
         let mut moved = 0;
-        while self.lines[0].len() > self.lines[1].len() + 1 {
-            let Some(id) = self.lines[0].pop_back() else { break };
-            self.lines[1].push_back(id);
+        loop {
+            let mut src: Option<(usize, usize)> = None;
+            for j in 0..self.layout.n_staffed {
+                let line = self.tills[j].line;
+                if j == new || line == nl || !(j == 0 || self.tills[j].open) {
+                    continue;
+                }
+                let len = self.lines[line].len();
+                if src.is_none_or(|(_, l)| len > l) {
+                    src = Some((line, len));
+                }
+            }
+            let Some((line, len)) = src else { break };
+            if len <= self.lines[nl].len() + 1 {
+                break;
+            }
+            let Some(id) = self.lines[line].pop_back() else { break };
+            self.lines[nl].push_back(id);
             moved += 1;
         }
         moved
     }
 
     fn slot_for(&self, line: usize, rank: usize) -> Pt {
-        let slots = &self.slots[line];
-        if rank < slots.len() {
-            slots[rank]
-        } else {
-            // beyond the drawn line: bunch up at the end of the overflow
-            let last = *slots.last().unwrap_or(&[10.0, 11.5]);
-            let k = (rank - slots.len()) as f64;
-            [last[0] - 0.5 * (k % 6.0), last[1] - 0.5 * (k / 6.0).floor()]
+        let lane = &self.slots[line];
+        if rank < lane.len() {
+            return lane[rank];
         }
+        if self.layout.shares_spill(line) && !self.spill.is_empty() {
+            // beyond the lane: the staffed lines share one overflow route, in line order
+            let before: usize = (0..line)
+                .filter(|&j| self.layout.shares_spill(j))
+                .map(|j| self.lines[j].len().saturating_sub(self.slots[j].len()))
+                .sum();
+            let k = rank - lane.len() + before;
+            return match self.spill.get(k) {
+                Some(p) => *p,
+                None => {
+                    let last = self.spill[self.spill.len() - 1];
+                    let e = (k - self.spill.len()) as f64;
+                    [last[0] + 0.5 * (e % 6.0), last[1] + 0.5 * (e / 6.0).floor()]
+                }
+            };
+        }
+        // beyond the drawn line: bunch up at the end of the overflow
+        let last = *lane.last().unwrap_or(&[10.0, 11.5]);
+        let k = (rank - lane.len()) as f64;
+        [last[0] - 0.5 * (k % 6.0), last[1] - 0.5 * (k / 6.0).floor()]
     }
 
     fn exit_choice(&mut self) -> Pt {
         let r = self.rng.f64();
-        if r < 0.7 {
-            self.layout.entrance_out
-        } else if r < 0.85 {
+        if r < self.layout.exit_p_main {
+            self.layout.exit_out
+        } else if r < self.layout.exit_p_main + self.layout.exit_p_west {
             self.random_on(self.layout.west)
         } else {
             self.random_on(self.layout.east)
@@ -1082,7 +1485,7 @@ impl Sim {
     }
 
     fn move_agents(&mut self, dt: f64) {
-        let ranks: HashMap<u32, (usize, usize)> = (0..2)
+        let ranks: HashMap<u32, (usize, usize)> = (0..self.lines.len())
             .flat_map(|l| self.lines[l].iter().enumerate().map(move |(r, id)| (*id, (l, r))))
             .collect();
         // spatial hash, 1 m buckets
@@ -1095,12 +1498,22 @@ impl Sim {
             buckets[by * bw + bx].push(i);
         }
         let mut moves: Vec<(Pt, f64)> = Vec::with_capacity(self.agents.len());
+        let mut heading_done: Vec<(usize, usize)> = vec![];
+        let soft_browsers = self.layout.buyers_in_store;
         for (i, a) in self.agents.iter().enumerate() {
             let (target, mode, standing) = match a.goal {
                 Goal::Browse { spot, .. } => (spot, Mode::Walk, a.arrived),
                 Goal::Queue => {
                     let (l, r) = *ranks.get(&a.id).unwrap_or(&(0, 0));
                     (self.slot_for(l, r), Mode::Queue, false)
+                }
+                Goal::Heading(l) => {
+                    let l = if self.line_usable(l) {
+                        l
+                    } else {
+                        self.shortest_open_line().unwrap_or(0)
+                    };
+                    (self.slot_for(l, self.lines[l].len()), Mode::Queue, false)
                 }
                 Goal::ToTill(t) => (self.layout.lanes[t], Mode::Queue, false),
                 Goal::Serving(t) => (self.layout.lanes[t], Mode::Queue, true),
@@ -1121,6 +1534,11 @@ impl Sim {
             };
             let (mut e, remaining) = self.nav.direction(mode, a.pos, target);
             let near_goal = remaining < 0.9;
+            if let Goal::Heading(l) = a.goal
+                && remaining < 1.5
+            {
+                heading_done.push((i, l));
+            }
             // neighbour repulsion
             let (bx, by) = (
                 (a.pos[0].max(0.0) as usize).min(bw - 1),
@@ -1146,7 +1564,13 @@ impl Sim {
                         if d > 1.5 {
                             continue;
                         }
-                        let k = ghost_k * if near_goal { 0.25 } else { 1.0 } * REP_A * ((L - d) / REP_D).exp();
+                        // in a packed store people step round those who stand and browse
+                        let soft = if soft_browsers && b.arrived && matches!(b.goal, Goal::Browse { .. }) {
+                            0.3
+                        } else {
+                            1.0
+                        };
+                        let k = ghost_k * soft * if near_goal { 0.25 } else { 1.0 } * REP_A * ((L - d) / REP_D).exp();
                         rep[0] += k * dx / d;
                         rep[1] += k * dy / d;
                     }
@@ -1175,6 +1599,9 @@ impl Sim {
                             continue;
                         }
                         let b = &self.agents[j];
+                        if soft_browsers && b.arrived && matches!(b.goal, Goal::Browse { .. }) {
+                            continue;
+                        }
                         let dx = b.pos[0] - a.pos[0];
                         let dy = b.pos[1] - a.pos[1];
                         let along = dx * e[0] + dy * e[1];
@@ -1208,11 +1635,29 @@ impl Sim {
                     a.pos
                 };
             }
+            // wedged against a corner (every slide blocked): try turning away, left or right first
+            // by the way the agent was already sidestepping (packed stores only)
+            if np == a.pos && v > 0.0 && a.stuck_s > 1.0 && soft_browsers {
+                let first = if a.id % 2 == 0 { 1.0 } else { -1.0 };
+                'turn: for k in 1..=4 {
+                    for side in [first, -first] {
+                        let ang = side * 0.5 * k as f64;
+                        let (sn, cs) = ang.sin_cos();
+                        let t = [e[0] * cs - e[1] * sn, e[0] * sn + e[1] * cs];
+                        let cand = [a.pos[0] + t[0] * v * dt, a.pos[1] + t[1] * v * dt];
+                        if self.nav.grid.free_at(mode, cand) {
+                            np = cand;
+                            break 'turn;
+                        }
+                    }
+                }
+            }
             let moved = dist(np, a.pos) / dt;
             moves.push((np, moved));
         }
         // apply moves and goal transitions
         let mut joiners = vec![];
+        let mut hops = vec![];
         let mut remove = vec![];
         for (i, (np, v)) in moves.into_iter().enumerate() {
             let t = self.t;
@@ -1241,7 +1686,7 @@ impl Sim {
                         if buyer {
                             joiners.push(i);
                         } else {
-                            a.goal = Goal::Exit(self.layout.entrance_out);
+                            hops.push(i);
                         }
                     }
                 }
@@ -1280,11 +1725,34 @@ impl Sim {
                         remove.push(a.id);
                     }
                 }
-                Goal::Serving(_) => {}
+                Goal::Serving(_) | Goal::Heading(_) => {}
             }
         }
         for i in joiners {
-            self.join_queue(i);
+            self.start_queueing(i);
+        }
+        for (i, l) in heading_done {
+            if matches!(self.agents[i].goal, Goal::Heading(_)) {
+                self.join_queue(i, Some(l));
+            }
+        }
+        // browsers move on to another spot (busy stores) or head out
+        for i in hops {
+            let go_on = self.layout.browse_hop_p > 0.0 && self.rng.chance(self.layout.browse_hop_p);
+            if go_on {
+                let spot = self.layout.browse[self.rng.below(self.layout.browse.len())];
+                let spot = self.scatter(spot);
+                let until = self
+                    .rng
+                    .range(self.layout.browse_dwell_s.0, self.layout.browse_dwell_s.1);
+                self.agents[i].goal = Goal::Browse {
+                    spot,
+                    until,
+                    buyer: false,
+                };
+            } else {
+                self.agents[i].goal = Goal::Exit(self.layout.browse_exit);
+            }
         }
         // service times and service completion
         for i in 0..self.agents.len() {
@@ -1292,6 +1760,9 @@ impl Sim {
                 && self.t >= self.agents[i].service_end
             {
                 self.tills[k].busy = None;
+                if self.layout.buyers_in_store {
+                    self.tills[k].clearing = Some(self.agents[i].id);
+                }
                 let to = self.exit_choice();
                 self.agents[i].goal = Goal::Exit(to);
                 self.agents[i].arrived = false;
@@ -1319,12 +1790,14 @@ impl Sim {
         let (_, py0, _, py1) = self.layout.passage_bbox();
         let depth = (py1 - py0).max(0.5);
         let alpha = (dt / DENSITY_TAU).min(1.0);
+        let in_passage: Vec<f64> = self
+            .agents
+            .iter()
+            .filter(|a| self.layout.in_passage(a.pos))
+            .map(|a| a.pos[0])
+            .collect();
         for (k, x0) in self.win_x.iter().enumerate() {
-            let n = self
-                .agents
-                .iter()
-                .filter(|a| a.pos[0] >= *x0 && a.pos[0] < x0 + 2.0 && self.layout.in_passage(a.pos))
-                .count();
+            let n = in_passage.iter().filter(|&&x| x >= *x0 && x < x0 + 2.0).count();
             let inst = n as f64 / (2.0 * depth);
             self.win_ema[k] += alpha * (inst - self.win_ema[k]);
         }
@@ -1391,7 +1864,10 @@ impl Sim {
         } else {
             self.passage_grade().density
         };
-        let d3 = base + spilled.min(3.4) / 4.0 + if spilled > 18.0 { 0.5 } else { 0.0 };
+        // a person adds less density the wider the walkway (calibrated on the 2 m concourse passage)
+        let (_, py0, _, py1) = self.layout.passage_bbox();
+        let width_k = 2.0 / (py1 - py0).max(0.5);
+        let d3 = base + (spilled * width_k).min(3.4) / 4.0 + if spilled > 18.0 { 0.5 } else { 0.0 };
         self.forecast = Forecast {
             arrivals_per_min: (lam * 10.0).round() / 10.0,
             capacity_per_min: (mu * 10.0).round() / 10.0,
@@ -1441,7 +1917,7 @@ impl Sim {
             };
             (
                 lvl,
-                "Data uncertain at Checkout A".into(),
+                format!("Data uncertain at {}", self.layout.queue_name),
                 format!(
                     "Camera cam2 has sent no fresh frames for {age:.0} s. Last count: {} waiting. Ask the floor team to confirm before acting.",
                     self.frozen.waiting.map(|w| w.to_string()).unwrap_or("unknown".into())
@@ -1458,7 +1934,8 @@ impl Sim {
                 lvl,
                 "Queue is blocking the passage".into(),
                 format!(
-                    "The Checkout A line crossed into the passage {streak:.0} s ago. Passage {los_txt}; {q} waiting, {trend}."
+                    "The {} line crossed into the passage {streak:.0} s ago. Passage {los_txt}; {q} waiting, {trend}.",
+                    self.layout.queue_name
                 ),
                 (0.95 - 0.01 * (q as f64 - 8.0).max(0.0)).max(0.7),
             )
@@ -1603,7 +2080,7 @@ impl Sim {
         vec![
             ZoneRecord {
                 window: window.clone(),
-                zone: "checkout_a".into(),
+                zone: self.layout.queue_zone_id.clone(),
                 waiting_est: waiting,
                 arrivals_per_min: arrivals,
                 passing_per_min: passing,
@@ -1615,7 +2092,7 @@ impl Sim {
             },
             ZoneRecord {
                 window: window.clone(),
-                zone: "passage".into(),
+                zone: self.layout.passage_zone_id.clone(),
                 waiting_est: if status == RecordStatus::Unknown {
                     None
                 } else {
@@ -1639,7 +2116,7 @@ impl Sim {
             },
             ZoneRecord {
                 window,
-                zone: "entry".into(),
+                zone: self.layout.entry_zone_id.clone(),
                 waiting_est: Some(in_entry_still as u32),
                 arrivals_per_min: Some(round1(entries)),
                 passing_per_min: Some(round1(entries)),
@@ -1682,11 +2159,22 @@ impl Sim {
         self.line_capacity()
     }
 
-    /// How many can wait before a line reaches the passage (both lines when lane 2 is open).
+    /// How many can wait before a line reaches the passage: the lanes of the open staffed tills
+    /// (one line each, or the shared line) plus the overflow route they share.
     fn line_capacity(&self) -> usize {
-        let mut cap = self.layout.slots_before_passage(&self.slots[0]);
-        if self.line_open(1) {
-            cap += self.layout.slots_before_passage(&self.slots[1]);
+        let mut seen: Vec<usize> = vec![];
+        let mut cap = 0;
+        for i in 0..self.layout.n_staffed {
+            if i == 0 || self.tills[i].open {
+                let line = self.tills[i].line;
+                if !seen.contains(&line) {
+                    seen.push(line);
+                    cap += self.layout.slots_before_passage(&self.slots[line]);
+                }
+            }
+        }
+        if !seen.is_empty() && self.layout.shares_spill(seen[0]) {
+            cap += self.layout.slots_before_passage(&self.spill);
         }
         cap
     }
@@ -1701,7 +2189,7 @@ impl Sim {
                 i + 1,
                 t.open,
                 self.till_serving(t),
-                self.lines[i.min(1)].len(),
+                self.lines[t.line].len(),
                 who.map(|a| format!(
                     "{:?} d={:.2} stuck={:.1} end_in={:.1}",
                     a.goal,
@@ -1713,6 +2201,20 @@ impl Sim {
             );
         }
         out
+    }
+
+    /// One agent's goal and motion state (debugging aid).
+    pub fn debug_agent(&self, id: u32) -> String {
+        self.agents
+            .iter()
+            .find(|a| a.id == id)
+            .map(|a| {
+                format!(
+                    "{:?} {:?} pos {:.4},{:.4} v {:.2} stuck {:.1} still {:.1} arrived {}",
+                    a.kind, a.goal, a.pos[0], a.pos[1], a.speed, a.stuck_s, a.still_s, a.arrived
+                )
+            })
+            .unwrap_or_default()
     }
 
     pub fn is_in_queue_zone(&self, p: Pt) -> bool {

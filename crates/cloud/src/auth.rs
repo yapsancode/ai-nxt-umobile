@@ -352,7 +352,7 @@ pub fn clear_cookie(headers: &HeaderMap) -> String {
 /// What a staff member may call (path is relative to `/api`).
 fn staff_allowed(method: &Method, path: &str) -> bool {
     if method == Method::GET {
-        return matches!(path, "/space" | "/stream" | "/tasks" | "/history");
+        return matches!(path, "/space" | "/sites" | "/stream" | "/tasks" | "/history");
     }
     if method == Method::POST {
         let p: Vec<&str> = path.trim_start_matches('/').split('/').collect();
@@ -428,6 +428,12 @@ mod tests {
         assert!(!staff_allowed(&Method::POST, "/scenario"));
         assert!(!staff_allowed(&Method::GET, "/settings"));
         assert!(!staff_allowed(&Method::POST, "/dispatch"));
+    }
+
+    #[test]
+    fn staff_may_list_sites_but_not_switch_them() {
+        assert!(staff_allowed(&Method::GET, "/sites"));
+        assert!(!staff_allowed(&Method::POST, "/site"));
     }
 
     #[test]

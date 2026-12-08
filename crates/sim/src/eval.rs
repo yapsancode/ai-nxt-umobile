@@ -1,14 +1,17 @@
 //! Evaluation: the same seeded lunch-rush scenario under three policies, measured the way the
 //! brief asks (blocked time, missed/false alerts, obstruction→alert time, wait, abandonment, staff).
 //!
-//! - `none`: no system. Nobody is alerted; lane 2 never opens.
-//! - `rule`: typical counting product. Alert when more than 8 are waiting; open lane 2 at that point.
-//! - `flowline`: alerts on passage LOS + overlap; opens lane 2 when the forecast says the line will
-//!   reach the passage within 2 min.
+//! - `none`: no system. Nobody is alerted; no extra till opens.
+//! - `rule`: typical counting product. Alert when more than 8 are waiting (per till open at the
+//!   start); open another till at that point.
+//! - `flowline`: alerts on passage LOS + overlap; opens another till when the forecast says the
+//!   line will reach the passage within 2 min.
 //!
-//! Both active policies pay the same 90 s staff response delay and keep an opened lane at least 5 min.
+//! Both active policies pay the same 90 s staff response delay and keep an opened till at least 5 min.
+//! The scenario's rates are written for the concourse and scaled to the site (`demand_scale`).
 
 use crate::engine::{Controls, DT, Sim};
+use crate::layout::SimLayout;
 use crate::par::par_map;
 use proto::AlertLevel;
 use serde::{Deserialize, Serialize};
@@ -48,6 +51,7 @@ pub struct EvalPolicy {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Evaluation {
+    pub site_id: String,
     pub runs: usize,
     pub scenario: String,
     pub policies: Vec<EvalPolicy>,
@@ -57,6 +61,27 @@ pub struct Evaluation {
 
 pub const SCENARIO: &str =
     "Lunch rush, 20 min: 6/min, rush 12/min (3-9 min), 9/min, bus group 14/min (14-16 min), 6/min; 18 passers/min";
+
+/// The scenario in words for a site (the concourse's is `SCENARIO` exactly).
+pub fn scenario_text(space: &Space) -> String {
+    let c = Controls::for_space(space);
+    let k = SimLayout::for_space(space).demand_scale;
+    if (k - 1.0).abs() < 1e-9 && (c.passers_per_min - 18.0).abs() < 1e-9 {
+        return SCENARIO.to_string();
+    }
+    let r = |v: f64| format!("{:.1}", v * k);
+    format!(
+        "Lunch rush, 20 min, {}: {}/min, rush {}/min (3-9 min), {}/min, bus group {}/min (14-16 min), {}/min; {:.0} passers/min; {} staffed tills open at the start",
+        space.name,
+        r(6.0),
+        r(12.0),
+        r(9.0),
+        r(14.0),
+        r(6.0),
+        c.passers_per_min,
+        c.tills
+    )
+}
 const RESPONSE_S: f64 = 90.0;
 const HOLD_S: f64 = 300.0;
 const DURATION_S: f64 = 1200.0;
@@ -117,13 +142,18 @@ struct RunResult {
 }
 
 fn run(space: &Space, policy: Policy, seed: u64) -> RunResult {
+    let k = SimLayout::for_space(space).demand_scale;
     let controls = Controls {
         seed,
-        checkout_per_min: arrivals_at(0.0),
-        ..Controls::default()
+        checkout_per_min: arrivals_at(0.0) * k,
+        ..Controls::for_space(space)
     };
     let mut s = Sim::new(space.clone(), controls);
     s.heat_enabled = false;
+    let base_tills = s.controls().tills;
+    let max_tills = s.max_tills();
+    let base_cap = s.nominal_capacity_per_min();
+    let per_till = base_tills as f64;
     let step = DT * 2.0;
     let mut t = 0.0;
     let mut pending_open: Option<f64> = None;
@@ -132,7 +162,7 @@ fn run(space: &Space, policy: Policy, seed: u64) -> RunResult {
     let mut alerts = Episodes::default();
     let mut staff_s = 0.0;
     while t < DURATION_S {
-        let rate = arrivals_at(t);
+        let rate = arrivals_at(t) * k;
         if (s.controls().checkout_per_min - rate).abs() > 1e-9 {
             let mut c = s.controls().clone();
             c.checkout_per_min = rate;
@@ -143,39 +173,41 @@ fn run(space: &Space, policy: Policy, seed: u64) -> RunResult {
         let q = s.queue_len();
         let alert_on = match policy {
             Policy::None => false,
-            Policy::Rule => q > 8,
+            Policy::Rule => q as f64 > 8.0 * per_till,
             Policy::Flowline => s.alert_level() >= AlertLevel::Alert,
         };
         let want_open = match policy {
             Policy::None => false,
-            Policy::Rule => q > 8,
+            Policy::Rule => q as f64 > 8.0 * per_till,
             Policy::Flowline => {
-                alert_on || s.forecast().spill_in_s.is_some_and(|x| x < 120.0) || s.forecast().queue_in_3min > 9.0
+                alert_on
+                    || s.forecast().spill_in_s.is_some_and(|x| x < 120.0)
+                    || s.forecast().queue_in_3min > 9.0 * per_till
             }
         };
         let want_close = match policy {
             Policy::None => false,
-            Policy::Rule => q < 2,
-            Policy::Flowline => s.forecast().queue_in_3min < 3.0 && s.forecast().arrivals_per_min < 6.0,
+            Policy::Rule => (q as f64) < 2.0 * per_till,
+            Policy::Flowline => s.forecast().queue_in_3min < 3.0 * per_till && s.forecast().arrivals_per_min < base_cap,
         };
-        let lane2 = s.controls().lane2;
-        if !lane2 && pending_open.is_none() && want_open {
+        let tills = s.controls().tills;
+        if tills < max_tills && pending_open.is_none() && want_open {
             pending_open = Some(t + RESPONSE_S);
         }
         if let Some(at) = pending_open
             && t >= at
         {
             let mut c = s.controls().clone();
-            c.lane2 = true;
+            c.tills = (c.tills + 1).min(max_tills);
             s.set_controls(c);
             pending_open = None;
             opened_at = Some(t);
         }
-        if lane2 && want_close && opened_at.is_some_and(|o| t - o >= HOLD_S) {
+        if tills > base_tills && want_close && opened_at.is_some_and(|o| t - o >= HOLD_S) {
             let mut c = s.controls().clone();
-            c.lane2 = false;
+            c.tills -= 1;
             s.set_controls(c);
-            opened_at = None;
+            opened_at = (s.controls().tills > base_tills).then_some(t);
         }
         staff_s += step * s.lanes_open() as f64;
         obstruction.update(s.overlapping(), t);
@@ -241,15 +273,24 @@ pub fn evaluate(space: &Space, seeds: &[u64]) -> Evaluation {
         })
         .collect();
     Evaluation {
+        site_id: space.id.clone(),
         runs: seeds.len(),
-        scenario: SCENARIO.to_string(),
+        scenario: scenario_text(space),
         policies,
         operator_decision_s: None,
         notes: vec![
-            "Seeded simulated runs on the demo floor, not field data.".into(),
+            if space.id == "demo-concourse" {
+                "Seeded simulated runs on the demo floor, not field data.".into()
+            } else {
+                format!("Seeded simulated runs on the {} floor (assumed layout and rates), not field data.", space.name)
+            },
             "Blocked = passage at LOS D or worse (2 x 2 m window, 15 s smoothing).".into(),
             "An obstruction is the line standing in the passage for at least 5 s. An alert counts if it is raised from 60 s before to the end of the obstruction; earlier warnings count as 0 s.".into(),
-            "Both active policies wait 90 s for staff and keep lane 2 open at least 5 min.".into(),
+            if space.id == "demo-concourse" {
+                "Both active policies wait 90 s for staff and keep lane 2 open at least 5 min.".into()
+            } else {
+                "Both active policies wait 90 s for staff and keep an opened till at least 5 min; the simple rule's threshold is 8 waiting per till open at the start.".into()
+            },
         ],
     }
 }

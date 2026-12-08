@@ -1,6 +1,8 @@
 //! Generic floor layout in metres. Origin = inside back-left corner, x → right, y → front.
 //! Serialises to the `Space` shape in `web/src/api/types.ts`.
 
+mod supermarket;
+
 use proto::Pt;
 use serde::{Deserialize, Serialize};
 
@@ -63,10 +65,23 @@ pub struct Zone {
     pub poly: Vec<Pt>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LaneKind {
+    /// A till with a cashier: opened and closed by the floor team.
+    #[default]
+    Staffed,
+    /// A self-checkout station: no cashier, always open, slower per customer.
+    SelfCheckout,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Lane {
     pub id: String,
+    /// Where the customer stands at the till.
     pub pos: Pt,
+    #[serde(default)]
+    pub kind: LaneKind,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -120,6 +135,15 @@ pub fn contains(poly: &[Pt], p: Pt) -> bool {
     inside
 }
 
+/// Is `p` within `r` metres of the wall's centre line (end-capped)?
+pub fn near_wall(w: &Wall, p: Pt, r: f64) -> bool {
+    let (dx, dy) = (w.b[0] - w.a[0], w.b[1] - w.a[1]);
+    let l2 = (dx * dx + dy * dy).max(1e-12);
+    let t = (((p[0] - w.a[0]) * dx + (p[1] - w.a[1]) * dy) / l2).clamp(0.0, 1.0);
+    let (cx, cy) = (w.a[0] + t * dx, w.a[1] + t * dy);
+    (p[0] - cx).hypot(p[1] - cy) <= r
+}
+
 /// Shoelace area in m².
 pub fn area(poly: &[Pt]) -> f64 {
     let n = poly.len();
@@ -152,7 +176,8 @@ impl Space {
         self.zones.iter().find(|z| z.kind == kind)
     }
 
-    /// Is the point blocked by a solid fixture (shelf, table, counter, store)? Barriers are not solid.
+    /// Is the point blocked by a solid fixture (shelf, table, counter, store) or an interior wall?
+    /// Barriers are not solid.
     pub fn solid_at(&self, p: Pt) -> bool {
         if p[0] < 0.0 || p[1] < 0.0 || p[0] > self.width_m || p[1] > self.depth_m {
             return true;
@@ -160,6 +185,43 @@ impl Space {
         self.fixtures
             .iter()
             .any(|f| f.kind != FixtureKind::Barrier && contains(&f.poly, p))
+            || self.interior_walls().any(|w| near_wall(w, p, w.thickness_m / 2.0))
+    }
+
+    /// Walls that are not on the outer boundary of the plan (a storefront between shop and
+    /// walkway). Boundary walls only mark the edge of the plan, which the grid already closes.
+    pub fn interior_walls(&self) -> impl Iterator<Item = &Wall> {
+        let (w, d) = (self.width_m, self.depth_m);
+        let on = |a: f64, b: f64, v: f64| (a - v).abs() < 1e-9 && (b - v).abs() < 1e-9;
+        self.walls.iter().filter(move |wl| {
+            let (a, b) = (wl.a, wl.b);
+            !(on(a[0], b[0], 0.0) || on(a[0], b[0], w) || on(a[1], b[1], 0.0) || on(a[1], b[1], d))
+        })
+    }
+
+    /// Staffed tills (lanes a cashier opens) and self-checkouts across all service points.
+    pub fn till_counts(&self) -> (usize, usize) {
+        let all = self.service_points.iter().flat_map(|s| s.lanes.iter());
+        let (mut staffed, mut selfs) = (0, 0);
+        for l in all {
+            match l.kind {
+                LaneKind::Staffed => staffed += 1,
+                LaneKind::SelfCheckout => selfs += 1,
+            }
+        }
+        (staffed, selfs)
+    }
+
+    /// Ids of the built-in sites; the first is the default.
+    pub const SITE_IDS: [&'static str; 2] = ["demo-concourse", "mall-supermarket"];
+
+    /// A built-in site by id.
+    pub fn by_id(id: &str) -> Option<Space> {
+        match id {
+            "demo-concourse" => Some(Space::demo_concourse()),
+            "mall-supermarket" => Some(Space::demo_supermarket()),
+            _ => None,
+        }
     }
 
     /// The organisers' scene: a shop unit on a mall concourse with a checkout near the entrance.
@@ -344,10 +406,12 @@ impl Space {
                     Lane {
                         id: s("A1"),
                         pos: [17.4, 6.9],
+                        kind: LaneKind::Staffed,
                     },
                     Lane {
                         id: s("A2"),
                         pos: [8.5, 8.8],
+                        kind: LaneKind::Staffed,
                     },
                 ],
             }],
@@ -406,5 +470,25 @@ mod tests {
         let back: Space = serde_json::from_str(&text).unwrap();
         assert_eq!(back.zones.len(), s.zones.len());
         assert_eq!(back.service_points[0].lanes.len(), 2);
+    }
+
+    #[test]
+    fn sites_are_registered_and_counted() {
+        for id in Space::SITE_IDS {
+            assert_eq!(Space::by_id(id).unwrap().id, id);
+        }
+        assert!(Space::by_id("nope").is_none());
+        assert_eq!(Space::demo_concourse().till_counts(), (2, 0));
+        assert_eq!(Space::demo_supermarket().till_counts(), (6, 4));
+    }
+
+    #[test]
+    fn concourse_boundary_walls_are_not_solid_but_a_storefront_is() {
+        let c = Space::demo_concourse();
+        assert_eq!(c.interior_walls().count(), 0);
+        let m = Space::demo_supermarket();
+        assert!(m.solid_at([20.0, 30.0]), "storefront wall");
+        assert!(!m.solid_at([5.5, 30.0]), "entry gate is open");
+        assert!(!m.solid_at([34.5, 30.0]), "exit gate is open");
     }
 }
