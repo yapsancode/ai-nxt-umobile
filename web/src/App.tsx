@@ -54,9 +54,10 @@ export function App() {
   else if (route.startsWith('/evaluation')) page = <Evaluation />
   else if (route.startsWith('/settings')) page = <Settings />
 
+  const fit = route === '/' || route === '/live' || route.startsWith('/lab')
   return (
     <AppCtx.Provider value={{ frame, online, space, plan, setPlan }}>
-      <div className="shell">
+      <div className={`shell ${fit ? 'compact' : ''}`}>
         <header className="topbar">
           <div className="wordmark">Flowline</div>
           <span className="space-name">{space?.name ?? '–'}</span>
@@ -65,7 +66,7 @@ export function App() {
           {frame && (
             <>
               <Pill tone="neutral" title="The camera link is simulated in this demo">
-                {frame.link.mode === '5g' ? '5G slice (simulated)' : 'Crowded Wi-Fi (simulated)'}
+                {frame.link.mode === '5g' ? '5G slice' : 'Crowded Wi-Fi'} · {frame.link.latency_ms} ms (simulated)
               </Pill>
               {frame.scenario && <Pill tone="amber">SCENARIO</Pill>}
               {frame.paused && <Pill tone="neutral">Paused</Pill>}
@@ -79,13 +80,13 @@ export function App() {
         )}
         <nav className="nav" aria-label="Main">
           {NAV.map((n) => (
-            <a key={n.path} href={`#${n.path}`} className={on(route, n.path) ? 'on' : ''}>
+            <a key={n.path} href={`#${n.path}`} className={on(route, n.path) ? 'on' : ''} title={n.label} aria-label={n.label}>
               <Icon name={n.icon} size={18} />
               <span>{n.label}</span>
             </a>
           ))}
         </nav>
-        <main className="main">{page}</main>
+        <main className={`main ${fit ? 'fit' : ''}`}>{page}</main>
       </div>
     </AppCtx.Provider>
   )

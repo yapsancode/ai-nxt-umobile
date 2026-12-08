@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type ScenarioPatch } from '../api/client'
 import type { Preset, ScenarioControls, ScenarioEvent } from '../api/types'
-import { Legend, viewFromFrame } from '../components/FloorPlan'
+import { viewFromFrame } from '../components/FloorPlan'
 import { Floor3D } from '../components/Floor3D'
 import { LevelChip } from '../components/Owner'
 import { levelOf, useApp } from '../util'
@@ -157,39 +157,25 @@ export function Practice() {
   const arrPct = Math.round(((c.checkout_per_min - DEFAULT_ARRIVALS) / DEFAULT_ARRIVALS) * 100)
 
   return (
-    <div className="page practice">
-      <div className="page-head">
-        <div>
-          <h1>Practice floor</h1>
-          <p className="muted lead">A simulated shop for hands-on play. Change things and watch what the line does.</p>
+    <div className="ctl">
+      <section className="stage">
+        {space && frame ? <Floor3D space={space} view={viewFromFrame(frame)} density={frame.passage.density} /> : <div className="empty">{online ? 'Loading floor plan' : 'Waiting for server'}</div>}
+        <div className={`strip ${bad ? 'red' : 'green'}`} role="status" aria-live="polite">
+          <span>{consequence}</span>
+          {frame && (
+            <span className="strip-chips">
+              <span>Walkway <LevelChip level={levelOf(frame.passage.los)} /></span>
+              <span>Entrance <LevelChip level={levelOf(frame.entrance.los)} /></span>
+              <span className="muted">{frame.queue.length} waiting</span>
+            </span>
+          )}
         </div>
-        <span className="pill amber">SIMULATED FLOOR</span>
-      </div>
+        <span className="pill amber simbadge">SIMULATED FLOOR</span>
+      </section>
 
-      <div className="practice-grid">
-        <div className="practice-left">
-          <section className="card plan-card">
-            <div className="plan-wrap">
-              {space && frame ? <Floor3D space={space} view={viewFromFrame(frame)} density={frame.passage.density} /> : <div className="empty">{online ? 'Loading floor plan' : 'Waiting for server'}</div>}
-              {frame?.scenario && <span className="plan-badge pill amber">SCENARIO</span>}
-            </div>
-            <Legend />
-          </section>
-          <section className={`consequence ${bad ? 'bad' : 'good'}`} aria-live="polite">
-            {consequence}
-            {frame && (
-              <div className="cons-chips">
-                <span>Walkway <LevelChip level={levelOf(frame.passage.los)} /></span>
-                <span>Entrance <LevelChip level={levelOf(frame.entrance.los)} /></span>
-                <span className="muted">{frame.queue.length} waiting in line</span>
-              </div>
-            )}
-          </section>
-        </div>
-
-        <aside className="card lab">
+      <aside className="rpanel lab">
           <div className="lab-sec first">
-            <div className="lab-title">Quick starts</div>
+            <div className="lab-title">Practice floor · quick starts</div>
             <div className="presets">
               {PRESETS.map((p) => (
                 <button key={p.v} type="button" className={`preset ${preset === p.v ? 'on' : ''}`} onClick={() => { setPreset(p.v); direct({ preset: p.v }) }}>
@@ -267,8 +253,7 @@ export function Practice() {
             )}
           </div>
           {err && <div className="err">{err}</div>}
-        </aside>
-      </div>
+      </aside>
     </div>
   )
 }

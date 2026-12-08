@@ -24,6 +24,9 @@ const P: Record<string, string> = {
   send: 'M4 12l16-8-6 16-3-7z',
   bus: 'M5 5h14v12H5z M5 11h14 M8 20v-3 M16 20v-3 M8 14v.1 M16 14v.1',
   chevron: 'M6 9l6 6 6-6',
+  spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z M18 16l.8 2.2L21 19l-2.2.8L18 22l-.8-2.2L15 19l2.2-.8z',
+  close: 'M6 6l12 12 M18 6L6 18',
+  external: 'M14 4h6v6 M20 4l-9 9 M18 14v5H5V6h5',
 }
 
 export type IconName = keyof typeof P
