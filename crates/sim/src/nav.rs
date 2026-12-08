@@ -183,11 +183,6 @@ impl Nav {
         map.entry(key).or_insert_with(|| Nav::build(space)).clone()
     }
 
-    /// Distance fields computed so far (a memory gauge: each is one f32 per grid cell).
-    pub fn cached_fields(&self) -> usize {
-        self.cache.lock().expect("nav cache").len()
-    }
-
     fn build(space: &Space) -> Nav {
         Nav {
             grid: Arc::new(Grid::new(space)),

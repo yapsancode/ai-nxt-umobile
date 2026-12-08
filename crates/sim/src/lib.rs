@@ -10,6 +10,8 @@
 
 pub mod api;
 #[cfg(test)]
+mod bench;
+#[cfg(test)]
 mod editor_plans;
 pub mod engine;
 pub mod eval;
