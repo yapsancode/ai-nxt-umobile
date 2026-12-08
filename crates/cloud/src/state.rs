@@ -106,6 +106,11 @@ impl Frame {
 pub struct Inner {
     pub sim: Sim,
     pub history: Vec<HistoryEvent>,
+    // Only the live shared floor owns an archive outbox; what-if forks do not.
+    pending: Option<Vec<store::Entry>>,
+    samples: Vec<store::Sample>,
+    sample_bucket: i64,
+    sequence: i64,
     pub tasks: Vec<Task>,
     pub next_task_id: u32,
     /// Wall-clock instant the alert level first reached Alert (until the next dispatch).
@@ -123,6 +128,10 @@ impl Inner {
         Inner {
             sim: Sim::new(space.clone(), Controls::for_space(&space)),
             history: Vec::new(),
+            pending: None,
+            samples: Vec::new(),
+            sample_bucket: 0,
+            sequence: 0,
             tasks: Vec::new(),
             next_task_id: 1,
             alert_since: None,
@@ -136,6 +145,9 @@ impl Inner {
     /// Move events the sim logged into the server history (newest last, capped).
     pub fn drain(&mut self) {
         let new = self.sim.take_history();
+        for event in &new {
+            self.queue_event(Some(event));
+        }
         self.history.extend(new);
         if self.history.len() > HISTORY_CAP {
             let extra = self.history.len() - HISTORY_CAP;
@@ -143,16 +155,28 @@ impl Inner {
         }
     }
 
+    fn queue_event(&mut self, event: Option<&HistoryEvent>) {
+        if let Some(pending) = &mut self.pending {
+            self.sequence += 1;
+            pending.push(store::Entry {
+                seq: self.sequence,
+                event: event.cloned(),
+            });
+        }
+    }
+
     pub fn log(&mut self, kind: &str, text: String) {
         self.drain();
-        self.history.push(HistoryEvent {
+        let event = HistoryEvent {
             clock: self.sim.clock(),
             t: self.sim.t(),
             kind: kind.into(),
             text,
             passage_los: None,
             entrance_los: None,
-        });
+        };
+        self.queue_event(Some(&event));
+        self.history.push(event);
         if self.history.len() > HISTORY_CAP {
             self.history.remove(0);
         }
@@ -193,6 +217,8 @@ impl Inner {
         // a reset starts a new story: drop the old history (and the sim's own start-up note)
         let _ = self.sim.take_history();
         self.history.clear();
+        self.queue_event(None);
+        self.sample_bucket = 0;
         self.tasks.clear();
         self.link.clear();
         self.alert_since = None;
@@ -224,6 +250,23 @@ impl Inner {
     pub fn frame(&self) -> Frame {
         Frame::from_sim(&self.sim, self.tasks.clone())
     }
+
+    fn sample_floor(&mut self) {
+        let bucket = (self.sim.t() / 5.0).floor() as i64;
+        if self.pending.is_none() || bucket == self.sample_bucket {
+            return;
+        }
+        let include_grid = bucket / 2 != self.sample_bucket / 2;
+        self.sample_bucket = bucket;
+        self.sequence += 1;
+        let snap = self.sim.snapshot();
+        self.samples.push(store::Sample {
+            seq: self.sequence,
+            sim_s: snap.t,
+            records: snap.records,
+            heat: include_grid.then_some(snap.heat),
+        });
+    }
 }
 
 /// Most Simulate snapshots kept at once (one per visitor); the oldest is dropped first.
@@ -235,6 +278,8 @@ pub struct AppState {
     /// token (`local` when open), oldest first.
     snapshots: Mutex<Vec<(String, Sim)>>,
     inner: Mutex<Inner>,
+    archive: Option<store::Archive>,
+    writer: tokio::sync::Mutex<()>,
     pub settings: Mutex<SettingsStore>,
     pub tx: broadcast::Sender<Arc<String>>,
     pub http: reqwest::Client,
@@ -248,12 +293,28 @@ impl AppState {
         Self::with_auth(space, settings, Auth::open())
     }
 
+    #[cfg(test)]
     pub fn with_auth(space: Space, settings: SettingsStore, auth: Auth) -> Shared {
+        Self::configured(space, settings, auth, None, Vec::new())
+    }
+
+    pub fn configured(
+        space: Space,
+        settings: SettingsStore,
+        auth: Auth,
+        archive: Option<store::Archive>,
+        history: Vec<HistoryEvent>,
+    ) -> Shared {
         let (tx, _) = broadcast::channel(16);
+        let mut inner = Inner::new(space.clone());
+        inner.history = history;
+        inner.pending = archive.as_ref().map(|_| Vec::new());
         Arc::new(AppState {
             auth,
             snapshots: Mutex::new(Vec::new()),
-            inner: Mutex::new(Inner::new(space)),
+            inner: Mutex::new(inner),
+            archive,
+            writer: tokio::sync::Mutex::new(()),
             settings: Mutex::new(settings),
             tx,
             http: reqwest::Client::new(),
@@ -305,6 +366,27 @@ impl AppState {
     pub fn settings(&self) -> MutexGuard<'_, SettingsStore> {
         self.settings.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    pub fn recording(&self) -> bool {
+        self.archive.is_some()
+    }
+
+    /// No floor lock spans disk I/O. Leave the batch in place until commit, including on cancellation.
+    pub async fn flush(&self) -> Result<(), store::Error> {
+        let Some(db) = &self.archive else { return Ok(()) };
+        let _writer = self.writer.lock().await;
+        let (batch, samples) = {
+            let floor = self.lock();
+            (floor.pending.clone().unwrap_or_default(), floor.samples.clone())
+        };
+        if !batch.is_empty() || !samples.is_empty() {
+            db.append(&batch, &samples).await?;
+            let mut floor = self.lock();
+            floor.pending.as_mut().unwrap().drain(..batch.len());
+            floor.samples.drain(..samples.len());
+        }
+        Ok(())
+    }
 }
 
 /// The sim loop. Ticks every 50 ms: the floor steps every 100 ms (`speed` steps of DT each, so
@@ -315,6 +397,12 @@ pub async fn run_sim_loop(state: Shared) {
     let mut n: u64 = 0;
     loop {
         tick.tick().await;
+        // Backpressure if the archive is unavailable; don't grow a limitless queue of floor events.
+        if let Err(error) = state.flush().await {
+            tracing::error!(%error, "SQLite write failed; holding simulator and retrying");
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            continue;
+        }
         n += 1;
         let mut inner = state.lock();
         if n.is_multiple_of(2) {
@@ -322,6 +410,7 @@ pub async fn run_sim_loop(state: Shared) {
             if !c.paused {
                 let steps = (c.speed.round() as usize).max(1);
                 inner.advance(steps);
+                inner.sample_floor();
             }
         }
         if n.is_multiple_of(5) {

@@ -37,7 +37,7 @@ Decided unless marked **pick**: a current choice that a benchmark spike can stil
 |---|---|
 | Core | Rust workspace, tokio, axum (REST + SSE), served on localhost |
 | Dashboard | Browser: React + Vite, three.js r187 (WebGPU + TSL), R3F v10 beta (fallback v9), 2D architectural floor plan |
-| Data | PostgreSQL + TimescaleDB + PostGIS via sqlx; counts and grids only, no video |
+| Data | Local SQLite file via sqlx; numeric observations, grids and incident history, no video |
 | Simulator | Rust: collision-free speed model + checkouts as service stations; Erlang C sanity check; JuPedSim as reference |
 | AI | Tencent HY4 via TokenHub: **hy4-flash** direct API for fast text; **hy4 via CodeBuddy CLI headless + MCP tools** for the recommendation (direct API as fallback) |
 | Edge link | **pick**: MQTT 5 (rumqttc + broker) vs Zenoh |
@@ -48,13 +48,13 @@ Decided unless marked **pick**: a current choice that a benchmark spike can stil
 ## Build order
 
 **Phase 0: foundations (before features)**
-- `docker-compose.yml`: Postgres + TimescaleDB + PostGIS, MQTT broker; seed script for the demo site.
+- SQLite schema bootstrapped by `cloud`; use the built-in demo site. MQTT broker remains an edge-link task, not a database prerequisite.
 - `proto` crate with the record type from the brief, used by both `sim` and the detector.
 - **Detector spike (1 day)**: export RF-DETR S to ONNX, run it on `ort` on the organisers' queue image and a sample clip on this Windows machine; record speed and count. If it fails, switch to YOLO.
 - **CodeBuddy + hy4 spike**: one headless call with one MCP tool; record latency. Needs the TokenHub key.
 
 **Phase 1: core loop on simulated data (must work end to end)**
-1. Rust workspace: `proto` (record types), `space` (generic layout: walls, fixtures, typed zones, service points, in metres; JSON import/export), `sim` (Scenario Lab floor + presets, runs on any `space`), `cloud` (ingest, rules, LOS, alerts), `store` (Postgres schema + migrations).
+1. Rust workspace: `proto` (record types), `space` (generic layout: walls, fixtures, typed zones, service points, in metres; JSON import/export), `sim` (Scenario Lab floor + presets, runs on any `space`), `cloud` (ingest, rules, LOS, alerts), `store` (SQLite schema and repository).
 1b. Space setup screen: draw/edit a layout or upload a plan image with scale; templates (shop, concourse pop-up, event hall); HY4 zone proposal comes in Phase 2.
 2. Dashboard: 2D floor plan, alert card, three measures, queue/LOS trend, event history.
 3. Scenario Lab drawer: arrivals, to-checkout %, service time, lane 2, events, 5G vs Wi-Fi, seed; dispatch opens lane 2 in the simulated floor.

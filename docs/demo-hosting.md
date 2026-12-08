@@ -32,6 +32,7 @@ tuandev.app/flowline/ (always on)  --reads-->  flowline/live.json {url}  --Join-
 
 ## What is and isn't kept
 
-- Sessions, tasks and history live in the server's memory and end with the session. No database is
-  needed for a demo; when one is added it is optional and switched on by a connection setting.
+- `cargo run -p cloud` automatically creates `data/flowline.sqlite3` on the host. No database service or Docker needed. `FLOWLINE_DB` overrides the file path; `FLOWLINE_DB=off` runs in memory. A configured but unwritable database fails startup rather than silently losing history.
+- The live UI sends controls and staff actions to the Rust API. The engine advances the shared floor; `/api/stream` sends live frames directly to the UI. The API archives incident events, zone observations (5 simulation seconds) and heat grids (10 simulation seconds). Counts and grids expire after 30 real days, checked at startup and on sampling. No video, images or individual tracks go into SQLite.
+- The local dashboard restores up to 500 recent events from local runs at startup. Reset starts a fresh visible timeline without deleting the archive. Each hosted room starts a separate timeline so visitors cannot read another room's history. The active floor, unfinished tasks and logins are not restored. The browser-only solo demo and hypothetical Simulate comparisons do not write to the host database.
 - Environment: `FLOWLINE_ROOM` (room code), `FLOWLINE_PUBLIC=1`, `FLOWLINE_ADMIN_PIN`, `PORT`.

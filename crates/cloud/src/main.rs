@@ -23,7 +23,7 @@ fn workspace_root() -> PathBuf {
 }
 
 #[tokio::main]
-async fn main() {
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
@@ -34,7 +34,10 @@ async fn main() {
         .ok()
         .filter(|k| !k.trim().is_empty())
         .or_else(|| read_dotenv(&root.join(".env"), "TOKENHUB_API_KEY"));
-    let store = SettingsStore::load(Some(root.join("data").join("settings.json")), env_key);
+    let data = std::env::var_os("FLOWLINE_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("data"));
+    let store = SettingsStore::load(Some(data.join("settings.json")), env_key);
     tracing::info!("AI key available: {}", store.public().api_key_set);
 
     let auth = auth::Auth::from_env();
@@ -43,6 +46,20 @@ async fn main() {
         Some(code) => tracing::info!("room code: {code} (visitors must join; settings need FLOWLINE_ADMIN_PIN)"),
         None => tracing::info!("no room code: the server is open (local use)"),
     }
+    let path = std::env::var_os("FLOWLINE_DB")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| data.join("flowline.sqlite3"));
+    let (archive, history) = if path == Path::new("off") {
+        (None, Vec::new())
+    } else {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)?;
+        }
+        let db = store::Archive::open(&path, !auth.room_required()).await?;
+        let history = db.history(500).await?;
+        tracing::info!("SQLite archive ready: {}", path.display());
+        (Some(db), history)
+    };
     // FLOWLINE_SITE picks the starting site (demo-concourse, mall-supermarket); managers can switch later
     let site = std::env::var("FLOWLINE_SITE").ok().filter(|s| !s.trim().is_empty());
     let space = match site.as_deref().map(|id| (id, space::Space::by_id(id.trim()))) {
@@ -54,7 +71,7 @@ async fn main() {
         None => space::Space::demo_concourse(),
     };
     tracing::info!("site: {}", space.name);
-    let state = state::AppState::with_auth(space, store, auth);
+    let state = state::AppState::configured(space, store, auth, archive, history);
     tokio::spawn(state::run_sim_loop(state.clone()));
 
     let dist = root.join("web").join("dist");
@@ -72,4 +89,5 @@ async fn main() {
     axum::serve(listener, routes::router(state, dist))
         .await
         .expect("server error");
+    Ok(())
 }

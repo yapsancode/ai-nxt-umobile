@@ -26,7 +26,7 @@ If code and these docs disagree, ask; don't silently change the plan.
 ## Stack (decided; don't swap without asking)
 
 - **Rust** (stable, edition 2024) workspace: tokio, axum (REST + SSE), serde, sqlx, thiserror.
-- **PostgreSQL + TimescaleDB + PostGIS**, migrations with `sqlx-cli`.
+- **SQLite via sqlx** on the demo host. The server applies its embedded schema at startup; no database service is required.
 - **Web**: React + TypeScript + Vite in `web/`; three.js **r187** (WebGPURenderer + TSL), @react-three/fiber **v10 beta** (fallback v9), drei. Pin exact versions.
 - **AI**: Tencent **HY4** via TokenHub (OpenAI-compatible, `https://tokenhub.tencentmaas.com/v1`).
   - `hy4-flash`: direct HTTP from Rust for fast text (alert sentence, staff message).
@@ -86,8 +86,7 @@ cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo run -p cloud                    # API + SSE on http://localhost:8080
 cargo run -p sim -- --preset spot-a-queue --seed 42
-docker compose up -d db               # timescale/timescaledb-ha with PostGIS
-sqlx migrate run
+cargo test -p cloud --test sqlite_restart  # verify history survives a server restart
 cd web && npm install && npm run dev  # dashboard
 ```
 
