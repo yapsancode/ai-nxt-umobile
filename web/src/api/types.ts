@@ -250,6 +250,9 @@ export interface PlanRequest {
   lanes: 1 | 2 // tills staffed from the start
   minutes: number // 10..30
   service_s?: number // seconds per customer, default 10
+  /** The owner's own change, applied at action_at_s (default 0 = straight away). Omit to let Flowline choose. */
+  action?: WhatIfId
+  action_at_s?: number
 }
 
 /** people: [x, y, code] with code 0 shopper, 1 passer-by, 2 staff, 3 group, 4 waiting in line. */
@@ -273,6 +276,8 @@ export interface PlanSummary {
   worst_entrance: Level
   extra_staff_min: number // staff-minutes beyond one cashier
   gave_up: number // people who left the line
+  walkway_clear_from_s: number | null // stays clear from here to the end (0 = never crowded; null = still crowded)
+  walkway_clear_clock: string | null // "12:06:30"
 }
 
 export interface PlanRun {

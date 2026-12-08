@@ -99,6 +99,12 @@ pub struct PlanRequest {
     pub minutes: f64,
     #[serde(default)]
     pub service_s: Option<f64>,
+    /// The owner's own change. When set, it is applied at `action_at_s` (default: straight away)
+    /// instead of Flowline choosing the response and its timing.
+    #[serde(default)]
+    pub action: Option<WhatIfId>,
+    #[serde(default)]
+    pub action_at_s: Option<f64>,
 }
 
 fn one() -> u32 {
@@ -158,6 +164,10 @@ pub struct PlanSummary {
     pub worst_entrance: Level,
     pub extra_staff_min: f64,
     pub gave_up: u32,
+    /// Seconds from the start after which the walkway stays below crowded until the end of the run
+    /// (0 = never crowded; None = still crowded near the end).
+    pub walkway_clear_from_s: Option<f64>,
+    pub walkway_clear_clock: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -230,6 +240,7 @@ fn simulate(start: &Sim, spec: &Spec, action: WhatIfId, action_at: Option<f64>) 
     let mut trigger: Option<f64> = None;
     let mut worst_e = Level::Clear;
     let mut extra_staff = 0.0;
+    let mut last_bad: Option<f64> = None;
     while t <= horizon + 1e-9 {
         // demand follows the situation
         let m = t / 60.0;
@@ -271,8 +282,11 @@ fn simulate(start: &Sim, spec: &Spec, action: WhatIfId, action_at: Option<f64>) 
         s.step(step);
         t += step;
         let p = s.passage_grade().los;
-        if p >= Los::D && first_block.is_none() {
-            first_block = Some(s.t());
+        if p >= Los::D {
+            if first_block.is_none() {
+                first_block = Some(s.t());
+            }
+            last_bad = Some(t);
         }
         worst_e = worst_e.max(Level::of(s.entrance_grade().los));
         extra_staff += step * (s.lanes_open() as f64 - 1.0).max(0.0);
@@ -288,6 +302,12 @@ fn simulate(start: &Sim, spec: &Spec, action: WhatIfId, action_at: Option<f64>) 
         0.0
     } else {
         waits.iter().sum::<f64>() / waits.len() as f64
+    };
+    // clear from the last crowded moment, if the run then stays clear for at least 30 s
+    let clear_from = match last_bad {
+        None => Some(0.0),
+        Some(b) if t - b >= 30.0 => Some(((b + step) * 10.0).round() / 10.0),
+        Some(_) => None,
     };
     let label = match (action, action_at) {
         (WhatIfId::DoNothing, _) | (_, None) => "If you do nothing".to_string(),
@@ -306,9 +326,49 @@ fn simulate(start: &Sim, spec: &Spec, action: WhatIfId, action_at: Option<f64>) 
             worst_entrance: worst_e,
             extra_staff_min: (extra_staff / 60.0).round(),
             gave_up: s.abandoned() - ab0,
+            walkway_clear_from_s: clear_from,
+            walkway_clear_clock: clear_from.map(|c| clock_of(t0 + c)),
         },
     };
     (run, trigger)
+}
+
+fn clear_words(s: &PlanSummary) -> String {
+    match (&s.walkway_clear_from_s, &s.walkway_clear_clock) {
+        (Some(x), _) if *x < 0.05 => "walkway stays clear".into(),
+        (Some(_), Some(c)) => format!("walkway clear from {}", &c[..5.min(c.len())]),
+        _ => "walkway still crowded at the end".into(),
+    }
+}
+
+/// Plain-words result of the owner's own change against doing nothing.
+fn your_verdict(b: &PlanSummary, run: &PlanRun) -> String {
+    let s = &run.summary;
+    let mut parts = vec![format!("{} (without it: {})", clear_words(s), clear_words(b))];
+    if (b.blocked_min - s.blocked_min).abs() >= 0.5 {
+        parts.push(format!(
+            "walkway blocked {} instead of {}",
+            mins(s.blocked_min),
+            mins(b.blocked_min)
+        ));
+    }
+    if (b.avg_wait_s - s.avg_wait_s).abs() >= 15.0 {
+        parts.push(format!(
+            "average wait {} instead of {}",
+            mmss(s.avg_wait_s),
+            mmss(b.avg_wait_s)
+        ));
+    }
+    if b.gave_up >= s.gave_up + 3 {
+        parts.push(format!("{} fewer customers give up", b.gave_up - s.gave_up));
+    } else if s.gave_up >= b.gave_up + 3 {
+        parts.push(format!("{} more customers give up", s.gave_up - b.gave_up));
+    }
+    let mut v = format!("{}: {}.", run.label, parts.join("; "));
+    if s.worst_entrance >= Level::Crowded {
+        v.push_str(&format!(" Watch the entrance: it gets {}.", s.worst_entrance.word()));
+    }
+    v
 }
 
 /// Lower is better, in "seconds of walkway blocking" units. An owner cares about the walkway, the
@@ -373,7 +433,16 @@ pub fn plan(space: &Space, live: Option<&Sim>, req: &PlanRequest) -> PlanResult 
     if start.lanes_open() < 2 {
         candidates.insert(0, WhatIfId::OpenLane2);
     }
-    let action_at = trigger.map(|t| t + RESPONSE_S);
+    let mine = req.action.filter(|&a| a != WhatIfId::DoNothing);
+    if let Some(a) = mine
+        && !candidates.contains(&a)
+    {
+        candidates.push(a);
+    }
+    let action_at = match req.action {
+        Some(_) => Some(req.action_at_s.unwrap_or(0.0).clamp(0.0, minutes * 60.0)),
+        None => trigger.map(|t| t + RESPONSE_S),
+    };
     let runs: Vec<PlanRun> = match action_at {
         Some(at) if at < minutes * 60.0 => std::thread::scope(|scope| {
             let hs: Vec<_> = candidates
@@ -397,8 +466,14 @@ pub fn plan(space: &Space, live: Option<&Sim>, req: &PlanRequest) -> PlanResult 
         })
         .map(|(i, _)| i);
     let base_score = score(&baseline.summary, WhatIfId::DoNothing);
-    let (suggested, others) = match best {
-        Some(i) if score(&runs[i].summary, runs[i].action) < base_score - 30.0 => {
+    // the owner's own change is always the one shown, however it scores
+    let chosen = match (req.action, mine) {
+        (Some(WhatIfId::DoNothing), _) => None,
+        (_, Some(a)) => runs.iter().position(|r| r.action == a),
+        _ => best.filter(|&i| score(&runs[i].summary, runs[i].action) < base_score - 30.0),
+    };
+    let (suggested, others) = match chosen {
+        Some(i) => {
             let mut runs = runs;
             let s = runs.remove(i);
             let others = runs
@@ -444,7 +519,17 @@ pub fn plan(space: &Space, live: Option<&Sim>, req: &PlanRequest) -> PlanResult 
         )
     };
     let b = &baseline.summary;
-    let verdict = if suggested.action == WhatIfId::DoNothing {
+    let verdict = if mine.is_some() {
+        your_verdict(b, &suggested)
+    } else if req.action == Some(WhatIfId::DoNothing) {
+        format!(
+            "If you do nothing: {}; walkway blocked {}; average wait {}; {} customers give up.",
+            clear_words(b),
+            mins(b.blocked_min),
+            mmss(b.avg_wait_s),
+            b.gave_up
+        )
+    } else if suggested.action == WhatIfId::DoNothing {
         if b.blocked_min < 0.1 {
             format!(
                 "No action needed: the walkway stays clear and the average wait is {}.",
@@ -529,7 +614,27 @@ mod tests {
             lanes,
             minutes: 20.0,
             service_s: None,
+            action: None,
+            action_at_s: None,
         }
+    }
+
+    #[test]
+    fn owners_own_change_is_run_straight_away() {
+        let mut r = req(Situation::LunchRush, 30.0, 1);
+        r.action = Some(WhatIfId::FoldLine);
+        let p = plan(&Space::demo_concourse(), None, &r);
+        assert_eq!(p.suggested.action, WhatIfId::FoldLine);
+        assert_eq!(p.suggested.action_at_s, Some(0.0));
+        assert!(p.verdict.contains("without it"), "{}", p.verdict);
+        assert!(!p.others.is_empty());
+        r.action = Some(WhatIfId::DoNothing);
+        let p = plan(&Space::demo_concourse(), None, &r);
+        assert_eq!(p.suggested.action, WhatIfId::DoNothing);
+        assert!(p.verdict.starts_with("If you do nothing"), "{}", p.verdict);
+        // a never-crowded run reports clear from the start
+        let quiet = plan(&Space::demo_concourse(), None, &req(Situation::Normal, -40.0, 2));
+        assert_eq!(quiet.baseline.summary.walkway_clear_from_s, Some(0.0));
     }
 
     #[test]
