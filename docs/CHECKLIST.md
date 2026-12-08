@@ -1,0 +1,122 @@
+# Flowline build checklist (to the finale)
+
+Submission: **Thu 10 Dec 2026, 12:00**. This file is the source of truth for what is done and what
+is missing. Tick an item only after it is **verified** (tests/build pass and checked in the app),
+and put the commit next to it. If work stops (quota, time), everything unticked is still to do.
+
+Legend: `[ ]` to do · `[~]` in progress (who/where) · `[x]` done and verified (commit) · `[-]` dropped (why)
+
+Waves: **W1** runs first in parallel; **W2** needs W1's engine/API; **W3** joins, docs, demo.
+
+## Decisions taken (change here if the team disagrees)
+
+- History store: JSON day files in `data/history/` behind one interface; Postgres later.
+- Footage: CUHK Mall dataset (research use, cite the paper) for count accuracy; own simulated
+  floor for the demo; a real filmed queue is optional if someone films one with permission.
+- 5G: architecture slide only, no live measurements.
+- 3D: secondary view; the graph is the main view.
+- "Floor team" is renamed **Team**. Service points keep the owner's word ("Checkout" in shops).
+
+## Already built (before this checklist)
+
+- [x] Live floor + Simulate (Before -> After, same customers) (`c01ff84`)
+- [x] Checkouts by name, each with its own speed (`f4d1bc8`)
+- [x] Floor-plan editor + Floor plans page (`6c4b15d`, `3ea384d`)
+- [x] HY4 recommendations via CodeBuddy CLI, built-in fallback (`afcec3c`)
+- [x] 3D/2D floor, shared session with roles, Results page
+- [x] Crowd cap: nobody walks into a packed crowd (`b38d8a7`)
+
+## 1. Simulation you can trust
+
+- [ ] W1 Behaviour controls: patience (walk away after N min / line > N), arrival pattern over the day, group size, browsing time, walking speed, self-checkout share, pass-through share
+- [ ] W1 Behaviour presets (weekday lunch, family weekend, ...) that set all of the above
+- [ ] W1 Realism: leave if the line LOOKS too long (balking)
+- [ ] W1 Realism: switch lines (jockeying)
+- [ ] W1 Realism: groups arrive together
+- [ ] W1 Realism: basket size sets service time; express lane
+- [ ] W1 Realism: time-of-day arrival curve
+- [ ] W3 One-page "How the simulation works" with sources (Tordeux, Fruin, Poisson/gamma, Erlang C)
+
+## 2. Graph as the main view
+
+- [ ] W1 Simple graph: line length, "walkway blocked" band, "clears at" label
+- [ ] W1 Detailed graph: peak marker, wait, A-F bands, Before vs After, events on the timeline, hover values
+- [ ] W1 Toggle simple/detailed; 3D becomes secondary
+
+## 3. Save staff, not just add staff
+
+- [ ] W2 Target ("nobody waits > 3 min, walkway clear") -> cheapest move that meets it, scored by staff-minutes
+- [ ] W1 Low-cost moves in the engine: bagging helper, line-buster, send to self-checkout + 1 helper, express lane, borrow a shelf-stacker for 10 min (shared line and move line into aisle already exist)
+- [ ] W2 Staffing plan per 15 min: open just in time, close as soon as the line drains
+- [ ] W2 Cost vs benefit table (staff-min vs wait vs walk-aways vs walkway blocked), cheapest that meets the target highlighted
+
+## 4. Space utilisation
+
+- [ ] W1 Per-zone metrics collected in the engine: occupancy over time vs capacity, dwell, dead areas, main routes, queue/route clashes
+- [ ] W2 Space-use view in the app
+- [ ] W2 Layout A vs B: same day, same customers, compare flow/waits/blocked/space used
+- [ ] W2 HY4 layout suggestions, each checked by simulation before shown
+
+## 5. Any kind of space
+
+- [ ] W1 Service point types: checkout, self-service kiosk, registration/ticket check, clinic desk (appointments + walk-ins), food stall; owner word per type
+- [ ] W1 Open-air plans (no walls needed; fences optional)
+- [ ] W2 Templates per space type (clinic, event registration, kiosk field), sizes labelled assumed
+- [ ] W1 Opening hours per floor plan (open, last entry, close)
+- [ ] W1 Closing: "close the line at 20:41 or after ~38 people" (live)
+- [ ] W2 Simulate closing: arrivals stop at cut-off, line drains; turned away, overtime, trade-off
+- [ ] W1 Kiosks: customers who need help, kiosk faults
+- [ ] W2 Kiosk helper rule + plan kiosks/helpers for an expected crowd
+- [ ] W1 Barriers optional (none by default); line options worded for shops without posts
+- [ ] W2 Visitor guidance as a simulated option (sign: "use the left entrance")
+
+## 6. AI grounded in data
+
+- [ ] W1 History store (JSON day files, `data/history/`), synthetic history labelled as such for the demo
+- [ ] W1 Ask HY4 ("I expect 500 people today"): HY4 reads the question -> tools read history -> seeded simulation -> HY4 explains; numbers always from tools; same question = same numbers
+- [ ] W1 Ask HY4 box in the app
+- [ ] W2 HY4 answers staffing/kiosk/closing questions with the new plan tools
+
+## 7. Real footage
+
+- [ ] W1 Count accuracy on CUHK Mall dataset vs its hand labels; error figure on Results page (W2 shows it)
+- [ ] W1 Clip -> detect/track -> metres (4-point calibration) -> same records as the simulator
+- [ ] W2 Calibrate the simulator from the footage (arrivals, service time, walking speed, patience)
+- [ ] W2 Replay real tracks as dots on the floor
+- [ ] W1 Check whether CodeBuddy CLI accepts images
+- [ ] W2 HY4 drafts a floor plan from a video frame; opens in the editor for a person to fix
+
+## 8. Team (renamed from Floor team)
+
+- [ ] W1 Rename "Floor team" -> "Team" everywhere people read it (API ids unchanged)
+- [ ] W1 Join by QR code on the supervisor screen, no app install
+- [ ] W1 Roster: name, role, status (free / on a task / offline), location, current task + how long, last seen
+- [ ] W1 Team members as markers on the 2D/3D floor
+- [ ] W1 Send a task to a person (nearest free suggested) or to everyone (first to accept takes it)
+- [ ] W1 Phone task card with a mini map and a pin; same pin on the supervisor's floor with state
+- [ ] W1 Staff location by tap ("I'm at Checkout 2")
+- [ ] W1 Confirm: Accept -> Done or "Can't, because..." (+ optional blurred photo); then check walkway and entrance
+- [ ] W1 Offline after ~30 s; task returns to unassigned; supervisor told
+- [ ] W1 Shift setup: names once, join code per shift, remove a person
+- [ ] W2 Push alert to the phone (browser notification) so nobody has to watch a tablet
+
+## 9. 5G (slide only)
+
+- [ ] W3 Architecture slide: counts up, HY4, task to phones, confirmation back; strongest with no wired network
+- [ ] W1 Link-drop behaviour: edge keeps counting, simple rules still alert, data "uncertain", built-in advice instead of HY4 (check what exists)
+
+## 10. Ship
+
+- [ ] W3 Team member's feedback reviewed (not received yet)
+- [ ] W3 Known gap: Simulate replay highlights the next checkout in order, not the one chosen
+- [ ] W3 Known gap: a copied built-in plan uses generic 20 s service times
+- [ ] W3 Known gap: test on a real iPad / touch (editor gestures, Safari)
+- [ ] W3 Solo (in-browser) engine synced with the new engine (wasm)
+- [ ] W3 End-to-end check of the joins between parts, on iPad size
+- [ ] W3 Evaluation re-run on the final commit; numbers updated everywhere
+- [ ] W3 Update `docs/challenge-coverage.md`, `AGENTS.md` commands, `docs/CODEBUDDY.md`
+- [ ] W3 Republish tuandev.app/flowline
+- [ ] W3 Demo video
+- [ ] W3 Pitch deck (spine: flow -> response -> space -> 5G slide)
+- [ ] W3 Update PR #2 (push commits, description)
+- [ ] W3 Submit by Thu 10 Dec 12:00
