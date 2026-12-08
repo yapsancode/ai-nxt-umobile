@@ -3,6 +3,7 @@
 import type {
   CheckoutPatch,
   LineMode,
+  LinePreview,
   Frame,
   HistoryEvent,
   PlanRequest,
@@ -41,6 +42,7 @@ export interface LocalEngine {
   sites(): Promise<SiteInfo[]>
   setSite(id: string): Promise<SiteInfo>
   siteSpace(id: string): Promise<Space>
+  linePaths(): Promise<LinePreview[]>
   checkSpace(s: Space): Promise<SpaceCheck>
   saveSpace(s: Space): Promise<SiteInfo>
   deleteSpace(id: string): Promise<{ ok: boolean }>
@@ -137,6 +139,7 @@ export async function loadEngine(seed = 42): Promise<LocalEngine> {
         return s
       }),
     siteSpace: (id) => call<Space>('site_space', id),
+    linePaths: () => call<LinePreview[]>('line_paths'),
     checkSpace: (s) => call<SpaceCheck>('check_space', JSON.stringify(s)),
     saveSpace: (s) =>
       call<SiteInfo>('save_space', JSON.stringify(s)).then((info) => {

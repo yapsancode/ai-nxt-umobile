@@ -23,6 +23,7 @@ import type {
   WhatIfId,
   CheckoutPatch,
   LineMode,
+  LinePreview,
 } from './types'
 import { loadEngine, type LocalEngine } from '../engine/local'
 
@@ -168,6 +169,8 @@ export const api = {
   setSite: (id: string) => sitesChanged(local ? viaLocal((e) => e.setSite(id)) : http<SiteInfo>('/api/site', 'POST', { id })),
   /** Any site's floor plan (built-in or custom), e.g. to open it in the editor. */
   siteSpace: (id: string) => (local ? viaLocal((e) => e.siteSpace(id)) : http<Space>(`/api/sites/${encodeURIComponent(id)}/space`)),
+  /** Where each line layout puts people on the active floor plan (preview before choosing). */
+  linePaths: () => (local ? viaLocal((e) => e.linePaths()) : http<LinePreview[]>('/api/line-paths')),
   /** Validate a floor plan without saving it. */
   checkSpace: (s: Space) => (local ? viaLocal((e) => e.checkSpace(s)) : http<SpaceCheck>('/api/spaces/check', 'POST', s)),
   /** Save a custom floor plan (new id when `s.id` is empty or built-in). Fails (400) when the check fails. */

@@ -177,6 +177,16 @@ export interface CheckoutPatch {
 /** How the line is laid out. 'shared' = one snake line feeding every open checkout (sites with 3+ checkouts). */
 export type LineMode = 'normal' | 'folded' | 'into_aisle' | 'shared'
 
+/** GET /api/line-paths: where people would stand in each line layout on the active floor plan, so the
+ *  UI can show the destination before the owner picks it. One entry per mode the site offers.
+ *  `paths`: one polyline per line (standing spots in order, front of the line first), metres.
+ *  `overflow`: where people stand once the lines are full (toward the walkway, or into the aisle). */
+export interface LinePreview {
+  mode: LineMode
+  paths: Pt[][]
+  overflow: Pt[]
+}
+
 export type Preset = 'observe' | 'spot' | 'respond'
 export type ScenarioEvent = 'rush' | 'stationary_group' | 'camera_drop' | 'staff_break'
 
@@ -319,6 +329,7 @@ Endpoints (all JSON; dev server proxies /api to http://localhost:8080):
   DELETE /api/spaces/{id}                 → { ok: true }    (custom only; 400 for the active site or a built-in)
   Custom plans are saved on the server in data/spaces/<id>.json and loaded at start. Spaces routes: manager only.
   POST /api/scenario also takes `checkouts: CheckoutPatch[]` and `line: LineMode`; GET returns `checkouts`.
+  GET  /api/line-paths                    → LinePreview[]   (active floor plan; staff may read it too)
 
 Rooms and roles (when the server has FLOWLINE_ROOM, or FLOWLINE_PUBLIC=1 which makes a random code):
   GET  /api/health                        → Health          (public; CORS *)
