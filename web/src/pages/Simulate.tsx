@@ -16,10 +16,10 @@ const EVENTS: { v: Event; t: string }[] = [
 ]
 const CHANGES: WhatIfId[] = ['do_nothing', 'open_lane_2', 'fold_line', 'reroute']
 const WHENS: { v: number; t: string }[] = [
-  { v: 0, t: 'Now' },
-  { v: 60, t: '+1 min' },
-  { v: 120, t: '+2 min' },
-  { v: 300, t: '+5 min' },
+  { v: 0, t: 'Right away' },
+  { v: 60, t: 'In 1 min' },
+  { v: 120, t: 'In 2 min' },
+  { v: 300, t: 'In 5 min' },
 ]
 
 export function crowdWords(p: number): string {
@@ -256,13 +256,13 @@ export function Simulate() {
         <section className="sec">
           <h4>3 · Your change</h4>
           <Seg value={change} label="Your change" options={CHANGES.map((c) => ({ v: c, t: SHORT_LABEL[c] }))} onChange={setChange} />
-          <Field label="When">
-            <Seg value={when} label="When" options={WHENS} onChange={setWhen} />
+          <Field label="Make the change">
+            <Seg value={when} label="Make the change" options={WHENS} onChange={setWhen} />
           </Field>
-          <Field label="Run for">
+          <Field label="Show the next">
             <Seg
               value={mins}
-              label="Run for"
+              label="Show the next"
               options={[10, 15, 20].map((m) => ({ v: m, t: `${m} min` }))}
               onChange={setMins}
             />
@@ -339,7 +339,7 @@ export function Simulate() {
               {sendErr && <span className="err-s">{sendErr}</span>}
             </>
           ) : (
-            <span className="muted small">Set When to Now to send this to the floor team.</span>
+            <span className="muted small">Choose "Right away" to send this to the floor team.</span>
           )}
         </footer>
         )}
