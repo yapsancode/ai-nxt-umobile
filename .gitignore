@@ -3,6 +3,10 @@ target/
 node_modules/
 dist/
 
+# WIP explainer-video project: ~5 GB of renders/media; not part of Flowline.
+# Kept on disk, hidden from git so a `git add -A` can't stage it.
+docs/flowline-explainer-video/
+
 # local data (settings with API keys)
 data/
 web/node_modules/
