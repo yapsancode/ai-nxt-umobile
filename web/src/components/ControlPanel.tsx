@@ -1,15 +1,12 @@
 import type { ReactNode } from 'react'
 import type { LineMode, PlanEventKind } from '../api/types'
-import { AT_CHOICES, EVENT_AT_CHOICES, EVENT_HINT, EVENT_WORD, LINE_WORD, effectiveCheckout, type PanelEdits, type PanelStart } from './panelState'
+import { hasBarriers, lineHint, lineWord } from '../barriers'
+import { useApp } from '../util'
+import { AT_CHOICES, EVENT_AT_CHOICES, EVENT_HINT, EVENT_WORD, effectiveCheckout, type PanelEdits, type PanelStart } from './panelState'
 
 const EVENT_ORDER: PlanEventKind[] = ['tour_group', 'lunch_rush', 'cashier_break', 'group_in_walkway']
 const LINES: LineMode[] = ['normal', 'folded', 'into_aisle', 'shared']
-const LINE_HINT: Record<LineMode, string> = {
-  normal: 'Straight line, nothing special',
-  folded: 'Fold the line inside the barriers',
-  into_aisle: 'Send the line into the shop aisle',
-  shared: 'One shared line for every open checkout',
-}
+
 
 function Slider({ id, label, unit, value, now, min, max, onChange, showNow }: { id: string; label: string; unit: string; value: number; now: number; min: number; max: number; onChange: (v: number) => void; showNow: boolean }) {
   return (
@@ -82,7 +79,9 @@ export function ControlPanel(p: ControlPanelProps) {
   const lineChanged = line !== start.line
   const events = p.events ?? EVENT_ORDER
   const staffedAll = start.checkouts.length
-  const showShared = staffedAll >= 3 || line === 'shared' || start.line === 'shared'
+  const barriers = hasBarriers(useApp().space)
+  // a shared line needs posts: hide it when the floor has none (unless it is somehow already on)
+  const showShared = (barriers && staffedAll >= 3) || line === 'shared' || start.line === 'shared'
 
   return (
     <div className="cp">
@@ -149,8 +148,8 @@ export function ControlPanel(p: ControlPanelProps) {
         <div className="cp-line">
           <div className="seg fill" role="group" aria-label="Line layout">
             {LINES.filter((m) => m !== 'shared' || showShared).map((m) => (
-              <button key={m} type="button" className={line === m ? 'on' : ''} onClick={() => p.onLine(m)} title={LINE_HINT[m]}>
-                {LINE_WORD[m]}
+              <button key={m} type="button" className={line === m ? 'on' : ''} onClick={() => p.onLine(m)} title={lineHint(m, barriers)}>
+                {lineWord(m, barriers)}
               </button>
             ))}
           </div>

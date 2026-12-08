@@ -7,6 +7,8 @@ import { Floor3D } from '../components/Floor3D'
 import { FloorLegend } from '../components/FloorLegend'
 import { standingInWalkway } from '../components/Owner'
 import { AlertCard, DataKept, ForecastLine, Measures, RecordsTable } from '../components/Widgets'
+import { hasBarriers, moveLabel, moveShort } from '../barriers'
+import { AskBox } from '../components/AskBox'
 import { LiveTrend } from '../components/chart/LiveTrend'
 import { useTheme } from '../theme'
 import { ACTION_LABEL, LEVEL_TONE, LEVEL_WORD, clockSecs, levelOf, minutes, mmss, owner, taskLine, useApp } from '../util'
@@ -239,6 +241,8 @@ export function Now() {
 
   return (
     <div className="ctl">
+      <div className="livecol">
+      <AskBox />
       <section className="stage">
         <div className="stage-view">
           {space ? <Floor3D space={space} view={viewFromFrame(frame)} density={frame.passage.density} /> : <div className="empty">Loading floor plan</div>}
@@ -257,6 +261,7 @@ export function Now() {
           <FloorLegend />
         </div>
       </section>
+      </div>
 
       <aside className="rpanel">
         <section className="sec simcta">
@@ -294,7 +299,7 @@ export function Now() {
           {needsAction && !best && !wErr && <div className="muted">Working out the best move…</div>}
           {needsAction && best && (
             <>
-              <div className="rec-title">{ACTION_LABEL[best.id] ?? owner(best.label)}</div>
+              <div className="rec-title">{moveLabel(best.id, hasBarriers(space), ACTION_LABEL[best.id], owner(best.label))}</div>
               <div className="muted small">{effect(best, dn)}</div>
               <div className="rec-btns">
                 <button type="button" className="btn primary" disabled={busy !== null || active(best.id)} onClick={() => dispatch(best.id)}>
@@ -305,13 +310,13 @@ export function Now() {
                   <Icon name="spark" size={16} />
                 </button>
               </div>
-              {others.length > 0 && (
+              {others.filter((o) => o.id !== 'single_line' || hasBarriers(space)).length > 0 && (
                 <div className="others-row">
                   <span className="mono olbl">Other options</span>
                   <div className="seg">
-                    {others.map((o) => (
-                      <button key={o.id} type="button" disabled={busy !== null || active(o.id)} onClick={() => dispatch(o.id)} title={`Send: ${ACTION_LABEL[o.id] ?? owner(o.label)}`}>
-                        {o.id === 'fold_line' ? 'Fold line' : o.id === 'reroute' ? 'Into aisle' : o.id === 'open_lane_2' ? 'Another checkout' : o.id === 'single_line' ? 'Shared line' : owner(o.label)} · {minutes(o.blocked_s / 60)}
+                    {others.filter((o) => o.id !== 'single_line' || hasBarriers(space)).map((o) => (
+                      <button key={o.id} type="button" disabled={busy !== null || active(o.id)} onClick={() => dispatch(o.id)} title={`Send: ${moveLabel(o.id, hasBarriers(space), ACTION_LABEL[o.id], owner(o.label))}`}>
+                        {o.id === 'fold_line' ? moveShort('fold_line', hasBarriers(space), 'Fold line', '') : o.id === 'reroute' ? 'Into aisle' : o.id === 'open_lane_2' ? 'Another checkout' : o.id === 'single_line' ? 'Shared line' : owner(o.label)} · {minutes(o.blocked_s / 60)}
                       </button>
                     ))}
                   </div>
@@ -332,7 +337,7 @@ export function Now() {
               {recErr && <div className="err">{recErr}</div>}
               {rec && !recBusy && (
                 <>
-                  <b>{ACTION_LABEL[rec.move] ?? owner(rec.title)}</b>
+                  <b>{moveLabel(rec.move, hasBarriers(space), ACTION_LABEL[rec.move], owner(rec.title))}</b>
                   <p>{owner(rec.reason)}</p>
                   {rec.source !== 'fallback' && rec.latency_ms > 0 && (
                     <div className="muted small">

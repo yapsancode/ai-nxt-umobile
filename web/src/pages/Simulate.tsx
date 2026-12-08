@@ -5,6 +5,8 @@ import { ControlPanel } from '../components/ControlPanel'
 import { Icon } from '../components/Icon'
 import { planErrorText } from '../components/Owner'
 import { SimGraphStage } from '../components/SimGraphStage'
+import { AskBox } from '../components/AskBox'
+import { ASK_EVENT, takeAskLoad, type AskLoad } from '../components/askInputs'
 import { markersFromEdits } from '../components/chart/markers'
 import {
   NO_EDITS,
@@ -17,6 +19,7 @@ import {
   type PanelEdits,
   type PanelStart,
 } from '../components/panelState'
+import { hasBarriers, moveLabel, moveShort } from '../barriers'
 import { ACTION_LABEL, LEVEL_WORD, SHORT_LABEL, mmss, owner, useApp, type Tone } from '../util'
 
 const num = (n: number) => (Math.abs(n - Math.round(n)) < 0.05 ? String(Math.round(n)) : n.toFixed(1))
@@ -53,6 +56,20 @@ export function Simulate() {
   const [sent, setSent] = useState(false)
   const [sending, setSending] = useState(false)
   const [sendErr, setSendErr] = useState<string | null>(null)
+
+  // "Open in Simulate" from the Ask box: use the inputs the answer was based on
+  const [askLoad, setAskLoad] = useState<AskLoad | null>(null)
+  useEffect(() => {
+    const apply = (l: AskLoad | null) => {
+      if (!l) return
+      setAskLoad(l)
+      if (l.peak_per_min !== null) setEdits((e) => ({ ...e, customers: Math.max(0, Math.min(30, Math.round(l.peak_per_min!))) }))
+    }
+    apply(takeAskLoad())
+    const f = (ev: Event) => apply((ev as CustomEvent<AskLoad>).detail)
+    window.addEventListener(ASK_EVENT, f)
+    return () => window.removeEventListener(ASK_EVENT, f)
+  }, [])
 
   const reqId = useRef(0)
   const immediate = useRef(true)
@@ -205,14 +222,35 @@ export function Simulate() {
   const doNothing = !changed
   const canSend = from === 'live' && !sendPlan.later && sendPlan.actions.length > 0
 
+  const above = (
+    <>
+      <AskBox />
+      {askLoad && (
+        <div className="askload" role="status">
+          <span>
+            Loaded from your question: “{askLoad.question}”
+            {askLoad.peak_per_min !== null ? ` · busiest time about ${Math.round(askLoad.peak_per_min)} customers a minute` : ''}
+            {askLoad.days_used !== null ? ` · based on ${askLoad.days_used} past ${askLoad.weekday ? `${askLoad.weekday}s` : 'days'}${askLoad.synthetic ? ' (synthetic)' : ''}` : ''}
+          </span>
+          <button type="button" className="linkbtn small" onClick={() => setAskLoad(null)}>
+            Hide
+          </button>
+        </div>
+      )}
+    </>
+  )
+
   return (
     <div className="ctl">
       {space && res ? (
-        <SimGraphStage res={res} space={space} markers={markersFromEdits(edits, start, res.suggested, true)} noDoNothing={doNothing} />
+        <SimGraphStage res={res} space={space} markers={markersFromEdits(edits, start, res.suggested, hasBarriers(space))} noDoNothing={doNothing} above={above} />
       ) : (
-        <section className="stage">
-          <div className="empty">{err ?? 'Running the simulation…'}</div>
-        </section>
+        <div className="simleft">
+          {above}
+          <section className="stage">
+            <div className="empty">{err ?? 'Running the simulation…'}</div>
+          </section>
+        </div>
       )}
 
       <aside className="rpanel simpanel">
@@ -299,11 +337,11 @@ export function Simulate() {
                 {res.others.length > 0 && (
                   <div className="others">
                     <div className="fl block">Other changes to try</div>
-                    {res.others.map((o) => {
+                    {res.others.filter((o) => o.action !== 'single_line' || hasBarriers(space)).map((o) => {
                       const c = clearWords(o.summary, end, 'plain')
                       return (
-                        <button key={o.action} type="button" className="orow" onClick={() => tryStock(o.action)} title={`Try: ${ACTION_LABEL[o.action] ?? owner(o.label)}`}>
-                          <span>{SHORT_LABEL[o.action] ?? owner(o.label)}</span>
+                        <button key={o.action} type="button" className="orow" onClick={() => tryStock(o.action)} title={`Try: ${moveLabel(o.action, hasBarriers(space), ACTION_LABEL[o.action], owner(o.label))}`}>
+                          <span>{moveShort(o.action, hasBarriers(space), SHORT_LABEL[o.action], owner(o.label))}</span>
                           <span className="muted">{c.text} · blocked {num(o.summary.blocked_min)} min</span>
                         </button>
                       )

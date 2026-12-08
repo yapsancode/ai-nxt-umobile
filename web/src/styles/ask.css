@@ -1,1 +1,22 @@
 /* Ask HY4 */
+.askbox { position: relative; flex: none; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 6px 8px 6px; }
+.ask-row { display: flex; align-items: center; gap: 8px; color: var(--link); }
+.ask-input { flex: 1; min-width: 0; height: 30px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunk); color: var(--text); font: 400 13px var(--sans); padding: 0 10px; }
+.ask-input:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
+.ask-row .btn { min-width: 52px; height: 30px; }
+.ask-chips { display: flex; gap: 6px; margin-top: 6px; overflow: hidden; }
+.ask-chip { flex: 0 1 auto; min-width: 0; height: 24px; padding: 0 7px; border: 1px solid var(--line); border-radius: 12px; background: transparent; color: var(--sub); font: 400 11px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.ask-chip:hover:not(:disabled) { color: var(--text); border-color: var(--line-blue); }
+.ask-chip:disabled { opacity: 0.5; cursor: default; }
+.ask-answer { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 6px); background: var(--card); border: 1px solid var(--line-blue); border-radius: var(--r); padding: 10px 12px; box-shadow: 0 8px 24px var(--shadow); max-height: 56vh; overflow: auto; }
+.ask-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.ask-q { flex: 1; min-width: 0; font-size: 12px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ask-head .x { background: none; border: 0; color: var(--sub); cursor: pointer; padding: 2px; }
+.ask-text { margin: 4px 0 8px; font-size: 14px; line-height: 1.5; }
+.ask-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--sub); margin-bottom: 8px; }
+.ask-facts b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ask-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.askload { display: flex; align-items: center; gap: 8px; flex: none; font-size: 12px; padding: 6px 10px; border: 1px solid var(--line-blue); border-radius: var(--r); background: var(--blue-tint2); }
+.askload > span { flex: 1; min-width: 0; }
+.livecol { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
+.livecol > .stage { flex: 1 1 0; }
