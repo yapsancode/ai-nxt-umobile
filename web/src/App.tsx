@@ -11,6 +11,7 @@ import { Pill } from './components/Widgets'
 import { Evaluation } from './pages/Evaluation'
 import { Floor } from './pages/Floor'
 import { FloorEditor } from './pages/FloorEditor'
+import { FloorPlans } from './pages/FloorPlans'
 import { Now } from './pages/Now'
 import { Settings } from './pages/Settings'
 import { Simulate } from './pages/Simulate'
@@ -189,6 +190,8 @@ function ManagerApp({ me, leave }: { me: Me; leave: () => void }) {
   useEffect(() => {
     if (route.startsWith('/plan') || route.startsWith('/compare')) window.location.replace('#/simulate')
     else if (route.startsWith('/lab')) window.location.replace('#/')
+    // old editor links (#/floors?edit=<id>) now open the editor page
+    else if (/^\/floors\?edit=/.test(route)) window.location.replace(`#/floors/edit?id=${route.split('edit=')[1]}`)
   }, [route])
 
   const isLive = route === '/' || route === '/live'
@@ -196,7 +199,8 @@ function ManagerApp({ me, leave }: { me: Me; leave: () => void }) {
 
   let page = <Now />
   if (isSim) page = <Simulate />
-  else if (route.startsWith('/floors')) page = <FloorEditor />
+  else if (route.startsWith('/floors/new') || route.startsWith('/floors/edit')) page = <FloorEditor key={route} />
+  else if (route.startsWith('/floors')) page = <FloorPlans />
   else if (route.startsWith('/floor')) page = <Floor />
   else if (route.startsWith('/evaluation')) page = <Evaluation />
   else if (route.startsWith('/settings')) page = <Settings />

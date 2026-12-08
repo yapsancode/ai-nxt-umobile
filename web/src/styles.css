@@ -671,38 +671,47 @@ h1 { font-size: 22px; }
 .shell.compact { grid-template-columns: 200px minmax(0, 1fr); }
 .sidebar { grid-area: nav; width: 200px; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 8px; border-right: 1px solid var(--line); background: var(--bg); overflow: hidden; }
 .sidebar h4 { margin: 2px 4px 6px; }
-.sb-plans { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; }
-.sb-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; min-height: 0; }
-.sb-site { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); }
-.sb-site.on { border-color: var(--link); background: var(--blue-tint2); }
-.sb-pick { all: unset; box-sizing: border-box; display: flex; align-items: flex-start; gap: 7px; width: 100%; cursor: pointer; color: var(--text); font: 500 13px/1.3 var(--sans); }
-.sb-pick:disabled { cursor: default; opacity: 0.7; }
-.sb-pick:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; border-radius: 4px; }
-.sb-dot { flex: none; width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; border: 1.5px solid var(--dim); box-sizing: border-box; }
-.sb-site.on .sb-dot { background: var(--green); border-color: var(--green); }
-.sb-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-width: 0; }
-.sb-sub { flex: 1 1 auto; font-size: 11px; color: var(--sub); padding-left: 15px; white-space: nowrap; }
-.sb-acts { display: inline-flex; gap: 8px; margin-left: auto; font-size: 11px; }
-.sb-acts a, .sb-del { all: unset; cursor: pointer; color: var(--link); font: 500 11px var(--sans); text-decoration: underline; text-underline-offset: 2px; }
-.sb-del { color: var(--red); }
-.sb-acts a:focus-visible, .sb-del:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
-.sb-new { display: flex; align-items: center; gap: 8px; height: 32px; margin-top: 6px; padding: 0 10px; border: 1px dashed var(--line-blue); border-radius: 6px; color: var(--link); text-decoration: none; font: 500 12px var(--sans); }
-.sb-new:hover, .sb-new.on { border-color: var(--link); background: var(--blue-tint2); }
-.sb-err { margin-top: 6px; }
+.sb-dot { flex: none; width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: var(--green); }
+.sb-running { margin-top: auto; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; color: var(--text); }
+.sb-running:hover { border-color: var(--link); }
+.sb-running-k { font: 500 9px var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); }
+.sb-running-v { display: flex; gap: 7px; font: 500 12px/1.3 var(--sans); }
+
+/* floor plans page */
+.fp-page { display: flex; flex-direction: column; gap: 12px; height: 100%; min-height: 0; }
+.fp-head { display: flex; align-items: flex-start; gap: 16px; }
+.fp-head h2 { margin: 0 0 2px; font: 600 18px var(--sans); }
+.fp-head p { margin: 0; }
+.fp-scroll { flex: 1 1 0; min-height: 0; overflow-y: auto; padding-right: 4px; }
+.fp-sec { margin: 4px 0 8px; }
+.fp-grid { list-style: none; margin: 0 0 16px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.fp-card { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; background: var(--card); overflow: hidden; }
+.fp-card.on { border-color: var(--green-a30); }
+/* fixed box; the drawing fills it absolutely so its own aspect-ratio rules can't fight the grid */
+.fp-thumb { position: relative; height: 150px; display: grid; place-items: center; background: var(--plan-bg); border-bottom: 1px solid var(--line); overflow: hidden; contain: strict; }
+.fp-thumb .plan { position: absolute; inset: 6px; width: calc(100% - 12px); height: calc(100% - 12px); max-height: none; aspect-ratio: auto; margin: 0; }
+.fp-meta { padding: 10px 12px 4px; display: flex; flex-direction: column; gap: 3px; }
+.fp-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+.fp-name .chip.ok { color: var(--green); border-color: var(--green-a30); gap: 5px; }
+.fp-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); display: inline-block; }
+.fp-acts { display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 12px 12px; margin-top: auto; }
+.fp-acts a.btn { text-decoration: none; }
+.fp-del { color: var(--red); }
+.fp-empty { padding: 14px; border: 1px dashed var(--line); border-radius: 8px; margin-bottom: 16px; }
+.fe-back { padding: 0 0 8px; }
+.fe-back a.btn, .fe-head a.btn { text-decoration: none; }
 .sb-pages { display: flex; flex-direction: column; gap: 2px; flex: none; }
 .sb-pages a { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-radius: 6px; color: var(--sub); text-decoration: none; font: 500 13px var(--sans); }
 .sb-pages a:hover { color: var(--text); }
 .sb-pages a.on { background: var(--blue-tint); color: var(--text); }
 .sb-pages a:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
-.sb-rail-only { display: none !important; }
 @media (max-width: 899px) {
   .shell.compact { grid-template-columns: 56px minmax(0, 1fr); }
   .sidebar { width: 56px; align-items: center; padding: 8px 6px; }
-  .sb-plans { display: none; }
+  .sb-running { display: none; }
   .sb-pages h4 { display: none; }
   .sb-pages a { width: 44px; height: 44px; padding: 0; justify-content: center; }
   .sb-pages a span { display: none; }
-  .sb-rail-only { display: flex !important; }
 }
 @media (max-width: 760px) {
   .shell.compact { grid-template-columns: 1fr; }
@@ -710,7 +719,6 @@ h1 { font-size: 22px; }
   .sb-pages { flex-direction: row; flex: 1; justify-content: space-around; }
   .sb-pages a { flex: 1; height: auto; padding: 6px 4px; flex-direction: column; gap: 2px; font-size: 10.5px; width: auto; }
   .sb-pages a span { display: inline; }
-  .sb-rail-only { display: none !important; }
 }
 
 /* floor views: floor on top, then one bar (status + key) that never covers the floor */

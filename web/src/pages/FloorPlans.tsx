@@ -1,0 +1,148 @@
+// Floor plans page (#/floors): every plan as a card with a small drawing; use one on the live floor,
+// edit it (built-in plans open as a copy), delete custom ones, or start a new one in the editor.
+import { useCallback, useEffect, useState } from 'react'
+import { api } from '../api/client'
+import type { SiteInfo, Space } from '../api/types'
+import { FloorPlan, type FloorView } from '../components/FloorPlan'
+import { Icon } from '../components/Icon'
+import { useApp } from '../util'
+
+const EMPTY: FloorView = { dots: [], lanesOpen: 1, walkway: 'clear', entrance: 'clear' }
+
+export const editHref = (id: string) => `#/floors/edit?id=${encodeURIComponent(id)}`
+
+function Preview({ id }: { id: string }) {
+  const [space, setSpace] = useState<Space | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let dead = false
+    api
+      .siteSpace(id)
+      .then((s) => !dead && setSpace(s))
+      .catch(() => !dead && setFailed(true))
+    return () => {
+      dead = true
+    }
+  }, [id])
+  return (
+    <div className="fp-thumb">
+      {space ? <FloorPlan space={space} view={EMPTY} /> : <span className="muted small">{failed ? 'No preview' : 'Loading…'}</span>}
+    </div>
+  )
+}
+
+export function FloorPlans() {
+  const { frame, space } = useApp()
+  const [sites, setSites] = useState<SiteInfo[] | null>(null)
+  const [busy, setBusy] = useState('')
+  const [err, setErr] = useState('')
+  const activeId = frame?.site_id ?? space?.id
+
+  const load = useCallback(() => {
+    api
+      .sites()
+      .then(setSites)
+      .catch((e: Error) => setErr(e.message))
+  }, [])
+  useEffect(() => {
+    load()
+    window.addEventListener('flowline:sites-changed', load)
+    return () => window.removeEventListener('flowline:sites-changed', load)
+  }, [load])
+
+  const use = (s: SiteInfo) => {
+    if (!confirm(`Use “${s.name}” on the live floor? The floor restarts on this plan for everyone in this session.`)) return
+    setBusy(s.id)
+    setErr('')
+    api
+      .setSite(s.id)
+      .then(() => {
+        window.location.hash = '#/'
+      })
+      .catch((e: Error) => setErr(e.message))
+      .finally(() => setBusy(''))
+  }
+
+  const remove = (s: SiteInfo) => {
+    if (!confirm(`Delete the floor plan “${s.name}”? This cannot be undone.`)) return
+    setBusy(s.id)
+    setErr('')
+    api
+      .deleteSpace(s.id)
+      .catch((e: Error) => setErr(e.message))
+      .finally(() => setBusy(''))
+  }
+
+  const builtIn = (sites ?? []).filter((s) => !s.custom)
+  const mine = (sites ?? []).filter((s) => s.custom)
+
+  const card = (s: SiteInfo) => {
+    const on = s.id === activeId
+    const n = s.tills + s.self_checkouts
+    return (
+      <li key={s.id} className={`fp-card ${on ? 'on' : ''}`}>
+        <Preview id={s.id} />
+        <div className="fp-meta">
+          <div className="fp-name">
+            <b>{s.name}</b>
+            {on && (
+              <span className="chip ok">
+                <i className="fp-dot" /> Running now
+              </span>
+            )}
+          </div>
+          <div className="muted small">
+            {s.tills} staffed{s.self_checkouts > 0 ? ` + ${s.self_checkouts} self-checkouts` : ''} · {n} {n === 1 ? 'checkout' : 'checkouts'} · {s.width_m} × {s.depth_m} m
+            {!s.custom && ' · template'}
+          </div>
+        </div>
+        <div className="fp-acts">
+          {!on && (
+            <button type="button" className="btn small primary" disabled={!!busy} onClick={() => use(s)}>
+              {busy === s.id ? 'Switching…' : 'Use on live floor'}
+            </button>
+          )}
+          <a className="btn small" href={editHref(s.id)} title={s.custom ? 'Edit this floor plan' : 'Templates open as a copy, so the original stays as it is'}>
+            {s.custom ? 'Edit' : 'Edit a copy'}
+          </a>
+          {s.custom && !on && (
+            <button type="button" className="btn small fp-del" disabled={!!busy} onClick={() => remove(s)}>
+              Delete
+            </button>
+          )}
+        </div>
+      </li>
+    )
+  }
+
+  return (
+    <div className="fp-page">
+      <header className="fp-head">
+        <div>
+          <h2>Floor plans</h2>
+          <p className="muted small">The spaces Flowline can watch and simulate. Draw your own shop, hall or event space, or start from a template.</p>
+        </div>
+        <span className="spacer" />
+        <a className="btn primary" href="#/floors/new">
+          <Icon name="plus" size={14} /> New floor plan
+        </a>
+      </header>
+      {err && <div className="err">{err}</div>}
+      {!sites && !err && <div className="muted">Loading floor plans…</div>}
+      {sites && (
+        <div className="fp-scroll">
+          <h4 className="fp-sec">Your floor plans</h4>
+          {mine.length > 0 ? (
+            <ul className="fp-grid">{mine.map(card)}</ul>
+          ) : (
+            <div className="fp-empty muted small">
+              None yet. <a href="#/floors/new">Draw one</a>, or open a template below with “Edit a copy”.
+            </div>
+          )}
+          <h4 className="fp-sec">Templates</h4>
+          <ul className="fp-grid">{builtIn.map(card)}</ul>
+        </div>
+      )}
+    </div>
+  )
+}

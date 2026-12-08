@@ -1,5 +1,6 @@
 // Floor-plan editor: draw any space (walls, doors, shelves, walkway, queue area, checkouts) and save it as a `Space`.
-// Route: #/floors  (#/floors?edit=<site id> opens that plan; built-in plans open as a copy).
+// Routes: #/floors/new (start screen) and #/floors/edit?id=<site id> (opens that plan; built-in plans
+// open as a copy). The list of plans is its own page, #/floors (FloorPlans.tsx).
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { ApiError, api } from '../api/client'
 import type { SiteInfo, Space } from '../api/types'
@@ -22,7 +23,7 @@ import {
 } from '../components/editor/model'
 
 const editParam = (): string | null => {
-  const m = /[?&]edit=([^&]+)/.exec(window.location.hash)
+  const m = /[?&](?:id|edit)=([^&]+)/.exec(window.location.hash)
   return m ? decodeURIComponent(m[1]) : null
 }
 
@@ -294,13 +295,18 @@ export function FloorEditor() {
     if (dirty && !window.confirm('Discard your unsaved changes?')) return
     setStarted(false)
     setSel(null)
-    if (editParam()) window.location.hash = '#/floors'
+    if (editParam()) window.location.hash = '#/floors/new'
   }
 
   // ---- render
   if (!started) {
     return (
       <div className="fe">
+        <div className="fe-back">
+          <a className="btn small" href="#/floors">
+            ← Floor plans
+          </a>
+        </div>
         {notice && (
           <div className="fe-notice" role="status">
             {notice}
@@ -324,6 +330,16 @@ export function FloorEditor() {
   return (
     <div className="fe">
       <header className="fe-head">
+        <a
+          className="btn small"
+          href="#/floors"
+          onClick={(e) => {
+            if (dirty && !window.confirm('Leave the editor? Your unsaved changes will be lost.')) e.preventDefault()
+          }}
+          title="Back to all floor plans"
+        >
+          ← Floor plans
+        </a>
         <label className="fe-name">
           <span className="sr">Floor plan name</span>
           <input type="text" value={name} placeholder="Name this floor plan" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
