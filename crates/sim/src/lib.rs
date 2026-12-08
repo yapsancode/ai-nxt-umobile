@@ -15,6 +15,7 @@ pub mod nav;
 pub mod par;
 pub mod plan;
 pub mod qtheory;
+mod replay_math;
 pub mod rng;
 pub mod score;
 pub mod whatif;
@@ -162,8 +163,7 @@ mod tests {
     }
 
     /// (worst passage density, worst entrance density, steps with the line in the passage)
-    /// over the next `secs`. Counting overlap over the window avoids depending on which side
-    /// of the passage boundary one agent sits at the final tick (libm differs by platform).
+    /// over the next `secs`. Measure sustained clearance, not just the final tick.
     fn worst_over(s: &mut Sim, secs: f64) -> (f64, f64, usize) {
         let (mut p, mut e) = (0.0_f64, 0.0_f64);
         let mut overlap_steps = 0;
@@ -265,7 +265,8 @@ mod tests {
         assert!(Los::from_density(e) >= Los::C, "entrance {e}");
     }
 
-    #[test]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
     fn opening_tills_in_the_supermarket_clears_the_walkway_and_entrance() {
         let mut base = market(Preset::Spot, 42);
         run(&mut base, 570.0);
@@ -284,6 +285,8 @@ mod tests {
         assert!(pr < pn, "walkway {pr} with five tills vs {pn} with three");
         assert!(Los::from_density(pr) < Los::D, "walkway {pr}");
         assert!(er < en && Los::from_density(er) < Los::D, "entrance {er} vs {en}");
+        // Replay checkpoint from the original Windows run, independent of the LOS rules above.
+        assert_eq!((or, on, respond.queue_len(), nothing.queue_len()), (0, 1800, 20, 94));
         assert!(
             respond.queue_len() + 25 < nothing.queue_len(),
             "{} vs {}",

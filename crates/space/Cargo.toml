@@ -6,6 +6,7 @@ license.workspace = true
 description = "Generic floor layout in metres: walls, openings, fixtures, typed zones, service points, cameras."
 
 [dependencies]
+libm.workspace = true
 serde.workspace = true
 proto.workspace = true
 

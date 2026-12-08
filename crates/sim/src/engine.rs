@@ -1570,7 +1570,11 @@ impl Sim {
                         } else {
                             1.0
                         };
-                        let k = ghost_k * soft * if near_goal { 0.25 } else { 1.0 } * REP_A * ((L - d) / REP_D).exp();
+                        let k = ghost_k
+                            * soft
+                            * if near_goal { 0.25 } else { 1.0 }
+                            * REP_A
+                            * crate::replay_math::repulsion_exp((L - d) / REP_D);
                         rep[0] += k * dx / d;
                         rep[1] += k * dy / d;
                     }
@@ -1642,7 +1646,7 @@ impl Sim {
                 'turn: for k in 1..=4 {
                     for side in [first, -first] {
                         let ang = side * 0.5 * k as f64;
-                        let (sn, cs) = ang.sin_cos();
+                        let (sn, cs) = libm::sincos(ang);
                         let t = [e[0] * cs - e[1] * sn, e[0] * sn + e[1] * cs];
                         let cand = [a.pos[0] + t[0] * v * dt, a.pos[1] + t[1] * v * dt];
                         if self.nav.grid.free_at(mode, cand) {
@@ -2144,7 +2148,7 @@ impl Sim {
                     let px = (c as f64 + 0.5) * 0.5;
                     let py = (r as f64 + 0.5) * 0.5;
                     let d2 = (px - a.pos[0]).powi(2) + (py - a.pos[1]).powi(2);
-                    inst[r as usize * cols + c as usize] += norm * (-d2 / (2.0 * sigma * sigma)).exp();
+                    inst[r as usize * cols + c as usize] += norm * libm::exp(-d2 / (2.0 * sigma * sigma));
                 }
             }
         }

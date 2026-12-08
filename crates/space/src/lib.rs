@@ -141,7 +141,7 @@ pub fn near_wall(w: &Wall, p: Pt, r: f64) -> bool {
     let l2 = (dx * dx + dy * dy).max(1e-12);
     let t = (((p[0] - w.a[0]) * dx + (p[1] - w.a[1]) * dy) / l2).clamp(0.0, 1.0);
     let (cx, cy) = (w.a[0] + t * dx, w.a[1] + t * dy);
-    (p[0] - cx).hypot(p[1] - cy) <= r
+    libm::hypot(p[0] - cx, p[1] - cy) <= r
 }
 
 /// Shoelace area in m².

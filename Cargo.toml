@@ -8,6 +8,8 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
+# Seeded replays use the same math kernels, not each host's C math library.
+libm = { version = "=0.2.16", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 proto = { path = "crates/proto" }
