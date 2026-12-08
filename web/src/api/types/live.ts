@@ -40,6 +40,16 @@ export interface Task {
   ack_by?: string
   /** Who made the latest change (Got it, Done or Can't). */
   acted_by?: string
+  /** W1 team: who it was sent to (absent = everyone), where to go, and the card state. */
+  assignee?: number | string | null
+  assignee_name?: string | null
+  /** Pin for the phone card: either nested or flat x/y/label. */
+  pin?: { x: number; y: number; label?: string } | null
+  x?: number
+  y?: number
+  label?: string
+  state?: 'sent' | 'accepted' | 'on_way' | 'done' | 'cant'
+  cant_reason?: string | null
 }
 
 export type Role = 'manager' | 'staff'

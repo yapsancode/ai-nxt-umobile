@@ -10,6 +10,8 @@ export interface Space {
   width_m: number
   depth_m: number
   assumed_dimensions: boolean
+  /** Posts/barriers for guiding lines. Missing on an older server (see barriers.ts). */
+  has_barriers?: boolean
   walls: { a: Pt; b: Pt; thickness_m: number }[]
   openings: { kind: 'door' | 'window'; a: Pt; b: Pt; label?: string }[]
   fixtures: { id: string; kind: 'shelf' | 'table' | 'counter' | 'store' | 'barrier'; label: string; poly: Pt[] }[]

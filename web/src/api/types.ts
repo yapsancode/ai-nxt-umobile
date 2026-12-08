@@ -9,6 +9,9 @@ export * from './types/sites'
 export * from './types/advice'
 export * from './types/settings'
 export * from './types/plan'
+export * from './types/team'
+export * from './types/ask'
+export * from './types/history'
 
 /*
 Endpoints (all JSON; dev server proxies /api to http://localhost:8080):

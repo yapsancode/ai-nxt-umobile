@@ -24,6 +24,12 @@ import type {
   CheckoutPatch,
   LineMode,
   LinePreview,
+  TeamMember,
+  TeamSuggest,
+  JoinQr,
+  AskAnswer,
+  HistoryDay,
+  HistoryProfile,
 } from './types'
 import { loadEngine, type LocalEngine } from '../engine/local'
 
@@ -126,6 +132,17 @@ async function http<T>(path: string, method = 'GET', body?: unknown): Promise<T>
   return (await res.json()) as T
 }
 
+/** Run a call for an endpoint an older server may not have: 404 (or solo mode) gives null instead of an error. */
+async function optional<T>(f: () => Promise<T>): Promise<T | null> {
+  if (local) return null
+  try {
+    return await f()
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 404 || e.status === 405 || e.status === 403)) return null
+    throw e
+  }
+}
+
 const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms))
 
 /** The planner allows one run per visitor at a time: a 429 means our previous run is finishing, so wait and retry. */
@@ -182,9 +199,35 @@ export const api = {
     local ? viaLocal((e) => e.setScenario(p as Parameters<LocalEngine['setScenario']>[0])) : http<ScenarioControls>('/api/scenario', 'POST', p),
   whatif: () => (local ? viaLocal((e) => e.whatif()) : http<WhatIf>('/api/whatif')),
   recommend: () => (local ? needsServer('AI advice') : http<Recommendation>('/api/recommend', 'POST', {})),
-  dispatch: (action: WhatIfId) => (local ? viaLocal((e) => e.dispatch(action)) : http<Task>('/api/dispatch', 'POST', { action })),
-  taskAct: (id: number, act: 'ack' | 'done' | 'decline') =>
-    local ? viaLocal((e) => e.taskAct(id, act)) : http<Task>(`/api/tasks/${id}/${act}`, 'POST', {}),
+  /** `assignee`: a team member id; omitted = everyone (first to accept takes it). */
+  dispatch: (action: WhatIfId, assignee?: number | string | null) =>
+    local ? viaLocal((e) => e.dispatch(action)) : http<Task>('/api/dispatch', 'POST', assignee !== undefined && assignee !== null ? { action, assignee } : { action }),
+  taskAct: (id: number, act: 'ack' | 'done' | 'decline', reason?: string) =>
+    local ? viaLocal((e) => e.taskAct(id, act)) : http<Task>(`/api/tasks/${id}/${act}`, 'POST', reason ? { reason } : {}),
+  // ---- W1 team / ask / history: each resolves to null when this server does not have the endpoint (404) or runs solo
+  team: () => optional(() => http<TeamMember[] | { members: TeamMember[] }>('/api/team')).then((r) => (r === null ? null : Array.isArray(r) ? r : (r.members ?? []))),
+  setLocation: (p: { label?: string; x?: number; y?: number }) => optional(() => http<unknown>('/api/team/location', 'POST', p)),
+  teamSuggest: (x: number, y: number) => optional(() => http<TeamSuggest | null>(`/api/team/suggest?x=${x.toFixed(2)}&y=${y.toFixed(2)}`)),
+  setRoster: (names: string[]) => http<unknown>('/api/team/roster', 'POST', { names }),
+  removeMember: (id: number | string) => http<unknown>('/api/team/remove', 'POST', { id }),
+  joinQr: () => optional(() => http<JoinQr>('/api/join-qr')),
+  ask: (question: string) => (local ? Promise.resolve(null) : http<AskAnswer>('/api/ask', 'POST', { question })),
+  /** Day summaries from the history store (the old GET /api/history, with no query, is the live event log). */
+  historyDays: (q: { site?: string; from?: string; to?: string; weekday?: string }) =>
+    optional(() => http<HistoryDay[] | { days: HistoryDay[] }>(`/api/history?${new URLSearchParams(q as Record<string, string>).toString()}`)).then((r) =>
+      r === null ? null : Array.isArray(r) ? r : (r.days ?? []),
+    ),
+  historyProfile: (q: { site?: string; weekday?: string }) => optional(() => http<HistoryProfile>(`/api/history/profile?${new URLSearchParams(q as Record<string, string>).toString()}`)),
+  /** Does this server have the endpoint? (a GET that answers 404 means no; 405/400/200 mean yes) */
+  has: async (path: string): Promise<boolean> => {
+    if (local) return false
+    try {
+      const r = await fetch(path, { credentials: 'same-origin' })
+      return r.status !== 404 && !(r.headers.get('content-type') ?? '').includes('text/html')
+    } catch {
+      return false
+    }
+  },
   tasks: () => (local ? viaLocal((e) => e.tasks()) : http<Task[]>('/api/tasks')),
   history: () => (local ? viaLocal((e) => e.history()) : http<HistoryEvent[]>('/api/history')),
   evaluation: () => (local ? needsServer('Results') : http<Evaluation>('/api/evaluation')),
