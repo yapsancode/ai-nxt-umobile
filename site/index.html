@@ -1,8 +1,9 @@
 <!doctype html>
 <!--
-  Always-on landing page for the Flowline demo. Host it as a static site (e.g. Cloudflare Pages)
-  at the root domain. It checks whether the live demo server is up and shows a Join link or
-  "Demo offline". Set LIVE_HOST below to the tunnel hostname from scripts/setup-tunnel.bat.
+  Always-on landing page for the Flowline demo, published at https://tuandev.app/flowline/ (GitHub
+  Pages). scripts/start-demo.ps1 writes ./live.json next to it with the current tunnel link; this
+  page checks that the link answers /api/health and shows Join or "Demo offline". A stale live.json
+  is harmless: a dead link reads as offline.
 -->
 <html lang="en">
 <head>
@@ -40,17 +41,18 @@
   <div class="mono" id="since" style="margin-top:16px"></div>
 </main>
 <script>
-  const LIVE_HOST = 'live.example.com' // <- set to your tunnel hostname
-  const base = `https://${LIVE_HOST}`
   const st = document.getElementById('st'), txt = document.getElementById('st-text')
   const join = document.getElementById('join'), since = document.getElementById('since')
   const room = new URLSearchParams(location.search).get('room')
-  join.href = base + (room ? `/?room=${encodeURIComponent(room)}` : '/')
   async function check() {
     try {
+      const live = await (await fetch(`live.json?t=${Date.now()}`, { cache: 'no-store' })).json()
+      if (!live.url) throw new Error('offline')
+      const base = live.url.replace(/\/$/, '')
       const r = await fetch(`${base}/api/health`, { cache: 'no-store' })
       const h = await r.json()
       if (!h.ok) throw new Error()
+      join.href = base + (room ? `/?room=${encodeURIComponent(room)}` : '/')
       st.className = 'status on'
       txt.textContent = `Live demo running · ${h.devices} connected`
       join.setAttribute('aria-disabled', 'false')
