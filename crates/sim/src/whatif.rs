@@ -135,7 +135,7 @@ pub fn whatif(base: &Sim, horizon: f64, seeds: &[u64]) -> WhatIf {
                 let extra = match id {
                     WhatIfId::DoNothing => "",
                     WhatIfId::OpenLane2 => "; one extra cashier",
-                    WhatIfId::SingleLine => "; one shared line, the next free till calls the head",
+                    WhatIfId::SingleLine => "; one shared line, the next free checkout calls the head",
                     WhatIfId::FoldLine => "; wait unchanged, line held inside the barriers",
                     WhatIfId::Reroute => "; line moves into the shop aisle, slows browsing",
                 };

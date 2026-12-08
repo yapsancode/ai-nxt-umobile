@@ -9,12 +9,12 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{AppendHeaders, IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use proto::{WhatIf, WhatIfId};
 use serde::Serialize;
 use serde_json::{Value, json};
-use sim::{Controls, Evaluation, HistoryEvent, Preset, ScenarioEvent};
+use sim::{Evaluation, HistoryEvent, Preset, ScenarioEvent};
 use std::convert::Infallible;
 use std::path::PathBuf;
 use tokio_stream::StreamExt;
@@ -54,6 +54,10 @@ pub fn router(state: Shared, dist: Option<PathBuf>) -> Router {
         .route("/space", get(get_space))
         .route("/sites", get(get_sites))
         .route("/site", post(post_site))
+        .route("/sites/{id}/space", get(get_site_space))
+        .route("/spaces/check", post(check_space))
+        .route("/spaces", post(save_space))
+        .route("/spaces/{id}", delete(delete_space))
         .route("/stream", get(stream))
         .route("/scenario", get(get_scenario).post(post_scenario))
         .route("/whatif", get(get_whatif))
@@ -103,6 +107,8 @@ struct SiteInfo {
     self_checkouts: usize,
     /// The site the live floor is running now.
     active: bool,
+    /// Made in the floor-plan editor (can be edited and deleted); built-in sites are templates.
+    custom: bool,
 }
 
 fn site_info(sp: &space::Space, active: &str) -> SiteInfo {
@@ -115,18 +121,76 @@ fn site_info(sp: &space::Space, active: &str) -> SiteInfo {
         tills,
         self_checkouts,
         active: sp.id == active,
+        custom: !space::Space::is_builtin(&sp.id),
     }
 }
 
 async fn get_sites(State(s): State<Shared>) -> Json<Vec<SiteInfo>> {
     let active = s.space().id;
+    // the built-in templates first, then the plans made in the editor
     Json(
         space::Space::SITE_IDS
             .iter()
-            .filter_map(|id| space::Space::by_id(id))
+            .map(|id| id.to_string())
+            .chain(space::custom_ids())
+            .filter_map(|id| space::Space::by_id(&id))
             .map(|sp| site_info(&sp, &active))
             .collect(),
     )
+}
+
+/// Any site's floor plan (to open it in the editor).
+async fn get_site_space(Path(id): Path<String>) -> ApiResult<space::Space> {
+    space::Space::by_id(&id)
+        .map(Json)
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("There is no floor plan \"{id}\".")))
+}
+
+/// Read a floor plan from the request body with a plain message when it is not one.
+fn read_space(body: Value) -> Result<space::Space, ApiError> {
+    serde_json::from_value(body).map_err(|e| bad(format!("That is not a floor plan Flowline can read ({e}).")))
+}
+
+/// Validate a floor plan without saving it.
+async fn check_space(Json(body): Json<Value>) -> ApiResult<space::SpaceCheck> {
+    Ok(Json(sim::check_space(&read_space(body)?)))
+}
+
+/// Save a custom floor plan: a new `custom-<n>` id for an empty or built-in id, an update for a custom
+/// id. 400 `{ error, check }` when the check fails.
+async fn save_space(State(s): State<Shared>, Json(body): Json<Value>) -> Result<Json<SiteInfo>, Response> {
+    let mut sp = read_space(body).map_err(IntoResponse::into_response)?;
+    let check = sim::check_space(&sp);
+    if !check.ok {
+        let msg = check
+            .errors
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "This floor plan cannot be simulated yet.".into());
+        return Err((StatusCode::BAD_REQUEST, Json(json!({ "error": msg, "check": check }))).into_response());
+    }
+    if sp.name.trim().is_empty() {
+        sp.name = "My floor plan".into();
+    }
+    let saved = s.save_space(sp).map_err(|e| internal(e).into_response())?;
+    let active = s.space().id;
+    Ok(Json(site_info(&saved, &active)))
+}
+
+/// Delete a custom floor plan (never the live one, never a built-in one).
+async fn delete_space(State(s): State<Shared>, Path(id): Path<String>) -> ApiResult<Value> {
+    use crate::state::DeleteError;
+    match s.delete_space(&id) {
+        Ok(()) => Ok(Json(json!({ "ok": true }))),
+        Err(DeleteError::Unknown) => Err(ApiError(
+            StatusCode::NOT_FOUND,
+            format!("There is no floor plan \"{id}\"."),
+        )),
+        Err(DeleteError::BuiltIn) => Err(bad("The built-in floor plans are templates and cannot be deleted.")),
+        Err(DeleteError::Active) => Err(bad(
+            "This floor plan is on the live floor. Switch to another floor plan first, then delete it.",
+        )),
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -170,11 +234,11 @@ async fn stream(
     Sse::new(frames).keep_alive(KeepAlive::default())
 }
 
-async fn get_scenario(State(s): State<Shared>) -> Json<Controls> {
-    Json(s.lock().sim.controls().clone())
+async fn get_scenario(State(s): State<Shared>) -> Json<Value> {
+    Json(sim::api::scenario_json(&s.lock().sim))
 }
 
-async fn post_scenario(State(s): State<Shared>, Json(body): Json<Value>) -> ApiResult<Controls> {
+async fn post_scenario(State(s): State<Shared>, Json(body): Json<Value>) -> ApiResult<Value> {
     let obj = body.as_object().ok_or_else(|| bad("expected a JSON object"))?;
     let preset = match obj.get("preset").filter(|v| !v.is_null()) {
         Some(v) => Some(
@@ -192,35 +256,8 @@ async fn post_scenario(State(s): State<Shared>, Json(body): Json<Value>) -> ApiR
     let reset = obj.get("reset").and_then(Value::as_bool).unwrap_or(false);
 
     let mut inner = s.lock();
-    let max_tills = inner.sim.max_tills();
-    // Merge the supplied control fields onto the current controls.
-    let mut merged = serde_json::to_value(inner.sim.controls()).map_err(|e| internal(e.to_string()))?;
-    for (k, v) in obj {
-        if let Some(slot) = merged.get_mut(k.as_str()) {
-            *slot = v.clone();
-        }
-    }
-    let merged: Controls = serde_json::from_value(merged).map_err(|e| bad(format!("invalid controls: {e}")))?;
-    if !(0.1..=20.0).contains(&merged.speed) {
-        return Err(bad("speed must be between 0.1 and 20"));
-    }
-    if [
-        merged.checkout_per_min,
-        merged.passers_per_min,
-        merged.service_s,
-        merged.walk_speed,
-    ]
-    .iter()
-    .any(|v| !v.is_finite() || *v < 0.0)
-    {
-        return Err(bad("rates, service_s and walk_speed must be non-negative numbers"));
-    }
-    if merged.service_s <= 0.0 || merged.walk_speed <= 0.0 {
-        return Err(bad("service_s and walk_speed must be above 0"));
-    }
-    if merged.tills < 1 || merged.tills > max_tills {
-        return Err(bad(format!("tills must be between 1 and {max_tills} for this site")));
-    }
+    // plain control fields merge onto the current ones; `checkouts` and `line` change the floor by id
+    let merged = sim::api::merged_controls(&inner.sim, obj).map_err(bad)?;
 
     if reset {
         inner.reset();
@@ -235,7 +272,7 @@ async fn post_scenario(State(s): State<Shared>, Json(body): Json<Value>) -> ApiR
         inner.sim.trigger(e);
     }
     inner.drain();
-    Ok(Json(inner.sim.controls().clone()))
+    Ok(Json(sim::api::scenario_json(&inner.sim)))
 }
 
 /// Run the what-if on a clone so the live floor is untouched and the lock is released.
@@ -269,34 +306,19 @@ async fn post_plan(
     }
     let space = s.space();
     let max_tills = space.till_counts().0 as u32;
-    if req.lanes < 1 || req.lanes > max_tills {
+    if !req.is_panel() && (req.lanes < 1 || req.lanes > max_tills) {
         return Err(bad(format!("lanes must be between 1 and {max_tills} for this site")));
     }
     let live = s.snapshot_for(&ctx.key, recopy);
     let copied_at = live.clock();
-    let r = tokio::task::spawn_blocking(move || sim::plan::plan(&space, Some(&live), &req))
+    let r = tokio::task::spawn_blocking(move || sim::plan::try_plan(&space, Some(&live), &req))
         .await
-        .map_err(|e| internal(format!("plan failed: {e}")))?;
+        .map_err(|e| internal(format!("plan failed: {e}")))?
+        .map_err(bad)?;
     // action ids on the wire use the contract spelling
-    let mut v = serde_json::to_value(&r).map_err(|e| internal(e.to_string()))?;
-    for run in ["baseline", "suggested"] {
-        v[run]["action"] = Value::from(r_action(&r, run).id_str());
-    }
-    if let Some(others) = v.get_mut("others").and_then(Value::as_array_mut) {
-        for (o, src) in others.iter_mut().zip(&r.others) {
-            o["action"] = Value::from(src.action.id_str());
-        }
-    }
+    let mut v = sim::api::plan_json(&r).map_err(internal)?;
     v["copied_at"] = Value::from(copied_at);
     Ok(Json(v))
-}
-
-fn r_action(r: &sim::plan::PlanResult, run: &str) -> proto::WhatIfId {
-    if run == "baseline" {
-        r.baseline.action
-    } else {
-        r.suggested.action
-    }
 }
 
 async fn get_whatif(State(s): State<Shared>) -> ApiResult<Value> {
@@ -1003,7 +1025,7 @@ mod tests {
 
     #[test]
     fn frame_has_every_contract_key() {
-        let sim = sim::Sim::new(space::Space::demo_concourse(), Controls::default());
+        let sim = sim::Sim::new(space::Space::demo_concourse(), sim::Controls::default());
         let v = serde_json::to_value(Frame::from_sim(&sim, Vec::new())).unwrap();
         for k in [
             "t",
@@ -1042,10 +1064,12 @@ mod tests {
         let (app, state) = app();
         let (st, v) = call(&app, Request::get("/api/sites").body(Body::empty()).unwrap()).await;
         assert_eq!(st, StatusCode::OK);
+        // (other tests may have saved custom floor plans: they come after the built-in ones)
         let ids: Vec<&str> = v
             .as_array()
             .unwrap()
             .iter()
+            .filter(|s| s["custom"] == false)
             .map(|s| s["id"].as_str().unwrap())
             .collect();
         assert_eq!(ids, ["demo-concourse", "mall-supermarket"]);
@@ -1121,7 +1145,13 @@ mod tests {
         assert_eq!(st, StatusCode::FORBIDDEN);
         assert_eq!(state.space().id, "demo-concourse");
         let (st, v, _) = call_as(&app, "GET", "/api/sites", Some(&aina), None, &[]).await;
-        assert_eq!((st, v.as_array().map(Vec::len)), (StatusCode::OK, Some(2)));
+        assert_eq!(
+            (
+                st,
+                v.as_array().map(|a| a.iter().filter(|s| s["custom"] == false).count())
+            ),
+            (StatusCode::OK, Some(2))
+        );
         let (st, _, _) = call_as(&app, "POST", "/api/site", Some(&boss), body, &[]).await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(state.space().id, "mall-supermarket");
@@ -1140,10 +1170,199 @@ mod tests {
         call(&app, post_json("/api/site", json!({"id": "mall-supermarket"}))).await;
         let (st, v) = call(&app, post_json("/api/plan", body(3))).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert!(v["situation_label"].as_str().unwrap().contains("3 tills"), "{v}");
+        assert!(v["situation_label"].as_str().unwrap().contains("3 checkouts"), "{v}");
         let (st, _) = call(&app, post_json("/api/plan", body(7))).await;
         assert_eq!(st, StatusCode::BAD_REQUEST);
         let (st, v) = call(&app, post_json("/api/dispatch", json!({"action": "single_line"}))).await;
         assert_eq!((st, v["action"].clone()), (StatusCode::OK, json!("single_line")));
+    }
+
+    fn get(uri: &str) -> Request<Body> {
+        Request::get(uri).body(Body::empty()).unwrap()
+    }
+
+    fn delete(uri: String) -> Request<Body> {
+        Request::delete(uri).body(Body::empty()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn scenario_lists_checkouts_and_changes_them_by_id() {
+        let (app, state) = app();
+        let (_, v) = call(&app, get("/api/scenario")).await;
+        let list = v["checkouts"].as_array().unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(
+            (list[1]["id"].clone(), list[1]["label"].clone(), list[1]["open"].clone()),
+            (json!("A2"), json!("Checkout 2"), json!(false))
+        );
+        assert!(v.get("staffed_open").is_none());
+        let (st, v) = call(
+            &app,
+            post_json(
+                "/api/scenario",
+                json!({"checkouts": [{"id": "A2", "open": true, "service_s": 14}], "line": "folded"}),
+            ),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(
+            (v["tills"].clone(), v["lane2"].clone(), v["barrier"].clone()),
+            (json!(2), json!(true), json!("folded"))
+        );
+        assert_eq!(
+            (
+                v["checkouts"][1]["open"].clone(),
+                v["checkouts"][1]["service_s"].clone()
+            ),
+            (json!(true), json!(14.0))
+        );
+        assert_eq!(v["checkouts"][0]["service_s"], 10.0);
+        assert_eq!(state.lock().sim.controls().tills, 2);
+        // a frame names every checkout
+        let f = serde_json::to_value(crate::state::Frame::from_sim(&state.lock().sim, vec![])).unwrap();
+        assert_eq!(f["lanes"][1]["label"], "Checkout 2");
+        assert_eq!(f["lanes"][1]["service_s"], 14.0);
+        assert_eq!(f["lanes"][1]["id"], "A2");
+        // plain 400s
+        for bad_body in [
+            json!({"line": "shared"}),
+            json!({"checkouts": [{"id": "Z", "open": true}]}),
+            json!({"checkouts": [{"id": "A1", "open": false}, {"id": "A2", "open": false}]}),
+            json!({"line": "sideways"}),
+        ] {
+            let (st, v) = call(&app, post_json("/api/scenario", bad_body.clone())).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{bad_body}");
+            assert!(v["error"].as_str().unwrap().len() > 10);
+        }
+        let (_, v) = call(&app, post_json("/api/scenario", json!({"tills": 1}))).await;
+        assert_eq!(v["checkouts"][1]["open"], false, "the old count control still works");
+    }
+
+    #[tokio::test]
+    async fn plan_panel_mode_returns_start_and_your_change() {
+        let (app, _) = app();
+        let body = json!({
+            "from": "fresh", "minutes": 5, "customers_per_min": 9,
+            "checkouts": [{"id": "A2", "open": true, "at_s": 0}]
+        });
+        let (st, v) = call(&app, post_json("/api/plan", body)).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["start"]["checkouts"].as_array().unwrap().len(), 2);
+        assert_eq!(v["start"]["line"], "normal");
+        assert_eq!(v["suggested"]["action"], "open_lane_2");
+        assert_eq!(v["baseline"]["action"], "do_nothing");
+        assert_eq!(v["suggested"]["label"], "Open Checkout 2 at 12:00");
+        assert!(v["verdict"].as_str().unwrap().contains("Checkout 2"), "{v}");
+        let bad = json!({"from": "fresh", "minutes": 5, "checkouts": [{"id": "Q", "open": true}]});
+        let (st, v) = call(&app, post_json("/api/plan", bad)).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert!(v["error"].as_str().unwrap().contains("no checkout with id"));
+        // stock requests carry the start as well
+        let stock = json!({"from": "fresh", "situation": "normal", "lanes": 1, "minutes": 5});
+        let (_, v) = call(&app, post_json("/api/plan", stock)).await;
+        assert!(v["start"]["clock"].is_string());
+    }
+
+    #[tokio::test]
+    async fn custom_floor_plans_are_checked_saved_switched_to_and_deleted() {
+        let dir = std::env::temp_dir().join(format!("flowline-spaces-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (app, state) = app();
+        state.set_spaces_dir(dir.clone());
+        // any site's plan can be opened in the editor
+        let (st, plan) = call(&app, get("/api/sites/mall-supermarket/space")).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(plan["service_points"][0]["lanes"][0]["label"], "Checkout 1");
+        let (st, _) = call(&app, get("/api/sites/nope/space")).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        // a good plan passes the check; a plan with no walkway says what to add
+        let (st, c) = call(&app, post_json("/api/spaces/check", plan.clone())).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(
+            (
+                c["ok"].clone(),
+                c["checkouts"].clone(),
+                c["self_checkouts"].clone(),
+                c["lines"].clone()
+            ),
+            (json!(true), json!(6), json!(4), json!(7))
+        );
+        let mut bad = plan.clone();
+        bad["zones"].as_array_mut().unwrap().retain(|z| z["kind"] != "passage");
+        let (_, c) = call(&app, post_json("/api/spaces/check", bad.clone())).await;
+        assert_eq!(c["ok"], false);
+        assert!(c["errors"][0].as_str().unwrap().starts_with("Add a walkway"), "{c}");
+        let (st, v) = call(&app, post_json("/api/spaces", bad)).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert!(
+            v["error"].as_str().unwrap().starts_with("Add a walkway") && v["check"]["ok"] == false,
+            "{v}"
+        );
+        let (st, _) = call(&app, post_json("/api/spaces/check", json!({"id": 5}))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        // save: a built-in id gets a new custom id and a file
+        let mut mine = plan.clone();
+        mine["name"] = json!("My market");
+        let (st, info) = call(&app, post_json("/api/spaces", mine.clone())).await;
+        assert_eq!(st, StatusCode::OK, "{info}");
+        let id = info["id"].as_str().unwrap().to_string();
+        assert!(id.starts_with("custom-"), "{id}");
+        assert_eq!(
+            (info["custom"].clone(), info["name"].clone(), info["tills"].clone()),
+            (json!(true), json!("My market"), json!(6))
+        );
+        assert!(dir.join(format!("{id}.json")).exists());
+        // listed after the built-ins, and flagged custom
+        let (_, sites) = call(&app, get("/api/sites")).await;
+        let sites = sites.as_array().unwrap();
+        assert_eq!(sites[0]["custom"], false);
+        let mine_row = sites.iter().find(|s| s["id"] == id.as_str()).expect("listed");
+        assert_eq!(mine_row["custom"], true);
+        // update in place
+        mine["id"] = json!(id);
+        mine["name"] = json!("My market v2");
+        let (_, again) = call(&app, post_json("/api/spaces", mine)).await;
+        assert_eq!(
+            (again["id"].clone(), again["name"].clone()),
+            (json!(id), json!("My market v2"))
+        );
+        // switch the live floor to it: checkouts, frames and the stream work on the custom plan
+        let (st, _) = call(&app, post_json("/api/site", json!({"id": id}))).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(state.space().id, id);
+        state.lock().advance(50);
+        let (_, v) = call(&app, get("/api/scenario")).await;
+        assert_eq!(v["checkouts"].as_array().unwrap().len(), 10);
+        // never delete the live plan or a built-in one
+        let (st, v) = call(&app, delete(format!("/api/spaces/{id}"))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert!(v["error"].as_str().unwrap().contains("live floor"));
+        let (st, _) = call(&app, delete("/api/spaces/demo-concourse".into())).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        // editing the live custom plan restarts the floor on the new version
+        let mut edited = plan.clone();
+        edited["id"] = json!(id);
+        edited["name"] = json!("Smaller");
+        edited["service_points"][0]["lanes"].as_array_mut().unwrap().truncate(8);
+        let (st, _) = call(&app, post_json("/api/spaces", edited)).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(state.space().name, "Smaller");
+        assert_eq!(state.space().service_points[0].lanes.len(), 8);
+        // files are read again at start; unreadable ones are skipped
+        std::fs::write(dir.join("custom-999.json"), "not json").unwrap();
+        std::fs::write(dir.join("custom-998.json"), serde_json::to_string(&plan).unwrap()).unwrap();
+        assert_eq!(
+            crate::state::load_spaces(&dir),
+            1,
+            "only the plan whose file name matches its id is loaded"
+        );
+        // switch away, then delete
+        call(&app, post_json("/api/site", json!({"id": "demo-concourse"}))).await;
+        let (st, v) = call(&app, delete(format!("/api/spaces/{id}"))).await;
+        assert_eq!((st, v["ok"].clone()), (StatusCode::OK, json!(true)));
+        assert!(!dir.join(format!("{id}.json")).exists());
+        let (st, _) = call(&app, delete(format!("/api/spaces/{id}"))).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

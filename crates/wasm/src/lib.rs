@@ -43,6 +43,27 @@ impl Engine {
         self.core.set_site(id).map_err(js)
     }
 
+    /// Same as `GET /api/sites/{id}/space`: any site's floor plan (built-in or custom).
+    pub fn site_space(&self, id: &str) -> Result<String, JsError> {
+        self.core.site_space_json(id).map_err(js)
+    }
+
+    /// Same as `POST /api/spaces/check`: validate a floor plan (JSON in, `SpaceCheck` JSON out).
+    pub fn check_space(&self, space_json: &str) -> Result<String, JsError> {
+        self.core.check_space_json(space_json).map_err(js)
+    }
+
+    /// Same as `POST /api/spaces`: save a custom floor plan in memory; returns its `SiteInfo`
+    /// (assigns a `custom-<n>` id when needed). Throws with the first problem when the check fails.
+    pub fn save_space(&mut self, space_json: &str) -> Result<String, JsError> {
+        self.core.save_space_json(space_json).map_err(js)
+    }
+
+    /// Same as `DELETE /api/spaces/{id}`: returns `{"ok":true}`; throws for built-in or live plans.
+    pub fn delete_space(&mut self, id: &str) -> Result<String, JsError> {
+        self.core.delete_space_json(id).map_err(js)
+    }
+
     /// Same JSON as `GET /api/space` (the active site).
     pub fn space(&self) -> Result<String, JsError> {
         self.core.space_json().map_err(js)

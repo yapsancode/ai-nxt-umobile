@@ -8,6 +8,9 @@
 //! println!("{}", s.snapshot().alert.title);
 //! ```
 
+pub mod api;
+#[cfg(test)]
+mod editor_plans;
 pub mod engine;
 pub mod eval;
 pub mod layout;
@@ -20,11 +23,11 @@ pub mod score;
 pub mod whatif;
 
 pub use engine::{
-    Controls, DT, Heat, HistoryEvent, LaneInfo, Link, Preset, QueueInfo, ScenarioEvent, Sim, Snapshot, TrendPoint,
-    clock_of,
+    CheckoutPatch, CheckoutState, Controls, DT, Heat, HistoryEvent, LaneInfo, LineMode, Link, Preset, QueueInfo,
+    ScenarioEvent, Sim, Snapshot, TrendPoint, clock_of,
 };
 pub use eval::{EvalPolicy, Evaluation, Policy, evaluate};
-pub use layout::Barrier;
+pub use layout::{Barrier, check_space};
 pub use whatif::whatif;
 
 #[cfg(test)]

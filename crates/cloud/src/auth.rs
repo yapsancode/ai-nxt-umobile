@@ -428,6 +428,11 @@ mod tests {
         assert!(!staff_allowed(&Method::POST, "/scenario"));
         assert!(!staff_allowed(&Method::GET, "/settings"));
         assert!(!staff_allowed(&Method::POST, "/dispatch"));
+        // floor-plan editing is for managers
+        assert!(!staff_allowed(&Method::POST, "/spaces"));
+        assert!(!staff_allowed(&Method::POST, "/spaces/check"));
+        assert!(!staff_allowed(&Method::DELETE, "/spaces/custom-1"));
+        assert!(!staff_allowed(&Method::GET, "/sites/custom-1/space"));
     }
 
     #[test]

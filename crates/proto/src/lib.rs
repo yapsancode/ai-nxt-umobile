@@ -131,7 +131,7 @@ pub enum WhatIfId {
     OpenLane2,
     FoldLine,
     Reroute,
-    /// Supermarket only: one shared snake line feeding every open till.
+    /// Sites with 3+ checkouts: one shared snake line feeding every open checkout.
     SingleLine,
 }
 
@@ -154,7 +154,7 @@ impl WhatIfId {
     pub fn label(self) -> &'static str {
         match self {
             WhatIfId::DoNothing => "Do nothing",
-            WhatIfId::OpenLane2 => "Open another till",
+            WhatIfId::OpenLane2 => "Open another checkout",
             WhatIfId::FoldLine => "Fold the line",
             WhatIfId::Reroute => "Redirect queue into store",
             WhatIfId::SingleLine => "One shared line",
@@ -163,10 +163,10 @@ impl WhatIfId {
     pub fn task_title(self) -> &'static str {
         match self {
             WhatIfId::DoNothing => "Keep watching Checkout A",
-            WhatIfId::OpenLane2 => "Open another till now",
+            WhatIfId::OpenLane2 => "Open another checkout now",
             WhatIfId::FoldLine => "Fold the queue into the barriers",
             WhatIfId::Reroute => "Guide the queue back into the store",
-            WhatIfId::SingleLine => "Switch to one shared line for all tills",
+            WhatIfId::SingleLine => "Switch to one shared line for all checkouts",
         }
     }
     pub fn id_str(self) -> &'static str {

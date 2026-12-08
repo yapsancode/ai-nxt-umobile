@@ -43,7 +43,16 @@ async fn main() {
         Some(code) => tracing::info!("room code: {code} (visitors must join; settings need FLOWLINE_ADMIN_PIN)"),
         None => tracing::info!("no room code: the server is open (local use)"),
     }
-    // FLOWLINE_SITE picks the starting site (demo-concourse, mall-supermarket); managers can switch later
+    // custom floor plans saved from the editor load first, so FLOWLINE_SITE can name one
+    // FLOWLINE_SPACES_DIR moves them (a test server must not write into the owner's data/spaces)
+    let spaces_dir = std::env::var("FLOWLINE_SPACES_DIR")
+        .ok()
+        .filter(|d| !d.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("data").join("spaces"));
+    let n_custom = state::load_spaces(&spaces_dir);
+    tracing::info!("custom floor plans loaded: {n_custom}");
+    // FLOWLINE_SITE picks the starting site (demo-concourse, mall-supermarket or custom-<n>); managers can switch later
     let site = std::env::var("FLOWLINE_SITE").ok().filter(|s| !s.trim().is_empty());
     let space = match site.as_deref().map(|id| (id, space::Space::by_id(id.trim()))) {
         Some((_, Some(sp))) => sp,
@@ -55,6 +64,7 @@ async fn main() {
     };
     tracing::info!("site: {}", space.name);
     let state = state::AppState::with_auth(space, store, auth);
+    state.set_spaces_dir(spaces_dir);
     tokio::spawn(state::run_sim_loop(state.clone()));
 
     let dist = root.join("web").join("dist");

@@ -8,6 +8,7 @@ use serde::Serialize;
 use sim::{Controls, Evaluation, HistoryEvent, Link, Sim, Snapshot};
 use space::Space;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
@@ -238,6 +239,16 @@ pub struct AppState {
     pub settings: Mutex<SettingsStore>,
     pub tx: broadcast::Sender<Arc<String>>,
     pub http: reqwest::Client,
+    /// Where custom floor plans are saved (`data/spaces`); `None` keeps them in memory (tests).
+    spaces_dir: Mutex<Option<PathBuf>>,
+}
+
+/// Why a custom floor plan could not be deleted.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DeleteError {
+    Unknown,
+    BuiltIn,
+    Active,
 }
 
 pub type Shared = Arc<AppState>;
@@ -257,6 +268,7 @@ impl AppState {
             settings: Mutex::new(settings),
             tx,
             http: reqwest::Client::new(),
+            spaces_dir: Mutex::new(None),
         })
     }
 
@@ -295,6 +307,53 @@ impl AppState {
         // locks are taken snapshots → floor elsewhere, so never hold the floor while locking here
         self.snapshots.lock().unwrap_or_else(|e| e.into_inner()).clear();
         Ok(space)
+    }
+
+    fn spaces_dir(&self) -> Option<PathBuf> {
+        self.spaces_dir.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Save custom floor plans in `dir` from now on (load them first with `load_spaces`).
+    pub fn set_spaces_dir(&self, dir: PathBuf) {
+        *self.spaces_dir.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir);
+    }
+
+    /// Save a custom floor plan (the caller has run the check): new `custom-<n>` id unless it already
+    /// has one, written to disk. When it is the plan on the live floor, the floor restarts on the new
+    /// version (same as switching to it).
+    pub fn save_space(&self, space: Space) -> Result<Space, String> {
+        let was_known = space::custom_space(&space.id).is_some();
+        let saved = space::save_custom(space);
+        if let Some(dir) = self.spaces_dir()
+            && let Err(e) = write_space_file(&dir, &saved)
+        {
+            if !was_known {
+                space::delete_custom(&saved.id);
+            }
+            return Err(e);
+        }
+        if self.space().id == saved.id {
+            self.switch_site(&saved.id)?;
+        }
+        Ok(saved)
+    }
+
+    /// Delete a custom floor plan (never the one on the live floor, never a built-in one).
+    pub fn delete_space(&self, id: &str) -> Result<(), DeleteError> {
+        if Space::is_builtin(id) {
+            return Err(DeleteError::BuiltIn);
+        }
+        if space::custom_space(id).is_none() {
+            return Err(DeleteError::Unknown);
+        }
+        if self.space().id == id {
+            return Err(DeleteError::Active);
+        }
+        space::delete_custom(id);
+        if let Some(dir) = self.spaces_dir() {
+            let _ = std::fs::remove_file(dir.join(format!("{id}.json")));
+        }
+        Ok(())
     }
 
     #[cfg(test)]
@@ -337,4 +396,53 @@ pub async fn run_sim_loop(state: Shared) {
             }
         }
     }
+}
+
+/// Load every custom floor plan saved in `dir` into the registry. Unreadable files and plans that no
+/// longer pass the check are skipped with a log line. Returns how many were loaded.
+pub fn load_spaces(dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    files.sort();
+    let mut loaded = 0;
+    for path in files {
+        match load_space_file(&path) {
+            Ok(sp) => {
+                let id = sp.id.clone();
+                match space::load_custom(sp) {
+                    Ok(_) => loaded += 1,
+                    Err(e) => tracing::warn!("skipping {id} in {}: {e}", path.display()),
+                }
+            }
+            Err(e) => tracing::warn!("skipping floor plan file {}: {e}", path.display()),
+        }
+    }
+    loaded
+}
+
+fn load_space_file(path: &Path) -> Result<Space, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let sp: Space = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    if sp.id != stem {
+        return Err(format!("the file is named {stem} but holds plan {}", sp.id));
+    }
+    let c = sim::check_space(&sp);
+    if !c.ok {
+        return Err(format!("it no longer passes the check: {}", c.errors.join(" ")));
+    }
+    Ok(sp)
+}
+
+/// Write `<dir>/<id>.json` through a temporary file so a crash never leaves half a plan.
+fn write_space_file(dir: &Path, sp: &Space) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot save the floor plan: {e}"))?;
+    let text = serde_json::to_string_pretty(sp).map_err(|e| e.to_string())?;
+    let tmp = dir.join(format!("{}.json.tmp", sp.id));
+    std::fs::write(&tmp, text).map_err(|e| format!("cannot save the floor plan: {e}"))?;
+    std::fs::rename(&tmp, dir.join(format!("{}.json", sp.id))).map_err(|e| format!("cannot save the floor plan: {e}"))
 }

@@ -1,7 +1,12 @@
 //! Generic floor layout in metres. Origin = inside back-left corner, x → right, y → front.
 //! Serialises to the `Space` shape in `web/src/api/types.ts`.
 
+mod check;
+mod registry;
 mod supermarket;
+
+pub use check::{SpaceCheck, check, is_entry_label, is_exit_label};
+pub use registry::{custom_ids, custom_space, delete_custom, load_custom, save_custom};
 
 use proto::Pt;
 use serde::{Deserialize, Serialize};
@@ -68,7 +73,7 @@ pub struct Zone {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LaneKind {
-    /// A till with a cashier: opened and closed by the floor team.
+    /// A checkout with a cashier: opened and closed by the floor team.
     #[default]
     Staffed,
     /// A self-checkout station: no cashier, always open, slower per customer.
@@ -78,10 +83,22 @@ pub enum LaneKind {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Lane {
     pub id: String,
-    /// Where the customer stands at the till.
+    /// Where the customer stands at the checkout.
     pub pos: Pt,
     #[serde(default)]
     pub kind: LaneKind,
+    /// What people read, e.g. "Checkout 2"; when absent it is numbered by kind in plan order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// One checkout in display order (staffed first, then self-checkouts), with its owner-facing label.
+#[derive(Clone, Debug)]
+pub struct Checkout {
+    pub id: String,
+    pub label: String,
+    pub kind: LaneKind,
+    pub pos: Pt,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -199,7 +216,33 @@ impl Space {
         })
     }
 
-    /// Staffed tills (lanes a cashier opens) and self-checkouts across all service points.
+    /// Every checkout in display order: staffed ones first, then self-checkouts, each group in plan
+    /// order. Unlabelled lanes are numbered "Checkout 1…" and "Self-checkout 1…".
+    pub fn checkouts(&self) -> Vec<Checkout> {
+        let all: Vec<&Lane> = self.service_points.iter().flat_map(|s| s.lanes.iter()).collect();
+        let mut out = vec![];
+        for kind in [LaneKind::Staffed, LaneKind::SelfCheckout] {
+            let word = match kind {
+                LaneKind::Staffed => "Checkout",
+                LaneKind::SelfCheckout => "Self-checkout",
+            };
+            for (k, l) in all.iter().filter(|l| l.kind == kind).enumerate() {
+                out.push(Checkout {
+                    id: l.id.clone(),
+                    label: l
+                        .label
+                        .clone()
+                        .filter(|t| !t.trim().is_empty())
+                        .unwrap_or_else(|| format!("{word} {}", k + 1)),
+                    kind,
+                    pos: l.pos,
+                });
+            }
+        }
+        out
+    }
+
+    /// Staffed checkouts (lanes a cashier opens) and self-checkouts across all service points.
     pub fn till_counts(&self) -> (usize, usize) {
         let all = self.service_points.iter().flat_map(|s| s.lanes.iter());
         let (mut staffed, mut selfs) = (0, 0);
@@ -215,13 +258,18 @@ impl Space {
     /// Ids of the built-in sites; the first is the default.
     pub const SITE_IDS: [&'static str; 2] = ["demo-concourse", "mall-supermarket"];
 
-    /// A built-in site by id.
+    /// A site by id: a built-in one, or a custom floor plan from the registry.
     pub fn by_id(id: &str) -> Option<Space> {
         match id {
             "demo-concourse" => Some(Space::demo_concourse()),
             "mall-supermarket" => Some(Space::demo_supermarket()),
-            _ => None,
+            _ => custom_space(id),
         }
+    }
+
+    /// Is this one of the built-in templates (not a custom floor plan)?
+    pub fn is_builtin(id: &str) -> bool {
+        Space::SITE_IDS.contains(&id)
     }
 
     /// The organisers' scene: a shop unit on a mall concourse with a checkout near the entrance.
@@ -345,7 +393,7 @@ impl Space {
                 Fixture {
                     id: s("ca2"),
                     kind: FixtureKind::Counter,
-                    label: s("Lane 2"),
+                    label: s("Checkout 2"),
                     poly: rect(7.6, 7.6, 9.4, 8.4),
                 },
                 Fixture {
@@ -363,7 +411,7 @@ impl Space {
                 Fixture {
                     id: s("b2"),
                     kind: FixtureKind::Barrier,
-                    label: s("Stanchions lane 2"),
+                    label: s("Stanchions checkout 2"),
                     poly: rect(8.0, 9.05, 9.0, 9.9),
                 },
             ],
@@ -383,7 +431,7 @@ impl Space {
                 Zone {
                     id: s("checkout_a2"),
                     kind: ZoneKind::Queue,
-                    label: s("Queue · Lane 2"),
+                    label: s("Queue · Checkout 2"),
                     poly: rect(6.4, 8.9, 9.8, 10.45),
                 },
                 Zone {
@@ -407,11 +455,13 @@ impl Space {
                         id: s("A1"),
                         pos: [17.4, 6.9],
                         kind: LaneKind::Staffed,
+                        label: Some(s("Checkout 1")),
                     },
                     Lane {
                         id: s("A2"),
                         pos: [8.5, 8.8],
                         kind: LaneKind::Staffed,
+                        label: Some(s("Checkout 2")),
                     },
                 ],
             }],

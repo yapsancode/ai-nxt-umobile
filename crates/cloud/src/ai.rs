@@ -43,7 +43,7 @@ Be quick and brief: the simulation has already ranked the options (recommended_b
 against the numbers and decide without long deliberation. reason: at most 2 sentences. evidence: exactly 3 \
 short items with rounded numbers. caveats: at most 3 short items. The reader is a shop owner, not an \
 engineer: in title, reason, evidence and caveats use each option's `label`, never its id (write 'Open another \
-till', not open_lane_2), say 'walkway' and 'crowded/blocked' instead of LOS letters, and minutes:seconds for waits.";
+checkout', not open_lane_2), say 'walkway' and 'crowded/blocked' instead of LOS letters, and minutes:seconds for waits.";
 
 // ---------------------------------------------------------------- context
 

@@ -10,7 +10,7 @@ use proto::{
     Alert, AlertLevel, Forecast, Grade, Los, Person, PersonKind, PersonState, Pt, RecordStatus, WhatIfId, ZoneRecord,
 };
 use serde::{Deserialize, Serialize};
-use space::{LaneKind, Space, area, bbox, contains};
+use space::{LaneKind, Space, area, contains};
 use std::collections::{HashMap, VecDeque};
 
 pub const DT: f64 = 0.1;
@@ -38,11 +38,20 @@ pub struct Controls {
     pub service_s: f64,
     pub walk_speed: f64,
     pub lane2: bool,
-    /// Staffed tills the supervisor wants open (1 to the site's staffed tills); `lane2` mirrors `tills >= 2`.
+    /// Staffed checkouts the supervisor wants open (1 to the site's staffed checkouts); `lane2` mirrors
+    /// `tills >= 2`. It is the count of `staffed_open`; changing only the count opens the lowest-numbered
+    /// closed checkouts (or closes the highest-numbered open ones).
     pub tills: u32,
+    /// Which staffed checkouts are open, in staffed order. Empty = the first `tills` of them.
+    #[serde(default)]
+    pub staffed_open: Vec<bool>,
+    /// Seconds per customer at each checkout (staffed first, then self-checkouts); `None` = the
+    /// default for its kind (`service_s`, times the self-checkout factor).
+    #[serde(default)]
+    pub service_each: Vec<Option<f64>>,
     pub barrier: Barrier,
     pub reroute: bool,
-    /// One shared snake line feeding every open staffed till (sites that offer it).
+    /// One shared snake line feeding every open staffed checkout (sites that offer it).
     pub single_line: bool,
     pub link: Link,
     pub speed: f64,
@@ -59,6 +68,8 @@ impl Default for Controls {
             walk_speed: 1.3,
             lane2: false,
             tills: 1,
+            staffed_open: vec![],
+            service_each: vec![],
             barrier: Barrier::Straight,
             reroute: false,
             single_line: false,
@@ -145,19 +156,65 @@ pub struct Heat {
     pub values: Vec<f64>,
 }
 
-/// One till as the dashboard shows it.
+/// One checkout as the dashboard shows it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LaneInfo {
     pub id: String,
+    /// "Checkout 2", "Self-checkout 1".
+    pub label: String,
     pub kind: LaneKind,
     /// Staffed and wanted open (self-checkouts are always open).
     pub open: bool,
     /// Open and not on a break.
     pub serving: bool,
-    /// A customer is at the till right now.
+    /// A customer is at the checkout right now.
     pub busy: bool,
-    /// People in the line this till draws from (self-checkouts share one line).
+    /// People in the line this checkout draws from (self-checkouts share one line).
     pub queue: u32,
+    /// Average seconds per customer here.
+    pub service_s: f64,
+}
+
+/// One checkout as the owner controls it (contract `CheckoutState`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CheckoutState {
+    pub id: String,
+    pub label: String,
+    pub kind: LaneKind,
+    /// Wanted open; self-checkouts are always open.
+    pub open: bool,
+    pub service_s: f64,
+}
+
+/// A change to one checkout by id (contract `CheckoutPatch`): fields left out stay as they are.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CheckoutPatch {
+    pub id: String,
+    #[serde(default)]
+    pub open: Option<bool>,
+    #[serde(default)]
+    pub service_s: Option<f64>,
+}
+
+/// How the line is laid out (contract `LineMode`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineMode {
+    Normal,
+    Folded,
+    IntoAisle,
+    Shared,
+}
+
+impl LineMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            LineMode::Normal => "normal line",
+            LineMode::Folded => "fold the line",
+            LineMode::IntoAisle => "send the line into the aisle",
+            LineMode::Shared => "one shared line",
+        }
+    }
 }
 
 /// Everything in the dashboard `Frame` that comes from the floor itself.
@@ -291,6 +348,8 @@ pub struct Sim {
     alert: Alert,
     forecast: Forecast,
     last_eval: f64,
+    /// How long a stationary group stands once it has arrived (s).
+    group_hold_s: f64,
     // outputs
     trend: VecDeque<TrendPoint>,
     last_trend: f64,
@@ -349,7 +408,12 @@ impl Sim {
         controls.tills = controls.tills.clamp(1, max);
         controls.lane2 = controls.tills >= 2;
         controls.single_line &= layout.single_line;
-        let (px0, _, px1, _) = bbox(&layout.passage);
+        if controls.staffed_open.len() != layout.n_staffed {
+            controls.staffed_open = (0..layout.n_staffed).map(|i| (i as u32) < controls.tills).collect();
+        }
+        Sim::normalise_open(&mut controls);
+        controls.service_each.resize(layout.kinds.len(), None);
+        let (px0, px1) = layout.passage_along();
         let win_x: Vec<f64> = {
             let mut v = vec![];
             let mut x = px0;
@@ -364,7 +428,7 @@ impl Sim {
         let tills = (0..layout.lanes.len())
             .map(|i| {
                 let selfs = layout.kinds[i] == LaneKind::SelfCheckout;
-                let on = selfs || (i as u32) < controls.tills;
+                let on = selfs || controls.staffed_open.get(i).copied().unwrap_or(false);
                 Till {
                     kind: layout.kinds[i],
                     line: if selfs {
@@ -447,6 +511,7 @@ impl Sim {
                 passage_los_in_3min: Los::A,
             },
             last_eval: -1.0,
+            group_hold_s: 75.0,
             trend: VecDeque::new(),
             last_trend: -10.0,
             heat_enabled: true,
@@ -457,7 +522,7 @@ impl Sim {
             history: vec![],
             checks: vec![],
         };
-        // the cashiers of the tills that start open stand at their tills
+        // the cashiers of the checkouts that start open stand at their checkouts
         for i in 0..sim.layout.n_staffed {
             if sim.tills[i].open {
                 let post = sim.layout.staff_posts[i];
@@ -485,18 +550,72 @@ impl Sim {
         &self.controls
     }
 
+    /// Keep the open set and its count in step: at least one staffed checkout open, `tills` = how many.
+    fn normalise_open(c: &mut Controls) {
+        if !c.staffed_open.is_empty() && !c.staffed_open.iter().any(|&o| o) {
+            c.staffed_open[0] = true;
+        }
+        let n = c.staffed_open.iter().filter(|&&o| o).count() as u32;
+        if !c.staffed_open.is_empty() {
+            c.tills = n;
+        }
+        c.lane2 = c.tills >= 2;
+    }
+
+    /// Open the lowest-numbered closed checkouts, or close the highest-numbered open ones, until `want`
+    /// are open (1 to all of them).
+    fn with_open_count(mut mask: Vec<bool>, want: u32) -> Vec<bool> {
+        let want = (want as usize).clamp(1, mask.len().max(1));
+        let mut open = mask.iter().filter(|&&o| o).count();
+        while open < want {
+            match mask.iter().position(|&o| !o) {
+                Some(i) => mask[i] = true,
+                None => break,
+            }
+            open += 1;
+        }
+        while open > want {
+            match mask.iter().rposition(|&o| o) {
+                Some(i) => mask[i] = false,
+                None => break,
+            }
+            open -= 1;
+        }
+        mask
+    }
+
     pub fn set_controls(&mut self, c: Controls) {
+        self.apply_controls(c, true);
+    }
+
+    /// `set_controls` that keeps the clock of the next arrivals unless the arrival rates changed, so a
+    /// future with a change and a future without it see the same customers arrive (plan panel mode).
+    pub fn set_controls_keep_arrivals(&mut self, c: Controls) {
+        self.apply_controls(c, false);
+    }
+
+    fn apply_controls(&mut self, c: Controls, resched: bool) {
         let old = self.controls.clone();
         let mut c = c;
-        // `tills` is the authority; `lane2` (the older wire field) mirrors it
-        if c.tills != old.tills {
-            c.lane2 = c.tills >= 2;
-        } else if c.lane2 != old.lane2 {
-            c.tills = if c.lane2 { old.tills.max(2) } else { 1 };
+        let n = self.layout.n_staffed;
+        // Which staffed checkouts are open: an explicit set wins; otherwise the count (`tills`, or the
+        // older `lane2` switch) opens or closes checkouts from the lowest numbers.
+        if c.staffed_open.len() != n || c.staffed_open == old.staffed_open {
+            let want = if c.tills != old.tills {
+                c.tills
+            } else if c.lane2 != old.lane2 {
+                if c.lane2 { old.tills.max(2) } else { 1 }
+            } else {
+                old.tills
+            };
+            c.staffed_open = Sim::with_open_count(old.staffed_open.clone(), want);
         }
-        c.tills = c.tills.clamp(1, self.layout.n_staffed.max(1) as u32);
-        c.lane2 = c.tills >= 2;
+        Sim::normalise_open(&mut c);
         c.single_line &= self.layout.single_line;
+        c.service_each.resize(self.layout.kinds.len(), None);
+        for v in c.service_each.iter_mut() {
+            *v = v.filter(|x| x.is_finite()).map(|x| x.clamp(1.0, 900.0));
+        }
         if (c.checkout_per_min - old.checkout_per_min).abs() > 1e-9 {
             self.log(
                 "scenario",
@@ -512,6 +631,13 @@ impl Sim {
                 format!("Service time set to {:.0} s per customer", c.service_s),
             );
         }
+        for (i, (new, was)) in c.service_each.iter().zip(&old.service_each).enumerate() {
+            if new != was
+                && let (Some(label), Some(v)) = (self.layout.lane_labels.get(i), new)
+            {
+                self.log("scenario", format!("{label} set to {v:.0} s per customer"));
+            }
+        }
         if c.link != old.link {
             let text = match c.link {
                 Link::FiveG => "Link: 5G slice (simulated), ~20 ms",
@@ -519,7 +645,9 @@ impl Sim {
             };
             self.log("link", text.to_string());
         }
-        let tills_changed = c.tills != old.tills;
+        let rates_changed = (c.checkout_per_min - old.checkout_per_min).abs() > 1e-9
+            || (c.passers_per_min - old.passers_per_min).abs() > 1e-9;
+        let open_changed = c.staffed_open != old.staffed_open;
         let layout_changed = c.barrier != old.barrier || c.reroute != old.reroute || c.single_line != old.single_line;
         let reseed = c.seed != old.seed;
         self.controls = c;
@@ -529,18 +657,21 @@ impl Sim {
         if self.controls.single_line != old.single_line {
             self.regroup_lines();
         }
-        if tills_changed {
-            for i in 0..self.layout.n_staffed {
-                let on = (i as u32) < self.controls.tills;
-                if self.tills[i].wanted != on {
-                    self.want_lane(i, on);
+        if open_changed {
+            // open first, so there is always an anchor checkout for people to line up at
+            for pass in [true, false] {
+                for i in 0..self.layout.n_staffed {
+                    let on = self.controls.staffed_open.get(i).copied().unwrap_or(false);
+                    if on == pass && self.tills[i].wanted != on {
+                        self.want_lane(i, on);
+                    }
                 }
             }
         }
         if layout_changed {
             self.rebuild_slots();
             let what = match (self.controls.single_line, self.controls.barrier, self.controls.reroute) {
-                (true, _, _) => "Line merged into one shared line for all tills",
+                (true, _, _) => "Line merged into one shared line for all checkouts",
                 (false, Barrier::Folded, true) => "Line folded into the barriers and redirected into the store",
                 (false, Barrier::Folded, false) => "Line folded into the barriers",
                 (false, Barrier::Straight, true) => "Line redirected into the store aisle",
@@ -551,7 +682,9 @@ impl Sim {
                 self.schedule_checks(what);
             }
         }
-        self.schedule_arrivals();
+        if resched || rates_changed {
+            self.schedule_arrivals();
+        }
     }
 
     fn rebuild_slots(&mut self) {
@@ -609,6 +742,7 @@ impl Sim {
             c.tills = c.tills.max(spec.tills);
         }
         c.lane2 = c.tills >= 2;
+        c.staffed_open.clear(); // the preset's count decides which checkouts are open
         self.log("scenario", format!("Preset {}", spec.name));
         self.set_controls(c);
     }
@@ -622,24 +756,7 @@ impl Sim {
                 self.schedule_arrivals();
             }
             ScenarioEvent::StationaryGroup => {
-                let spot = self.layout.group_spot;
-                let (a, b) = self.layout.west;
-                for k in 0..4 {
-                    let start = [a[0] + 0.3 * k as f64, a[1] + (b[1] - a[1]) * self.rng.f64()];
-                    let off = [
-                        spot[0] + [0.0, 0.55, 0.1, 0.6][k],
-                        spot[1] + [0.0, 0.1, 0.55, 0.6][k] - 0.3,
-                    ];
-                    self.spawn(
-                        start,
-                        PersonKind::Group,
-                        Goal::Group {
-                            spot: off,
-                            until: f64::INFINITY,
-                        },
-                        1.1,
-                    );
-                }
+                self.group_in_walkway(4, 75.0);
                 self.log("scenario", "Event: a group of 4 stops in the passage".into());
             }
             ScenarioEvent::CameraDrop => {
@@ -656,14 +773,47 @@ impl Sim {
                     self.tills[i].break_until = self.t + 120.0;
                     self.log(
                         "scenario",
-                        format!(
-                            "Event: cashier on {} {} takes a 2 min break",
-                            self.layout.till_word,
-                            i + 1
-                        ),
+                        format!("Event: cashier on {} takes a 2 min break", self.layout.lane_label(i)),
                     );
                 }
             }
+        }
+    }
+
+    /// `n` people (up to 6) walk in at the west end of the walkway and stand there for `hold_s`
+    /// seconds from the moment they arrive.
+    pub fn group_in_walkway(&mut self, n: usize, hold_s: f64) {
+        self.group_hold_s = hold_s;
+        let spot = self.layout.group_spot;
+        let (a, b) = self.layout.west;
+        for k in 0..n.min(6) {
+            let u = self.rng.f64();
+            let start = [a[0] + 0.3 * k as f64 + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
+            let off = [
+                spot[0] + [0.0, 0.55, 0.1, 0.6, 0.3, 0.85][k],
+                spot[1] + [0.0, 0.1, 0.55, 0.6, 0.3, 0.3][k] - 0.3,
+            ];
+            self.spawn(
+                start,
+                PersonKind::Group,
+                Goal::Group {
+                    spot: off,
+                    until: f64::INFINITY,
+                },
+                1.1,
+            );
+        }
+    }
+
+    /// The first staffed checkout that is open goes on a break for `secs` seconds (a cashier break).
+    pub fn break_first_open(&mut self, secs: f64) {
+        if let Some(i) = (0..self.layout.n_staffed).find(|&i| self.tills[i].open) {
+            self.tills[i].break_until = self.t + secs;
+            let label = self.layout.lane_label(i);
+            self.log(
+                "scenario",
+                format!("Event: cashier on {label} takes a {:.0} min break", secs / 60.0),
+            );
         }
     }
 
@@ -675,15 +825,30 @@ impl Sim {
 
     /// Apply an intervention as the floor team would (used by dispatch and the what-if engine).
     pub fn apply_action(&mut self, a: WhatIfId) {
+        if let Some(c) = self.action_controls(a) {
+            self.set_controls(c);
+        }
+    }
+
+    /// `apply_action` that keeps the clock of the next arrivals, so the response is compared against
+    /// exactly the same customers as the other futures (plan panel mode). Re-drawing arrivals at
+    /// near-full load swings a 15-minute result by minutes on luck alone.
+    pub fn apply_action_keep_arrivals(&mut self, a: WhatIfId) {
+        if let Some(c) = self.action_controls(a) {
+            self.set_controls_keep_arrivals(c);
+        }
+    }
+
+    fn action_controls(&self, a: WhatIfId) -> Option<Controls> {
         let mut c = self.controls.clone();
         match a {
-            WhatIfId::DoNothing => return,
+            WhatIfId::DoNothing => return None,
             WhatIfId::OpenLane2 => c.tills = (c.tills + 1).min(self.layout.n_staffed.max(1) as u32),
             WhatIfId::FoldLine => c.barrier = Barrier::Folded,
             WhatIfId::Reroute => c.reroute = true,
             WhatIfId::SingleLine => c.single_line = self.layout.single_line,
         }
-        self.set_controls(c);
+        Some(c)
     }
 
     pub fn take_history(&mut self) -> Vec<HistoryEvent> {
@@ -712,7 +877,7 @@ impl Sim {
         self.busy_s
     }
 
-    /// Staffed tills open and serving (self-checkouts are always open and not counted here).
+    /// Staffed checkouts open and serving (self-checkouts are always open and not counted here).
     pub fn lanes_open(&self) -> u32 {
         self.tills
             .iter()
@@ -720,7 +885,7 @@ impl Sim {
             .count() as u32
     }
 
-    /// Staffed tills this site has (the most a plan can staff).
+    /// Staffed checkouts this site has (the most a plan can staff).
     pub fn max_tills(&self) -> u32 {
         self.layout.n_staffed.max(1) as u32
     }
@@ -787,14 +952,19 @@ impl Sim {
             .collect()
     }
 
-    /// Staff a till immediately (a plan that starts with several tills open).
+    /// Staff a checkout immediately (a plan that starts with several checkouts open).
     pub fn open_lane_now(&mut self, i: usize) {
         if i >= self.layout.n_staffed || self.tills[i].open {
             return;
         }
         let mut c = self.controls.clone();
-        c.tills = c.tills.max(i as u32 + 1);
-        c.lane2 = c.tills >= 2;
+        if c.staffed_open.len() == self.layout.n_staffed {
+            c.staffed_open[i] = true;
+            Sim::normalise_open(&mut c);
+        } else {
+            c.tills = c.tills.max(i as u32 + 1);
+            c.lane2 = c.tills >= 2;
+        }
         self.controls = c;
         let post = self.layout.staff_posts[i];
         if self.tills[i].staff.is_none() {
@@ -913,11 +1083,13 @@ impl Sim {
             .enumerate()
             .map(|(i, t)| LaneInfo {
                 id: self.layout.lane_ids[i].clone(),
+                label: self.layout.lane_label(i),
                 kind: t.kind,
                 open: t.open,
                 serving: self.till_serving(t),
                 busy: t.busy.is_some(),
                 queue: self.lines[t.line].len() as u32,
+                service_s: (self.till_service_s(i) * 10.0).round() / 10.0,
             })
             .collect();
         Snapshot {
@@ -994,6 +1166,8 @@ impl Sim {
     }
 
     fn spawn(&mut self, pos: Pt, kind: PersonKind, goal: Goal, speed_factor: f64) -> u32 {
+        // plans drawn in the editor: nobody appears inside a fixture (they could never get out)
+        let pos = if self.layout.robust { self.standable(pos) } else { pos };
         let id = self.next_id;
         self.next_id += 1;
         let v0 = (self.rng.normal(self.controls.walk_speed, 0.12) * speed_factor).clamp(0.6, 1.9);
@@ -1009,7 +1183,7 @@ impl Sim {
             join_t: 0.0,
             arrived: false,
             service_end: 0.0,
-            prev_x: pos[0],
+            prev_x: pos[self.layout.passage_axis],
         });
         id
     }
@@ -1084,6 +1258,24 @@ impl Sim {
         }
     }
 
+    /// The nearest place to `p` where a person can stand (itself when it is free).
+    fn standable(&self, p: Pt) -> Pt {
+        if self.nav.grid.free_at(Mode::Queue, p) {
+            return p;
+        }
+        for k in 1..=24 {
+            let r = 0.25 * k as f64;
+            for step in 0..16 {
+                let ang = step as f64 * std::f64::consts::TAU / 16.0;
+                let cand = [p[0] + r * ang.cos(), p[1] + r * ang.sin()];
+                if self.nav.grid.free_at(Mode::Queue, cand) {
+                    return cand;
+                }
+            }
+        }
+        p
+    }
+
     fn random_on(&mut self, seg: (Pt, Pt)) -> Pt {
         let u = self.rng.f64();
         [
@@ -1094,7 +1286,12 @@ impl Sim {
 
     fn entrance_spawn(&mut self) -> Pt {
         let e = self.layout.entrance;
-        [e[0] + self.rng.range(-1.0, 1.0), e[1]]
+        let j = self.rng.range(-1.0, 1.0);
+        if self.layout.entrance_axis == 0 {
+            [e[0] + j, e[1]]
+        } else {
+            [e[0], e[1] + j]
+        }
     }
 
     fn spawn_arrivals(&mut self) {
@@ -1190,20 +1387,42 @@ impl Sim {
     fn capacity_per_min(&self) -> f64 {
         self.tills
             .iter()
-            .filter(|t| self.till_serving(t))
-            .map(|t| 60.0 / self.service_mean(t.kind).max(1.0))
+            .enumerate()
+            .filter(|(_, t)| self.till_serving(t))
+            .map(|(i, _)| 60.0 / self.till_service_s(i).max(1.0))
             .sum()
     }
 
-    /// What the open tills could serve per minute if nobody were on a break: the staffed tills open
+    /// What the open checkouts could serve per minute if nobody were on a break: the staffed ones open
     /// (at least one) plus the self-checkouts.
     pub fn nominal_capacity_per_min(&self) -> f64 {
-        let staffed = self.lanes_open().max(1) as f64 * 60.0 / self.controls.service_s.max(1.0);
-        let selfs = self.layout.kinds.len() - self.layout.n_staffed;
-        staffed + selfs as f64 * 60.0 / self.service_mean(LaneKind::SelfCheckout).max(1.0)
+        let open: Vec<usize> = (0..self.layout.n_staffed)
+            .filter(|&i| self.till_serving(&self.tills[i]))
+            .collect();
+        let staffed: f64 = if open.is_empty() {
+            60.0 / self.till_service_s(0).max(1.0)
+        } else {
+            open.iter().map(|&i| 60.0 / self.till_service_s(i).max(1.0)).sum()
+        };
+        let selfs: f64 = (self.layout.n_staffed..self.layout.kinds.len())
+            .map(|i| 60.0 / self.till_service_s(i).max(1.0))
+            .sum();
+        staffed + selfs
     }
 
-    /// Mean service time of a till kind (s): self-checkouts are slower per customer.
+    /// What the checkouts the supervisor wants open could serve per minute once their cashiers are at
+    /// them (the self-checkouts always count). `nominal_capacity_per_min` counts only those serving now.
+    pub fn planned_capacity_per_min(&self) -> f64 {
+        (0..self.layout.kinds.len())
+            .filter(|&i| {
+                self.layout.kinds[i] == LaneKind::SelfCheckout
+                    || self.controls.staffed_open.get(i).copied().unwrap_or(i == 0)
+            })
+            .map(|i| 60.0 / self.till_service_s(i).max(1.0))
+            .sum()
+    }
+
+    /// Mean service time of a checkout kind (s): self-checkouts are slower per customer.
     fn service_mean(&self, kind: LaneKind) -> f64 {
         match kind {
             LaneKind::Staffed => self.controls.service_s,
@@ -1211,40 +1430,150 @@ impl Sim {
         }
     }
 
+    /// Average seconds per customer at checkout `i` (its own setting, else the default for its kind).
+    pub fn till_service_s(&self, i: usize) -> f64 {
+        let own = self.controls.service_each.get(i).copied().flatten();
+        own.unwrap_or_else(|| self.service_mean(self.layout.kinds.get(i).copied().unwrap_or(LaneKind::Staffed)))
+    }
+
+    /// Every checkout as the owner controls it: staffed first, then self-checkouts.
+    pub fn checkout_states(&self) -> Vec<CheckoutState> {
+        (0..self.layout.kinds.len())
+            .map(|i| CheckoutState {
+                id: self.layout.lane_ids[i].clone(),
+                label: self.layout.lane_label(i),
+                kind: self.layout.kinds[i],
+                open: self.layout.kinds[i] == LaneKind::SelfCheckout
+                    || self.controls.staffed_open.get(i).copied().unwrap_or(i == 0),
+                service_s: (self.till_service_s(i) * 10.0).round() / 10.0,
+            })
+            .collect()
+    }
+
+    /// The line layout the controls describe.
+    pub fn line_mode(&self) -> LineMode {
+        let c = &self.controls;
+        if c.single_line {
+            LineMode::Shared
+        } else if c.barrier == Barrier::Folded {
+            LineMode::Folded
+        } else if c.reroute {
+            LineMode::IntoAisle
+        } else {
+            LineMode::Normal
+        }
+    }
+
+    /// Does this site offer one shared line?
+    pub fn offers_shared_line(&self) -> bool {
+        self.layout.single_line
+    }
+
+    /// The controls after changing some checkouts by id (open/close, seconds per customer). Nothing is
+    /// applied; the error is a plain sentence for the owner.
+    pub fn controls_with_patches(&self, patches: &[CheckoutPatch]) -> Result<Controls, String> {
+        self.apply_patches(self.controls.clone(), patches)
+    }
+
+    /// `controls_with_patches` on a given set of controls (a request in the middle of being merged).
+    pub fn apply_patches(&self, c: Controls, patches: &[CheckoutPatch]) -> Result<Controls, String> {
+        let mut c = c;
+        let n = self.layout.n_staffed;
+        if c.staffed_open.len() != n {
+            c.staffed_open = Sim::with_open_count(vec![true; n], c.tills);
+        }
+        c.service_each.resize(self.layout.kinds.len(), None);
+        for p in patches {
+            let i = self
+                .layout
+                .lane_ids
+                .iter()
+                .position(|id| *id == p.id)
+                .ok_or_else(|| format!("There is no checkout with id \"{}\" on this floor.", p.id))?;
+            if let Some(v) = p.service_s {
+                if !v.is_finite() || v <= 0.0 {
+                    return Err(format!(
+                        "Seconds per customer for {} must be above 0.",
+                        self.layout.lane_label(i)
+                    ));
+                }
+                c.service_each[i] = Some(v.clamp(1.0, 900.0));
+            }
+            if let Some(open) = p.open
+                && i < n
+            {
+                c.staffed_open[i] = open;
+            }
+        }
+        if !c.staffed_open.iter().any(|&o| o) {
+            return Err("At least one staffed checkout has to stay open.".into());
+        }
+        Sim::normalise_open(&mut c);
+        Ok(c)
+    }
+
+    /// The controls for a line mode (normal = straight, no aisle, no shared line).
+    pub fn controls_with_line(&self, mode: LineMode) -> Result<Controls, String> {
+        self.apply_line(self.controls.clone(), mode)
+    }
+
+    /// `controls_with_line` on a given set of controls.
+    pub fn apply_line(&self, c: Controls, mode: LineMode) -> Result<Controls, String> {
+        let mut c = c;
+        match mode {
+            LineMode::Normal => (c.barrier, c.reroute, c.single_line) = (Barrier::Straight, false, false),
+            LineMode::Folded => (c.barrier, c.reroute, c.single_line) = (Barrier::Folded, false, false),
+            LineMode::IntoAisle => (c.barrier, c.reroute, c.single_line) = (Barrier::Straight, true, false),
+            LineMode::Shared => {
+                if !self.layout.single_line {
+                    return Err(format!(
+                        "One shared line needs 3 or more checkouts with at least 2 staffed; this floor has {} ({} staffed).",
+                        self.layout.kinds.len(),
+                        self.layout.n_staffed
+                    ));
+                }
+                (c.barrier, c.reroute, c.single_line) = (Barrier::Straight, false, true);
+            }
+        }
+        Ok(c)
+    }
+
+    /// The staffed checkout that anchors the lines: the lowest-numbered one wanted open.
+    fn anchor(&self) -> usize {
+        (0..self.layout.n_staffed).find(|&i| self.tills[i].wanted).unwrap_or(0)
+    }
+
     fn want_lane(&mut self, i: usize, on: bool) {
         if i >= self.layout.n_staffed {
             return;
         }
-        let word = self.layout.till_word;
-        let cap = if word == "till" { "Till" } else { "Lane" };
+        let cap = self.layout.lane_label(i);
         self.tills[i].wanted = on;
         if on && !self.tills[i].open && self.tills[i].staff.is_none() {
             let home = self.layout.staff_home;
             let id = self.spawn(home, PersonKind::Staff, Goal::Staff(i), 1.0);
             self.tills[i].staff = Some(id);
-            self.log("dispatch", format!("{cap} {} requested: staff on the way", i + 1));
+            self.log("dispatch", format!("{cap} requested: staff on the way"));
         } else if !on && (self.tills[i].open || self.tills[i].opens_at.is_some() || self.tills[i].staff.is_some()) {
             self.tills[i].open = false;
             self.tills[i].opens_at = None;
-            if i > 0 && !self.controls.single_line {
+            if i != self.anchor() && !self.controls.single_line {
                 // the line merges into the shortest line that stays open
                 let line = self.tills[i].line;
                 let back: Vec<u32> = self.lines[line].drain(..).collect();
                 let dst = self.shortest_open_line().unwrap_or(0);
                 self.lines[dst].extend(back);
             }
-            self.log(
-                "dispatch",
-                format!("{cap} {} closing after the current customer", i + 1),
-            );
+            self.log("dispatch", format!("{cap} closing after the current customer"));
         }
     }
 
-    /// The shortest line among the open staffed tills (ties: the lowest till).
+    /// The shortest line among the open staffed checkouts (ties: the lowest-numbered).
     fn shortest_open_line(&self) -> Option<usize> {
         let mut best: Option<(usize, usize)> = None;
+        let anchor = self.anchor();
         for i in 0..self.layout.n_staffed {
-            if i == 0 || self.tills[i].open {
+            if i == anchor || self.tills[i].open {
                 let line = self.tills[i].line;
                 let len = self.lines[line].len();
                 if best.is_none_or(|(_, l)| len < l) {
@@ -1268,18 +1597,14 @@ impl Sim {
                         } else {
                             self.balance_lines(i)
                         };
-                        let cap = if self.layout.till_word == "till" {
-                            "Till"
-                        } else {
-                            "Lane"
-                        };
+                        let cap = self.layout.lane_label(i);
                         let text = if self.controls.single_line {
-                            format!("{cap} {} open; it draws from the shared line", i + 1)
+                            format!("{cap} open; it draws from the shared line")
                         } else {
-                            format!("{cap} {} open; {moved} people moved from the back of the line", i + 1)
+                            format!("{cap} open; {moved} people moved from the back of the line")
                         };
                         self.log("dispatch", text);
-                        self.schedule_checks(&format!("Open {} {}", self.layout.till_word, i + 1));
+                        self.schedule_checks(&format!("Open {cap}"));
                     }
                 } else if let Some(sid) = self.tills[i].staff {
                     let post = self.layout.staff_posts[i];
@@ -1292,7 +1617,6 @@ impl Sim {
             if !self.tills[i].wanted
                 && !self.tills[i].open
                 && self.tills[i].busy.is_none()
-                && i > 0
                 && let Some(sid) = self.tills[i].staff.take()
                 && let Some(a) = self.agents.iter_mut().find(|a| a.id == sid)
             {
@@ -1351,7 +1675,7 @@ impl Sim {
             self.tills[i].busy = Some(id);
             let t = self.t;
             // the service clock starts when the till calls the customer (walking up is part of it)
-            let mean = self.service_mean(self.tills[i].kind);
+            let mean = self.till_service_s(i);
             let service = self.rng.gamma_int(4, mean).max(2.0);
             self.busy_s += service;
             if let Some(a) = self.agents.iter_mut().find(|a| a.id == id) {
@@ -1382,10 +1706,11 @@ impl Sim {
 
     /// Does a line still have an open till drawing from it?
     fn line_usable(&self, line: usize) -> bool {
+        let anchor = self.anchor();
         self.tills
             .iter()
             .enumerate()
-            .any(|(i, t)| t.line == line && (t.open || i == 0 || t.kind == LaneKind::SelfCheckout))
+            .any(|(i, t)| t.line == line && (t.open || i == anchor || t.kind == LaneKind::SelfCheckout))
     }
 
     /// A shopper is ready to pay: join the line now, or head for the back of it.
@@ -1422,12 +1747,13 @@ impl Sim {
     /// When another till opens, people at the back of the longest lines move to the new one.
     fn balance_lines(&mut self, new: usize) -> usize {
         let nl = self.tills[new].line;
+        let anchor = self.anchor();
         let mut moved = 0;
         loop {
             let mut src: Option<(usize, usize)> = None;
             for j in 0..self.layout.n_staffed {
                 let line = self.tills[j].line;
-                if j == new || line == nl || !(j == 0 || self.tills[j].open) {
+                if j == new || line == nl || !(j == anchor || self.tills[j].open) {
                     continue;
                 }
                 let len = self.lines[line].len();
@@ -1659,10 +1985,12 @@ impl Sim {
         let mut joiners = vec![];
         let mut hops = vec![];
         let mut remove = vec![];
+        let ax = self.layout.passage_axis;
+        let hold = self.group_hold_s;
         for (i, (np, v)) in moves.into_iter().enumerate() {
             let t = self.t;
             let a = &mut self.agents[i];
-            a.prev_x = a.pos[0];
+            a.prev_x = a.pos[ax];
             a.pos = np;
             a.speed = v;
             a.still_s = if v < 0.15 { a.still_s + dt } else { 0.0 };
@@ -1709,7 +2037,7 @@ impl Sim {
                 Goal::Group { spot, until } => {
                     if !a.arrived && dist(a.pos, spot) < 0.35 {
                         a.arrived = true;
-                        a.goal = Goal::Group { spot, until: t + 75.0 };
+                        a.goal = Goal::Group { spot, until: t + hold };
                     } else if a.arrived && t >= until {
                         a.arrived = false;
                         a.goal = Goal::Exit(self.layout.east.0);
@@ -1776,8 +2104,9 @@ impl Sim {
     fn measure(&mut self, dt: f64) {
         let t = self.t;
         let gate = self.layout.gate_x;
+        let ax = self.layout.passage_axis;
         for a in &self.agents {
-            if (a.prev_x - gate) * (a.pos[0] - gate) < 0.0 && self.layout.in_passage(a.pos) {
+            if (a.prev_x - gate) * (a.pos[ax] - gate) < 0.0 && self.layout.in_passage(a.pos) {
                 self.passes.push_back(t);
             }
         }
@@ -1787,14 +2116,13 @@ impl Sim {
             }
         }
         // passage: people per m² in 2 × 2 m windows, smoothed over DENSITY_TAU
-        let (_, py0, _, py1) = self.layout.passage_bbox();
-        let depth = (py1 - py0).max(0.5);
+        let depth = self.layout.passage_across().max(0.5);
         let alpha = (dt / DENSITY_TAU).min(1.0);
         let in_passage: Vec<f64> = self
             .agents
             .iter()
             .filter(|a| self.layout.in_passage(a.pos))
-            .map(|a| a.pos[0])
+            .map(|a| a.pos[ax])
             .collect();
         for (k, x0) in self.win_x.iter().enumerate() {
             let n = in_passage.iter().filter(|&&x| x >= *x0 && x < x0 + 2.0).count();
@@ -1865,8 +2193,7 @@ impl Sim {
             self.passage_grade().density
         };
         // a person adds less density the wider the walkway (calibrated on the 2 m concourse passage)
-        let (_, py0, _, py1) = self.layout.passage_bbox();
-        let width_k = 2.0 / (py1 - py0).max(0.5);
+        let width_k = 2.0 / self.layout.passage_across().max(0.5);
         let d3 = base + (spilled * width_k).min(3.4) / 4.0 + if spilled > 18.0 { 0.5 } else { 0.0 };
         self.forecast = Forecast {
             arrivals_per_min: (lam * 10.0).round() / 10.0,
@@ -1889,7 +2216,7 @@ impl Sim {
         let x = if still.is_empty() {
             0.0
         } else {
-            still.iter().map(|a| a.pos[0]).sum::<f64>() / still.len() as f64
+            still.iter().map(|a| a.pos[self.layout.passage_axis]).sum::<f64>() / still.len() as f64
         };
         (still.len(), dur, x)
     }
@@ -2164,8 +2491,9 @@ impl Sim {
     fn line_capacity(&self) -> usize {
         let mut seen: Vec<usize> = vec![];
         let mut cap = 0;
+        let anchor = self.anchor();
         for i in 0..self.layout.n_staffed {
-            if i == 0 || self.tills[i].open {
+            if i == anchor || self.tills[i].open {
                 let line = self.tills[i].line;
                 if !seen.contains(&line) {
                     seen.push(line);
@@ -2185,7 +2513,7 @@ impl Sim {
         for (i, t) in self.tills.iter().enumerate() {
             let who = t.busy.and_then(|id| self.agents.iter().find(|a| a.id == id));
             out += &format!(
-                "till {} open={} serving={} line={} busy={}\n",
+                "checkout {} open={} serving={} line={} busy={}\n",
                 i + 1,
                 t.open,
                 self.till_serving(t),
