@@ -34,11 +34,16 @@ pub struct Recommendation {
 
 pub const SYSTEM_PROMPT: &str = "You are Flowline's operations advisor for a shared space where a service queue can block a \
 through-passage. HY4 recommends; the supervisor decides, so give one clear recommendation they can accept or reject. \
-Choose exactly one move from: do_nothing, open_lane_2, fold_line, reroute. Ground every claim in the numbers in the \
+Choose exactly one move, using a `move` id from what_if.options in the context. Ground every claim in the numbers in the \
 JSON context you are given; do not invent figures. Passage LOS D or worse counts as blocked. Mention that the passage \
 AND the entrance must be checked after acting. The data is simulated; say so in the caveats. Reply ONLY with a JSON \
 object, no markdown: {\"move\": string, \"title\": string, \"reason\": string, \"evidence\": [string], \
-\"confidence\": number between 0 and 1, \"caveats\": [string]}.";
+\"confidence\": number between 0 and 1, \"caveats\": [string]}. \
+Be quick and brief: the simulation has already ranked the options (recommended_by_simulation); check it \
+against the numbers and decide without long deliberation. reason: at most 2 sentences. evidence: exactly 3 \
+short items with rounded numbers. caveats: at most 3 short items. The reader is a shop owner, not an \
+engineer: in title, reason, evidence and caveats use each option's `label`, never its id (write 'Open another \
+till', not open_lane_2), say 'walkway' and 'crowded/blocked' instead of LOS letters, and minutes:seconds for waits.";
 
 // ---------------------------------------------------------------- context
 
@@ -298,33 +303,137 @@ fn codebuddy_text(stdout: &str) -> String {
     .unwrap_or_else(|| stdout.to_string())
 }
 
-async fn run_codebuddy(cfg: &AiConfig, prompt: &str) -> Result<String, String> {
+/// The CLI needs ~6 s to start and hy4-flash then takes ~20-30 s, so the API timeout (default
+/// 12 s) would always fail. The Now page shows the simulator's pick while this runs.
+const CODEBUDDY_MIN_TIMEOUT_S: u32 = 60;
+
+/// Through the CLI, `hy4` reasons at length (measured 98-150 s, ~9-11k output tokens on the live
+/// context), while `hy4-flash` answers in ~23-27 s with the same pick. So the CLI uses the fast model.
+fn codebuddy_model(cfg: &AiConfig) -> &str {
+    &cfg.fast_model
+}
+
+/// The npm-installed CLI's entry script, so it can be run with `node` directly (Windows only;
+/// elsewhere the `codebuddy` launcher is a real executable script).
+fn npm_cli_script(cmd: &str) -> Option<std::path::PathBuf> {
+    if !cfg!(windows) || cmd != "codebuddy" {
+        return None;
+    }
+    let p = std::path::PathBuf::from(std::env::var_os("APPDATA")?)
+        .join("npm/node_modules/@tencent-ai/codebuddy-code/bin/codebuddy");
+    p.is_file().then_some(p)
+}
+
+/// Fixed CLI flags: one answer, no tools (the data is all in the prompt), no project settings,
+/// memory or MCP servers loaded, nothing saved. Our own system prompt replaces the coding-agent one.
+fn codebuddy_args(model: &str, system_prompt_file: &str) -> Vec<String> {
+    [
+        "-p",
+        "Recommend one move using the Flowline data on stdin.",
+        "--output-format",
+        "json",
+        "--model",
+        model,
+        "--tools=",
+        "--max-turns",
+        "1",
+        "--no-session-persistence",
+        "--strict-mcp-config",
+        "--setting-sources=",
+        "--effort",
+        "low",
+        "--system-prompt-file",
+        system_prompt_file,
+    ]
+    .map(str::to_string)
+    .to_vec()
+}
+
+/// Headless CodeBuddy (a.k.a. WorkBuddy Code) CLI call. Uses the account the CLI is logged into,
+/// so no API key is needed. The context goes in on stdin, never on the command line: on Windows
+/// the npm shim is a `.cmd` file run through cmd.exe, which can't safely carry quotes or newlines.
+async fn run_codebuddy(cfg: &AiConfig, system_prompt: &str, context: &str) -> Result<String, String> {
+    use std::fs::File;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use tokio::process::Command;
-    let spawn = |cmd: &str| {
-        Command::new(cmd)
-            .args(["-p", prompt, "--output-format", "json"])
-            .kill_on_drop(true)
-            .stdin(std::process::Stdio::null())
-            .output()
-    };
-    // On Windows the npm shim is `codebuddy.cmd`, which `Command` only finds with the extension.
-    let fut = async {
-        match spawn(&cfg.codebuddy_cmd).await {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && cfg!(windows) => {
-                spawn(&format!("{}.cmd", cfg.codebuddy_cmd)).await
-            }
-            other => other,
+    static CALL: AtomicU64 = AtomicU64::new(0);
+
+    // Run outside the repo so the CLI picks up no project instructions or memory.
+    let dir = std::env::temp_dir().join("flowline-codebuddy");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("CodeBuddy work dir: {e}"))?;
+    let io = |e: std::io::Error| format!("CodeBuddy files: {e}");
+    let prompt_file = dir.join("system-prompt.txt");
+    std::fs::write(&prompt_file, system_prompt).map_err(io)?;
+    let args = codebuddy_args(codebuddy_model(cfg), &prompt_file.to_string_lossy());
+
+    // stdin/stdout/stderr are files, not pipes. The CLI starts a background daemon that can
+    // inherit a pipe and hold it open, so reading a pipe to EOF would hang until the timeout.
+    // With files we only wait for the process to exit, then read what it wrote.
+    let n = CALL.fetch_add(1, Ordering::Relaxed);
+    let tag = format!("{}-{n}", std::process::id());
+    let (ctx_path, out_path, err_path) = (
+        dir.join(format!("in-{tag}.txt")),
+        dir.join(format!("out-{tag}.json")),
+        dir.join(format!("err-{tag}.txt")),
+    );
+    std::fs::write(&ctx_path, context).map_err(io)?;
+    let cleanup = || {
+        for p in [&ctx_path, &out_path, &err_path] {
+            let _ = std::fs::remove_file(p);
         }
     };
-    let out = tokio::time::timeout(Duration::from_secs(cfg.timeout_s as u64), fut)
-        .await
-        .map_err(|_| format!("Timed out after {} s", cfg.timeout_s))?
-        .map_err(|e| format!("Could not run `{}`: {e}", cfg.codebuddy_cmd))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        return Err(truncate(&format!("CodeBuddy exited with {}: {err}", out.status), 200));
+
+    let spawn_with = |cmd: &str, args: &[String]| -> std::io::Result<tokio::process::Child> {
+        Command::new(cmd)
+            .args(args)
+            .current_dir(&dir)
+            .kill_on_drop(true)
+            .stdin(File::open(&ctx_path)?)
+            .stdout(File::create(&out_path)?)
+            .stderr(File::create(&err_path)?)
+            .spawn()
+    };
+    // Prefer `node <cli script>`: with the npm `.cmd` shim, a timeout kills cmd.exe and leaves
+    // the real node process running. Fall back to the command itself (or `<cmd>.cmd`).
+    let child = match npm_cli_script(&cfg.codebuddy_cmd) {
+        Some(script) => {
+            let mut full = vec![script.to_string_lossy().into_owned()];
+            full.extend(args.iter().cloned());
+            spawn_with("node", &full)
+        }
+        None => match spawn_with(&cfg.codebuddy_cmd, &args) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && cfg!(windows) => {
+                spawn_with(&format!("{}.cmd", cfg.codebuddy_cmd), &args)
+            }
+            other => other,
+        },
+    };
+    let mut child = match child {
+        Ok(c) => c,
+        Err(e) => {
+            cleanup();
+            return Err(format!("Could not run `{}`: {e}", cfg.codebuddy_cmd));
+        }
+    };
+    let limit = cfg.timeout_s.max(CODEBUDDY_MIN_TIMEOUT_S);
+    let status = tokio::time::timeout(Duration::from_secs(limit as u64), child.wait()).await;
+    let stdout = std::fs::read(&out_path).unwrap_or_default();
+    let stderr = std::fs::read(&err_path).unwrap_or_default();
+    let status = match status {
+        Err(_) => {
+            let _ = child.kill().await;
+            cleanup();
+            return Err(format!("CodeBuddy timed out after {limit} s"));
+        }
+        Ok(s) => s,
+    };
+    cleanup();
+    let status = status.map_err(|e| format!("CodeBuddy failed: {e}"))?;
+    if !status.success() {
+        let err = String::from_utf8_lossy(&stderr);
+        return Err(truncate(&format!("CodeBuddy exited with {status}: {err}"), 200));
     }
-    Ok(codebuddy_text(&String::from_utf8_lossy(&out.stdout)))
+    Ok(codebuddy_text(&String::from_utf8_lossy(&stdout)))
 }
 
 // ---------------------------------------------------------------- fallback
@@ -430,8 +539,8 @@ pub async fn recommend(client: &reqwest::Client, cfg: &AiConfig, snap: &Snapshot
             }
         }
         Engine::Codebuddy => {
-            let prompt = format!("{SYSTEM_PROMPT}\n\nCurrent state and what-if results:\n{context}");
-            match run_codebuddy(cfg, &prompt).await {
+            let data = format!("Current state and what-if results:\n{context}\n");
+            match run_codebuddy(cfg, SYSTEM_PROMPT, &data).await {
                 Ok(text) => parse_recommendation(&text).map(|p| (p, Source::Codebuddy)),
                 Err(e) => Err(e),
             }
@@ -446,8 +555,11 @@ pub async fn recommend(client: &reqwest::Client, cfg: &AiConfig, snap: &Snapshot
             evidence: p.evidence,
             confidence: p.confidence,
             caveats: p.caveats,
+            model: Some(match source {
+                Source::Codebuddy => codebuddy_model(cfg).to_string(),
+                _ => cfg.deep_model.clone(),
+            }),
             source,
-            model: Some(cfg.deep_model.clone()),
             latency_ms,
             error: None,
         },
@@ -517,6 +629,19 @@ mod tests {
         assert_eq!(p.caveats, vec!["sim"]);
         assert!(parse_recommendation(r#"{"move":"teleport","reason":"x"}"#).is_err());
         assert!(parse_recommendation(r#"{"move":"reroute"}"#).is_err());
+    }
+
+    #[test]
+    fn codebuddy_args_are_headless_toolless_and_pick_the_model() {
+        let a = codebuddy_args("hy4", "C:/tmp/sp.txt");
+        let has = |pair: [&str; 2]| a.windows(2).any(|w| w[0] == pair[0] && w[1] == pair[1]);
+        assert!(has(["--model", "hy4"]));
+        assert!(has(["--output-format", "json"]));
+        assert!(has(["--system-prompt-file", "C:/tmp/sp.txt"]));
+        assert!(has(["--max-turns", "1"]));
+        assert!(a.iter().any(|x| x == "--tools="), "no tools: all data is in the prompt");
+        // Nothing user-controlled reaches the command line (cmd.exe shim on Windows).
+        assert!(a.iter().all(|x| !x.contains('\n') && !x.contains('"')));
     }
 
     #[test]

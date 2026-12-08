@@ -30,7 +30,7 @@ If code and these docs disagree, ask; don't silently change the plan.
 - **Web**: React + TypeScript + Vite in `web/`; three.js **r187** (WebGPURenderer + TSL), @react-three/fiber **v10 beta** (fallback v9), drei. Pin exact versions.
 - **AI**: Tencent **HY4** via TokenHub (OpenAI-compatible, `https://tokenhub.tencentmaas.com/v1`).
   - `hy4-flash`: direct HTTP from Rust for fast text (alert sentence, staff message).
-  - `hy4`: recommendation card via **CodeBuddy CLI headless** (`codebuddy -p -y --output-format json --mcp-config flowline.json --strict-mcp-config --model hy4`) calling Flowline's read-only MCP tools. Always keep the direct-API path as a fallback.
+  - Recommendation card via **CodeBuddy CLI headless**, no API key (uses the CLI's logged-in account): `codebuddy -p … --output-format json --model hy4-flash --tools= --max-turns 1`, data on stdin. `hy4-flash`, not `hy4`: through the CLI `hy4` took 98–150 s, `hy4-flash` 16–30 s. Flags and measurements in `docs/CODEBUDDY.md`. Read-only MCP tools are still planned, not built. Always keep the built-in (simulator) advice as the fallback.
 - **Edge link**: MQTT 5 (rumqttc). Detection: RF-DETR on `ort` + jamtrack-rs (Phase 3). These two are current picks, not final.
 
 ## Layout (target)

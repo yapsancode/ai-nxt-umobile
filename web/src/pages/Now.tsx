@@ -10,7 +10,21 @@ import { AlertCard, DataKept, ForecastLine, Measures, RecordsTable, Trend } from
 import { useTheme } from '../theme'
 import { ACTION_LABEL, LEVEL_TONE, LEVEL_WORD, clockSecs, levelOf, minutes, mmss, owner, taskLine, useApp } from '../util'
 
-const SOURCE: Record<Recommendation['source'], string> = { hy4: 'HY4', codebuddy: 'CodeBuddy', fallback: 'Built-in advice' }
+const SOURCE: Record<Recommendation['source'], string> = { hy4: 'HY4', codebuddy: 'HY4 via CodeBuddy', fallback: 'Built-in advice' }
+
+/** Seconds since the AI request went out: HY4 through the CodeBuddy CLI takes 15-30 s. */
+function Waiting() {
+  const [s, setS] = useState(0)
+  useEffect(() => {
+    const t = window.setInterval(() => setS((x) => x + 1), 1000)
+    return () => window.clearInterval(t)
+  }, [])
+  return (
+    <div className="muted">
+      <span className="spin" /> Asking HY4… {s} s <span className="small">(usually 15–30 s)</span>
+    </div>
+  )
+}
 
 function pickOption(w: WhatIf | null): { best: WhatIfOption | null; dn: WhatIfOption | null; others: WhatIfOption[] } {
   if (!w) return { best: null, dn: null, others: [] }
@@ -180,7 +194,8 @@ export function Now() {
 
   const askHy4 = () => {
     setPop(true)
-    if (rec || recBusy) return
+    // Keep a real AI answer; ask again if the last one was the built-in fallback.
+    if (recBusy || (rec && rec.source !== 'fallback')) return
     setRecBusy(true)
     setRecErr(null)
     api
@@ -307,12 +322,25 @@ export function Now() {
                   <Icon name="close" size={16} />
                 </button>
               </div>
-              {recBusy && <div className="muted">Asking HY4…</div>}
+              {recBusy && <Waiting />}
               {recErr && <div className="err">{recErr}</div>}
-              {rec && (
+              {rec && !recBusy && (
                 <>
                   <b>{ACTION_LABEL[rec.move] ?? owner(rec.title)}</b>
                   <p>{owner(rec.reason)}</p>
+                  {rec.source !== 'fallback' && rec.latency_ms > 0 && (
+                    <div className="muted small">
+                      {rec.model ?? 'HY4'} · {(rec.latency_ms / 1000).toFixed(1)} s · confidence {Math.round(rec.confidence * 100)}%
+                    </div>
+                  )}
+                  {rec.source === 'fallback' && rec.error && (
+                    <div className="muted small">
+                      HY4 unavailable ({rec.error.slice(0, 120)}).{' '}
+                      <button type="button" className="linkbtn" onClick={askHy4}>
+                        Try again
+                      </button>
+                    </div>
+                  )}
                   {rec.move !== 'do_nothing' && (
                     <button type="button" className="btn small" disabled={busy !== null || active(rec.move)} onClick={() => dispatch(rec.move)}>
                       Send this

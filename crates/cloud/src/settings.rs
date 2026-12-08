@@ -134,16 +134,22 @@ pub fn read_dotenv(path: &Path, name: &str) -> Option<String> {
 impl SettingsStore {
     /// Load from `path` (missing or unreadable file = defaults). `path = None` keeps it in memory (tests).
     pub fn load(path: Option<PathBuf>, env_key: Option<String>) -> Self {
+        let env_key = env_key.filter(|k| !k.trim().is_empty());
         let stored = path
             .as_ref()
             .and_then(|p| std::fs::read_to_string(p).ok())
             .and_then(|t| serde_json::from_str::<Stored>(&t).ok())
-            .unwrap_or_default();
-        SettingsStore {
-            path,
-            stored,
-            env_key: env_key.filter(|k| !k.trim().is_empty()),
-        }
+            .unwrap_or_else(|| Stored {
+                // Nothing saved yet: use the API when .env has a key, otherwise the
+                // CodeBuddy CLI (signed-in account, no key needed).
+                engine: if env_key.is_some() {
+                    Engine::Api
+                } else {
+                    Engine::Codebuddy
+                },
+                ..Stored::default()
+            });
+        SettingsStore { path, stored, env_key }
     }
 
     fn effective_key(&self) -> Option<&str> {
@@ -292,6 +298,11 @@ mod tests {
         assert_eq!(
             (p.fast_model.as_str(), p.deep_model.as_str(), p.timeout_s),
             ("hy4-flash", "hy4", 12)
+        );
+        assert_eq!(p.engine, Engine::Codebuddy, "no key: default to the signed-in CLI");
+        assert_eq!(
+            SettingsStore::load(None, Some("k-123".into())).public().engine,
+            Engine::Api
         );
         assert!(s.update(upd(|u| u.base_url = Some("ftp://x".into()))).is_err());
         let out = s
