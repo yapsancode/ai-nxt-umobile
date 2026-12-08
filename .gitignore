@@ -7,3 +7,6 @@ dist/
 data/
 web/node_modules/
 web/dist/
+
+# local agent workspace data
+.workbuddy-ai/
