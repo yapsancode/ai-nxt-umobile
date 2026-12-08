@@ -4,7 +4,8 @@ import type { Frame, LineMode, PlanEventKind, PlanRequest, PlanResult, PlanSumma
 import { ControlPanel } from '../components/ControlPanel'
 import { Icon } from '../components/Icon'
 import { planErrorText } from '../components/Owner'
-import { SimStage } from '../components/SimStage'
+import { SimGraphStage } from '../components/SimGraphStage'
+import { markersFromEdits } from '../components/chart/markers'
 import {
   NO_EDITS,
   editCheckout,
@@ -207,7 +208,7 @@ export function Simulate() {
   return (
     <div className="ctl">
       {space && res ? (
-        <SimStage res={res} space={space} />
+        <SimGraphStage res={res} space={space} markers={markersFromEdits(edits, start, res.suggested, true)} noDoNothing={doNothing} />
       ) : (
         <section className="stage">
           <div className="empty">{err ?? 'Running the simulation…'}</div>

@@ -6,7 +6,8 @@ import { FloorPlan, viewFromFrame } from '../components/FloorPlan'
 import { Floor3D } from '../components/Floor3D'
 import { FloorLegend } from '../components/FloorLegend'
 import { standingInWalkway } from '../components/Owner'
-import { AlertCard, DataKept, ForecastLine, Measures, RecordsTable, Trend } from '../components/Widgets'
+import { AlertCard, DataKept, ForecastLine, Measures, RecordsTable } from '../components/Widgets'
+import { LiveTrend } from '../components/chart/LiveTrend'
 import { useTheme } from '../theme'
 import { ACTION_LABEL, LEVEL_TONE, LEVEL_WORD, clockSecs, levelOf, minutes, mmss, owner, taskLine, useApp } from '../util'
 
@@ -419,7 +420,7 @@ function Details({ frame, heat, setHeat }: { frame: Frame; heat: boolean; setHea
           <ForecastLine frame={frame} />
         </div>
       </div>
-      <Trend trend={frame.trend} />
+      <LiveTrend trend={frame.trend} />
       <RecordsTable records={frame.records} />
       <div className="card">
         <div className="row-split">
