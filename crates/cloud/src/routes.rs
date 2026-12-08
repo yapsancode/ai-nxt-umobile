@@ -53,6 +53,8 @@ pub fn router(state: Shared, dist: Option<PathBuf>) -> Router {
     let durable = axum::middleware::from_fn_with_state(state.clone(), durable_response);
     let api = Router::new()
         .route("/space", get(get_space))
+        .route("/sites", get(get_sites))
+        .route("/site", post(post_site))
         .route("/stream", get(stream))
         .route(
             "/scenario",
@@ -113,7 +115,56 @@ async fn durable_response(
 }
 
 async fn get_space(State(s): State<Shared>) -> Json<space::Space> {
-    Json(s.space.clone())
+    Json(s.space())
+}
+
+/// One built-in site as the site picker lists it.
+#[derive(Serialize)]
+struct SiteInfo {
+    id: String,
+    name: String,
+    width_m: f64,
+    depth_m: f64,
+    /// Staffed tills a supervisor can open.
+    tills: usize,
+    self_checkouts: usize,
+    /// The site the live floor is running now.
+    active: bool,
+}
+
+fn site_info(sp: &space::Space, active: &str) -> SiteInfo {
+    let (tills, self_checkouts) = sp.till_counts();
+    SiteInfo {
+        id: sp.id.clone(),
+        name: sp.name.clone(),
+        width_m: sp.width_m,
+        depth_m: sp.depth_m,
+        tills,
+        self_checkouts,
+        active: sp.id == active,
+    }
+}
+
+async fn get_sites(State(s): State<Shared>) -> Json<Vec<SiteInfo>> {
+    let active = s.space().id;
+    Json(
+        space::Space::SITE_IDS
+            .iter()
+            .filter_map(|id| space::Space::by_id(id))
+            .map(|sp| site_info(&sp, &active))
+            .collect(),
+    )
+}
+
+#[derive(serde::Deserialize)]
+struct SiteBody {
+    id: String,
+}
+
+/// Manager only (staff are refused by the guard): reset the live floor to another site.
+async fn post_site(State(s): State<Shared>, Json(b): Json<SiteBody>) -> ApiResult<SiteInfo> {
+    let sp = s.switch_site(b.id.trim()).map_err(bad)?;
+    Ok(Json(site_info(&sp, &sp.id)))
 }
 
 /// Counts this stream as a connected device until it is dropped.
@@ -168,6 +219,7 @@ async fn post_scenario(State(s): State<Shared>, Json(body): Json<Value>) -> ApiR
     let reset = obj.get("reset").and_then(Value::as_bool).unwrap_or(false);
 
     let mut inner = s.lock();
+    let max_tills = inner.sim.max_tills();
     // Merge the supplied control fields onto the current controls.
     let mut merged = serde_json::to_value(inner.sim.controls()).map_err(|e| internal(e.to_string()))?;
     for (k, v) in obj {
@@ -192,6 +244,9 @@ async fn post_scenario(State(s): State<Shared>, Json(body): Json<Value>) -> ApiR
     }
     if merged.service_s <= 0.0 || merged.walk_speed <= 0.0 {
         return Err(bad("service_s and walk_speed must be above 0"));
+    }
+    if merged.tills < 1 || merged.tills > max_tills {
+        return Err(bad(format!("tills must be between 1 and {max_tills} for this site")));
     }
 
     if reset {
@@ -239,9 +294,13 @@ async fn post_plan(
     if !(5.0..=30.0).contains(&req.minutes) {
         return Err(bad("minutes must be between 5 and 30"));
     }
+    let space = s.space();
+    let max_tills = space.till_counts().0 as u32;
+    if req.lanes < 1 || req.lanes > max_tills {
+        return Err(bad(format!("lanes must be between 1 and {max_tills} for this site")));
+    }
     let live = s.snapshot_for(&ctx.key, recopy);
     let copied_at = live.clock();
-    let space = s.space.clone();
     let r = tokio::task::spawn_blocking(move || sim::plan::plan(&space, Some(&live), &req))
         .await
         .map_err(|e| internal(format!("plan failed: {e}")))?;
@@ -391,16 +450,17 @@ async fn get_history(State(s): State<Shared>) -> Json<Vec<HistoryEvent>> {
 }
 
 async fn get_evaluation(State(s): State<Shared>) -> ApiResult<Evaluation> {
-    let cached = s.lock().eval.clone();
+    let space = s.space();
+    let cached = s.lock().evals.get(&space.id).cloned();
     let mut ev = match cached {
         Some(e) => e,
         None => {
-            // ~2 s of CPU; computed once, then cached.
-            let space = s.space.clone();
+            // ~2 s of CPU; computed once per site, then cached.
+            let id = space.id.clone();
             let e = tokio::task::spawn_blocking(move || sim::evaluate(&space, &[1, 2, 3]))
                 .await
                 .map_err(|e| internal(format!("evaluation failed: {e}")))?;
-            s.lock().eval = Some(e.clone());
+            s.lock().evals.insert(id, e.clone());
             e
         }
     };
@@ -1058,5 +1118,116 @@ mod tests {
         }
         assert_eq!(v["scenario"], true);
         assert_eq!(v["barrier"], "straight");
+    }
+    // ---- sites ----
+
+    #[tokio::test]
+    async fn sites_list_and_a_switch_resets_the_floor() {
+        let (app, state) = app();
+        let (st, v) = call(&app, Request::get("/api/sites").body(Body::empty()).unwrap()).await;
+        assert_eq!(st, StatusCode::OK);
+        let ids: Vec<&str> = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["demo-concourse", "mall-supermarket"]);
+        assert_eq!(v[0]["tills"], 2);
+        assert_eq!(v[1]["tills"], 6);
+        assert_eq!(v[1]["self_checkouts"], 4);
+        assert_eq!(
+            (v[0]["active"].clone(), v[1]["active"].clone()),
+            (json!(true), json!(false))
+        );
+        assert!(v[1]["width_m"].as_f64().unwrap() > 30.0 && v[1]["depth_m"].as_f64().unwrap() > 30.0);
+
+        // a task, a Simulate copy and some history exist before the switch
+        let (_, t) = call(&app, post_json("/api/dispatch", json!({"action": "open_lane_2"}))).await;
+        assert_eq!(t["status"], "sent");
+        state.snapshot_for("local", false);
+        state.lock().advance(100);
+        assert_eq!(state.snapshot_count(), 1);
+
+        let (st, v) = call(&app, post_json("/api/site", json!({"id": "mall-supermarket"}))).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(
+            (v["id"].clone(), v["active"].clone()),
+            (json!("mall-supermarket"), json!(true))
+        );
+        let (_, sp) = call(&app, Request::get("/api/space").body(Body::empty()).unwrap()).await;
+        assert_eq!(sp["id"], "mall-supermarket");
+        assert_eq!(sp["assumed_dimensions"], true);
+        assert_eq!(sp["service_points"][0]["lanes"].as_array().unwrap().len(), 10);
+        assert_eq!(sp["service_points"][0]["lanes"][9]["kind"], "self_checkout");
+        let (_, tasks) = call(&app, Request::get("/api/tasks").body(Body::empty()).unwrap()).await;
+        assert!(tasks.as_array().unwrap().is_empty(), "tasks cleared");
+        assert_eq!(state.snapshot_count(), 0, "Simulate copies cleared");
+        {
+            let inner = state.lock();
+            assert_eq!(inner.sim.t(), 0.0, "floor restarted");
+            assert_eq!(inner.sim.lanes_open(), 3);
+            assert!(inner.history.iter().all(|h| h.t == 0.0), "old history gone");
+            let f = serde_json::to_value(inner.frame()).unwrap();
+            assert_eq!(f["site_id"], "mall-supermarket");
+            assert_eq!(f["lanes"].as_array().unwrap().len(), 10);
+            assert_eq!(f["lanes_open"], 3);
+        }
+        // presets work on the new site and the controls carry the till count
+        let (st, c) = call(&app, post_json("/api/scenario", json!({"preset": "spot"}))).await;
+        assert_eq!((st, c["tills"].clone()), (StatusCode::OK, json!(3)));
+        let (st, c) = call(&app, post_json("/api/scenario", json!({"tills": 5}))).await;
+        assert_eq!(
+            (st, c["tills"].clone(), c["lane2"].clone()),
+            (StatusCode::OK, json!(5), json!(true))
+        );
+        let (st, _) = call(&app, post_json("/api/scenario", json!({"tills": 7}))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let (st, _) = call(&app, post_json("/api/site", json!({"id": "nowhere"}))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        // and back
+        let (st, _) = call(&app, post_json("/api/site", json!({"id": "demo-concourse"}))).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(state.space().id, "demo-concourse");
+        let (st, _) = call(&app, post_json("/api/scenario", json!({"tills": 3}))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "the concourse has two tills");
+    }
+
+    #[tokio::test]
+    async fn only_a_manager_can_switch_the_site() {
+        let (app, state) = room_app();
+        let boss = join_as(&app, "Tuan", "manager").await;
+        let aina = join_as(&app, "Aina", "staff").await;
+        let body = Some(json!({"id": "mall-supermarket"}));
+        let (st, _, _) = call_as(&app, "POST", "/api/site", None, body.clone(), &[]).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED);
+        let (st, _, _) = call_as(&app, "POST", "/api/site", Some(&aina), body.clone(), &[]).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        assert_eq!(state.space().id, "demo-concourse");
+        let (st, v, _) = call_as(&app, "GET", "/api/sites", Some(&aina), None, &[]).await;
+        assert_eq!((st, v.as_array().map(Vec::len)), (StatusCode::OK, Some(2)));
+        let (st, _, _) = call_as(&app, "POST", "/api/site", Some(&boss), body, &[]).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(state.space().id, "mall-supermarket");
+        // the room and its sessions survive the switch
+        let (st, v, _) = call_as(&app, "GET", "/api/me", Some(&aina), None, &[]).await;
+        assert_eq!((st, v["role"].clone()), (StatusCode::OK, json!("staff")));
+    }
+
+    #[tokio::test]
+    async fn plan_checks_the_till_count_against_the_site() {
+        let (app, _) = app();
+        let body = |lanes: u32| json!({"from": "fresh", "situation": "normal", "lanes": lanes, "minutes": 5});
+        let (st, v) = call(&app, post_json("/api/plan", body(3))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+        assert!(v["error"].as_str().unwrap().contains("between 1 and 2"));
+        call(&app, post_json("/api/site", json!({"id": "mall-supermarket"}))).await;
+        let (st, v) = call(&app, post_json("/api/plan", body(3))).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert!(v["situation_label"].as_str().unwrap().contains("3 tills"), "{v}");
+        let (st, _) = call(&app, post_json("/api/plan", body(7))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let (st, v) = call(&app, post_json("/api/dispatch", json!({"action": "single_line"}))).await;
+        assert_eq!((st, v["action"].clone()), (StatusCode::OK, json!("single_line")));
     }
 }

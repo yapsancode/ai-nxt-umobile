@@ -15,12 +15,13 @@ import type {
   ScenarioEvent,
   Settings,
   SettingsTest,
+  SiteInfo,
   Space,
   Task,
   WhatIf,
   WhatIfId,
 } from './types'
-import { loadEngine, startLoop, type LocalEngine } from '../engine/local'
+import { loadEngine, type LocalEngine } from '../engine/local'
 
 // ---------------------------------------------------------------------------------------------
 // Backend: a Flowline server (shared floor, multiplayer) when this page is served by one, else the
@@ -48,13 +49,11 @@ export async function initBackend(): Promise<'server' | 'solo'> {
   return 'solo'
 }
 
-/** Run an engine call as a promise; engine errors carry the same text the server would send. */
-function viaLocal<T>(f: (e: LocalEngine) => T): Promise<T> {
-  try {
-    return Promise.resolve(f(local!))
-  } catch (e) {
-    return Promise.reject(new ApiError(400, e instanceof Error ? e.message : String(e)))
-  }
+/** Run an engine call (async: the engine lives in a worker). Engine errors carry the server's text. */
+function viaLocal<T>(f: (e: LocalEngine) => Promise<T>): Promise<T> {
+  return f(local!).catch((e: unknown) => {
+    throw new ApiError(400, e instanceof Error ? e.message : String(e))
+  })
 }
 
 const needsServer = (what: string) => Promise.reject(new ApiError(503, `${what} is available in the live session`))
@@ -145,6 +144,8 @@ const started = new Date().toISOString()
 
 export const api = {
   space: () => (local ? viaLocal((e) => e.space()) : http<Space>('/api/space')),
+  sites: () => (local ? viaLocal((e) => e.sites()) : http<SiteInfo[]>('/api/sites')),
+  setSite: (id: string) => (local ? viaLocal((e) => e.setSite(id)) : http<SiteInfo>('/api/site', 'POST', { id })),
   scenario: () => (local ? viaLocal((e) => e.scenario()) : http<ScenarioControls>('/api/scenario')),
   setScenario: (p: ScenarioPatch) =>
     local ? viaLocal((e) => e.setScenario(p as Parameters<LocalEngine['setScenario']>[0])) : http<ScenarioControls>('/api/scenario', 'POST', p),
@@ -159,7 +160,7 @@ export const api = {
   settings: () => (local ? needsServer('Settings') : http<Settings>('/api/settings')),
   saveSettings: (p: SettingsPatch) => (local ? needsServer('Settings') : http<Settings>('/api/settings', 'POST', p)),
   testSettings: () => (local ? needsServer('Settings') : http<SettingsTest>('/api/settings/test', 'POST', {})),
-  plan: (r: PlanRequest) => (local ? viaLocal((e) => e.plan(r) as PlanResult) : planWithRetry(r)),
+  plan: (r: PlanRequest) => (local ? viaLocal<PlanResult>((e) => e.plan(r)) : planWithRetry(r)),
   health: () =>
     local ? Promise.resolve<Health>({ ok: true, room_required: false, started_at: started, devices: 0 }) : http<Health>('/api/health'),
   me: () => (local ? Promise.resolve(SOLO_ME) : http<Me>('/api/me')),
@@ -195,11 +196,10 @@ export function useStream(): StreamState {
 
   useEffect(() => {
     if (local) {
-      const loop = startLoop(local, (f) => {
+      return local.onFrame((f: Frame) => {
         setFrame(f)
         setOnline(true)
       })
-      return () => loop.stop()
     }
     let es: EventSource | null = null
     let retry: number | undefined

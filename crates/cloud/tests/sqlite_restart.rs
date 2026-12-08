@@ -98,7 +98,7 @@ async fn dashboard_history_survives_restart_without_replaying_staff_tasks() {
         1,
         "completed intervention must survive restart exactly once"
     );
-    assert!(done[0]["text"].as_str().unwrap().contains("Open lane 2"));
+    assert!(done[0]["text"].as_str().unwrap().contains("Open another till now"));
     assert_eq!(
         get(&base, "tasks").await,
         json!([]),

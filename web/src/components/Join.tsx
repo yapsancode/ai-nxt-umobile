@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { ApiError, api } from '../api/client'
 import { ThemeToggle } from './ThemeToggle'
+import { LogoMark } from './Logo'
 import type { Me, Role } from '../api/types'
 
 const NAME_KEY = 'flowline_name'
@@ -52,7 +53,10 @@ export function Join({ onJoined, notice }: { onJoined: (me: Me) => void; notice?
     <div className="join-wrap">
       <ThemeToggle className="theme-corner" />
       <form className="card join" onSubmit={submit} aria-labelledby="join-h">
-        <div className="wordmark join-mark">Flowline</div>
+        <div className="wordmark join-mark">
+          <LogoMark size={26} />
+          <span>Flowline</span>
+        </div>
         <h1 id="join-h">Join the Flowline demo</h1>
         <p className="muted small">Simulated shop floor. Nothing here is a real camera feed.</p>
         {notice && <div className="notice">{notice}</div>}

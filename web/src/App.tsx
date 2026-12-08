@@ -5,6 +5,8 @@ import { DemoControls } from './components/DemoControls'
 import { ThemeToggle } from './components/ThemeToggle'
 import { Icon, type IconName } from './components/Icon'
 import { Join } from './components/Join'
+import { Logo } from './components/Logo'
+import { SitePicker } from './components/SitePicker'
 import { PresenceBar } from './components/Presence'
 import { Pill } from './components/Widgets'
 import { Evaluation } from './pages/Evaluation'
@@ -76,7 +78,7 @@ function StaffApp({ me, leave }: { me: Me; leave: () => void }) {
     <AppCtx.Provider value={{ frame, online, space: null }}>
       <div className="staff-shell">
         <header className="staff-top">
-          <div className="wordmark">Flowline</div>
+          <Logo />
           <span className="muted small staff-name">{me.name}</span>
           <span className="spacer" />
           <ThemeToggle />
@@ -174,6 +176,13 @@ function ManagerApp({ me, leave }: { me: Me; leave: () => void }) {
     api.space().then(setSpace).catch(() => undefined)
   }, [online, space])
 
+  // a site switch resets the floor: re-read the space when the picker says so
+  useEffect(() => {
+    const f = () => void api.space().then(setSpace).catch(() => undefined)
+    window.addEventListener('flowline:site-changed', f)
+    return () => window.removeEventListener('flowline:site-changed', f)
+  }, [])
+
   // retired pages: plan ahead and compare now live inside Simulate; the practice floor became Demo controls
   useEffect(() => {
     if (route.startsWith('/plan') || route.startsWith('/compare')) window.location.replace('#/simulate')
@@ -194,7 +203,7 @@ function ManagerApp({ me, leave }: { me: Me; leave: () => void }) {
     <AppCtx.Provider value={{ frame, online, space }}>
       <div className="shell compact">
         <header className="topbar">
-          <div className="wordmark">Flowline</div>
+          <Logo />
           <nav className="views" aria-label="Views">
             <a href="#/" className={isLive ? 'on' : ''} aria-current={isLive ? 'page' : undefined}>
               <span className="vdot" />
@@ -205,7 +214,7 @@ function ManagerApp({ me, leave }: { me: Me; leave: () => void }) {
               Simulate
             </a>
           </nav>
-          <span className="space-name">{space?.name ?? '–'}</span>
+          <SitePicker />
           <span className="mono clock">{frame?.clock.slice(0, 5) ?? '--:--'}</span>
           <span className="spacer" />
           {frame && (

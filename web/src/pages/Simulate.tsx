@@ -15,6 +15,7 @@ const EVENTS: { v: Event; t: string }[] = [
   { v: 'lunch_rush', t: 'Lunch rush builds' },
 ]
 const CHANGES: WhatIfId[] = ['do_nothing', 'open_lane_2', 'fold_line', 'reroute']
+const SUPERMARKET_CHANGES: WhatIfId[] = [...CHANGES, 'single_line']
 const WHENS: { v: number; t: string }[] = [
   { v: 0, t: 'Right away' },
   { v: 60, t: 'In 1 min' },
@@ -72,7 +73,7 @@ export function Simulate() {
   const [event, setEvent] = useState<Event>('none')
   const [crowd, setCrowd] = useState(0)
   const [svc, setSvc] = useState(10)
-  const [lanes, setLanes] = useState<1 | 2>(1)
+  const [lanes, setLanes] = useState<number>(1)
   const [change, setChange] = useState<WhatIfId>('do_nothing')
   const [when, setWhen] = useState(0)
   const [mins, setMins] = useState(15)
@@ -90,9 +91,12 @@ export function Simulate() {
   // take a fresh copy of the live floor when the view opens and on 'Copy live again';
   // every other adjustment re-runs from that same frozen moment
   const recopy = useRef(true)
-  const liveLanes = useRef<1 | 2>(1)
-  liveLanes.current = (frame?.lanes_open ?? 1) >= 2 ? 2 : 1
+  const liveLanes = useRef<number>(1)
+  liveLanes.current = frame?.lanes_open ?? 1
   const hasFrame = frame !== null
+  const maxTills = Math.max(1, frame?.lanes.filter((l) => l.kind === 'staffed').length ?? 2)
+  const isMarket = frame?.site_id === 'mall-supermarket'
+  const changes = isMarket ? SUPERMARKET_CHANGES : CHANGES
 
   // re-run about 400 ms after any change; answers that arrive late are ignored
   useEffect(() => {
@@ -242,11 +246,8 @@ export function Simulate() {
                 <Seg
                   value={lanes}
                   label="Tills at start"
-                  options={[
-                    { v: 1, t: '1' },
-                    { v: 2, t: '2' },
-                  ]}
-                  onChange={(v) => setLanes(v as 1 | 2)}
+                  options={Array.from({ length: maxTills }, (_, i) => ({ v: i + 1, t: String(i + 1) }))}
+                  onChange={(v) => setLanes(v as number)}
                 />
               </>
             )}
@@ -255,7 +256,7 @@ export function Simulate() {
 
         <section className="sec">
           <h4>3 · Your change</h4>
-          <Seg value={change} label="Your change" options={CHANGES.map((c) => ({ v: c, t: SHORT_LABEL[c] }))} onChange={setChange} />
+          <Seg value={change} label="Your change" options={changes.map((c) => ({ v: c, t: SHORT_LABEL[c] }))} onChange={setChange} />
           <Field label="Make the change">
             <Seg value={when} label="Make the change" options={WHENS} onChange={setWhen} />
           </Field>

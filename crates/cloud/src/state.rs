@@ -7,6 +7,7 @@ use proto::{AlertLevel, WhatIfId};
 use serde::Serialize;
 use sim::{Controls, Evaluation, HistoryEvent, Link, Sim, Snapshot};
 use space::Space;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
@@ -118,13 +119,14 @@ pub struct Inner {
     /// Measured operator decision times, seconds (alert shown → dispatch pressed).
     pub decisions: Vec<f64>,
     pub link: LinkSim,
-    pub eval: Option<Evaluation>,
+    /// The evaluation per site (computed once, then cached).
+    pub evals: HashMap<String, Evaluation>,
 }
 
 impl Inner {
     pub fn new(space: Space) -> Inner {
         Inner {
-            sim: Sim::new(space, Controls::default()),
+            sim: Sim::new(space.clone(), Controls::for_space(&space)),
             history: Vec::new(),
             pending: None,
             samples: Vec::new(),
@@ -136,7 +138,7 @@ impl Inner {
             was_alert: false,
             decisions: Vec::new(),
             link: LinkSim::new(0x5EED_F10E),
-            eval: None,
+            evals: HashMap::new(),
         }
     }
 
@@ -224,6 +226,27 @@ impl Inner {
         self.log("scenario", "Scenario reset".into());
     }
 
+    /// Switch the live floor to another site: a new story, so history, tasks and link state go;
+    /// the speed, link mode and seed stay.
+    pub fn set_site(&mut self, space: Space) {
+        let old = self.sim.controls();
+        let c = Controls {
+            seed: old.seed,
+            speed: old.speed,
+            link: old.link,
+            ..Controls::for_space(&space)
+        };
+        let name = space.name.clone();
+        self.sim = Sim::new(space, c);
+        let _ = self.sim.take_history();
+        self.history.clear();
+        self.tasks.clear();
+        self.link.clear();
+        self.alert_since = None;
+        self.was_alert = false;
+        self.log("scenario", format!("Site set to {name}"));
+    }
+
     pub fn frame(&self) -> Frame {
         Frame::from_sim(&self.sim, self.tasks.clone())
     }
@@ -250,7 +273,6 @@ impl Inner {
 pub const MAX_SNAPSHOTS: usize = 20;
 
 pub struct AppState {
-    pub space: Space,
     pub auth: Auth,
     /// The frozen copy of the live floor that each visitor's Simulate works on, keyed by session
     /// token (`local` when open), oldest first.
@@ -293,7 +315,6 @@ impl AppState {
             inner: Mutex::new(inner),
             archive,
             writer: tokio::sync::Mutex::new(()),
-            space,
             settings: Mutex::new(settings),
             tx,
             http: reqwest::Client::new(),
@@ -321,6 +342,20 @@ impl AppState {
             snaps.remove(0);
         }
         fresh
+    }
+
+    /// The site the live floor is running.
+    pub fn space(&self) -> Space {
+        self.lock().sim.space.clone()
+    }
+
+    /// Reset the live floor to a built-in site; everyone's frozen Simulate copy goes with it.
+    pub fn switch_site(&self, id: &str) -> Result<Space, String> {
+        let space = Space::by_id(id).ok_or_else(|| format!("unknown site (one of: {})", Space::SITE_IDS.join(", ")))?;
+        self.lock().set_site(space.clone());
+        // locks are taken snapshots → floor elsewhere, so never hold the floor while locking here
+        self.snapshots.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        Ok(space)
     }
 
     #[cfg(test)]

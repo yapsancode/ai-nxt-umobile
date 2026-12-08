@@ -131,29 +131,42 @@ pub enum WhatIfId {
     OpenLane2,
     FoldLine,
     Reroute,
+    /// Supermarket only: one shared snake line feeding every open till.
+    SingleLine,
 }
 
 impl WhatIfId {
+    /// The four responses every site has (the pop-up concourse offers exactly these).
     pub const ALL: [WhatIfId; 4] = [
         WhatIfId::DoNothing,
         WhatIfId::OpenLane2,
         WhatIfId::FoldLine,
         WhatIfId::Reroute,
     ];
+    /// Every id that can appear on the wire (for parsing).
+    pub const EVERY: [WhatIfId; 5] = [
+        WhatIfId::DoNothing,
+        WhatIfId::OpenLane2,
+        WhatIfId::FoldLine,
+        WhatIfId::Reroute,
+        WhatIfId::SingleLine,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             WhatIfId::DoNothing => "Do nothing",
-            WhatIfId::OpenLane2 => "Open lane 2",
+            WhatIfId::OpenLane2 => "Open another till",
             WhatIfId::FoldLine => "Fold the line",
             WhatIfId::Reroute => "Redirect queue into store",
+            WhatIfId::SingleLine => "One shared line",
         }
     }
     pub fn task_title(self) -> &'static str {
         match self {
             WhatIfId::DoNothing => "Keep watching Checkout A",
-            WhatIfId::OpenLane2 => "Open lane 2 now",
+            WhatIfId::OpenLane2 => "Open another till now",
             WhatIfId::FoldLine => "Fold the queue into the barriers",
             WhatIfId::Reroute => "Guide the queue back into the store",
+            WhatIfId::SingleLine => "Switch to one shared line for all tills",
         }
     }
     pub fn id_str(self) -> &'static str {
@@ -162,6 +175,7 @@ impl WhatIfId {
             WhatIfId::OpenLane2 => "open_lane_2",
             WhatIfId::FoldLine => "fold_line",
             WhatIfId::Reroute => "reroute",
+            WhatIfId::SingleLine => "single_line",
         }
     }
 }
@@ -203,7 +217,7 @@ mod tests {
 
     #[test]
     fn whatif_ids_serialise_like_the_contract() {
-        for id in WhatIfId::ALL {
+        for id in WhatIfId::EVERY {
             let json = serde_json::to_string(&id).unwrap();
             assert_eq!(json, format!("\"{}\"", id.id_str()));
             let back: WhatIfId = serde_json::from_str(&json).unwrap();

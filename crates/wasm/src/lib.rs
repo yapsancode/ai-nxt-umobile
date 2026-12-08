@@ -1,5 +1,5 @@
 //! Flowline's simulator in the browser. `Engine` mirrors the server's REST/SSE endpoints
-//! (`/api/space`, stream frames, `/api/scenario`, `/api/whatif`, `/api/plan`, `/api/dispatch`,
+//! (`/api/space`, `/api/sites`, `/api/site`, stream frames, `/api/scenario`, `/api/whatif`, `/api/plan`, `/api/dispatch`,
 //! `/api/tasks/{id}/{act}`, `/api/history`) and returns the same JSON, as strings.
 //!
 //! Duplication note: the server's `Frame`, `Task`, scenario merge and plan post-processing live in
@@ -32,7 +32,18 @@ impl Engine {
         }
     }
 
-    /// Same JSON as `GET /api/space`.
+    /// Same JSON as `GET /api/sites`: the built-in sites and which one is active.
+    pub fn sites(&self) -> Result<String, JsError> {
+        self.core.sites_json().map_err(js)
+    }
+
+    /// Same as `POST /api/site`: switch to another built-in site (resets the floor, tasks, history
+    /// and the plan copy). Returns the site; throws on an unknown id.
+    pub fn set_site(&mut self, id: &str) -> Result<String, JsError> {
+        self.core.set_site(id).map_err(js)
+    }
+
+    /// Same JSON as `GET /api/space` (the active site).
     pub fn space(&self) -> Result<String, JsError> {
         self.core.space_json().map_err(js)
     }

@@ -9,7 +9,7 @@ use serde_json::Value;
 /// Accepts the contract spelling (and proto's own `open_lane2`).
 pub fn parse(s: &str) -> Option<WhatIfId> {
     let s = s.trim().to_lowercase();
-    WhatIfId::ALL
+    WhatIfId::EVERY
         .into_iter()
         .find(|id| id.id_str() == s || (s == "open_lane2" && *id == WhatIfId::OpenLane2))
 }
@@ -20,7 +20,9 @@ pub fn serialize<S: Serializer>(id: &WhatIfId, s: S) -> Result<S::Ok, S::Error> 
 
 pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<WhatIfId, D::Error> {
     let s = String::deserialize(d)?;
-    parse(&s).ok_or_else(|| serde::de::Error::custom("unknown action (do_nothing|open_lane_2|fold_line|reroute)"))
+    parse(&s).ok_or_else(|| {
+        serde::de::Error::custom("unknown action (do_nothing|open_lane_2|fold_line|reroute|single_line)")
+    })
 }
 
 /// The what-if as contract JSON (option ids rewritten to `id_str`).

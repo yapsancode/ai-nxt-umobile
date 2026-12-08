@@ -4,6 +4,7 @@
 
 use crate::engine::{Controls, DT, ScenarioEvent, Sim, clock_of};
 use crate::par::{Instant, par_map};
+use crate::score;
 use proto::{AlertLevel, Los, WhatIfId};
 use serde::{Deserialize, Serialize};
 use space::Space;
@@ -93,6 +94,7 @@ pub struct PlanRequest {
     pub situation: Situation,
     #[serde(default)]
     pub crowd_pct: f64,
+    /// Staffed tills open at the start: 1 to the site's staffed tills (2 on the concourse).
     #[serde(default = "one")]
     pub lanes: u32,
     #[serde(default = "fifteen")]
@@ -218,6 +220,18 @@ struct Spec {
     minutes: f64,
     base_checkout: f64,
     base_passers: f64,
+    /// The situations are written for the concourse; these scale them to the site (1 for "as now").
+    site_checkout: f64,
+    site_passers: f64,
+}
+
+impl Spec {
+    fn checkout_at(&self, m: f64) -> f64 {
+        self.situation.checkout(m, self.base_checkout) * self.scale * self.site_checkout
+    }
+    fn passers(&self) -> f64 {
+        self.situation.passers(self.base_passers) * self.scale * self.site_passers
+    }
 }
 
 /// Simulate one future. `action` is applied at `action_at` (seconds from the start), if any.
@@ -241,11 +255,12 @@ fn simulate(start: &Sim, spec: &Spec, action: WhatIfId, action_at: Option<f64>) 
     let mut worst_e = Level::Clear;
     let mut extra_staff = 0.0;
     let mut last_bad: Option<f64> = None;
+    let start_open = s.lanes_open() as f64;
     while t <= horizon + 1e-9 {
         // demand follows the situation
         let m = t / 60.0;
-        let want = spec.situation.checkout(m, spec.base_checkout) * spec.scale;
-        let pass = spec.situation.passers(spec.base_passers) * spec.scale;
+        let want = spec.checkout_at(m);
+        let pass = spec.passers();
         let c = s.controls();
         if (c.checkout_per_min - want).abs() > 1e-6 || (c.passers_per_min - pass).abs() > 1e-6 {
             let mut c = c.clone();
@@ -289,7 +304,7 @@ fn simulate(start: &Sim, spec: &Spec, action: WhatIfId, action_at: Option<f64>) 
             last_bad = Some(t);
         }
         worst_e = worst_e.max(Level::of(s.entrance_grade().los));
-        extra_staff += step * (s.lanes_open() as f64 - 1.0).max(0.0);
+        extra_staff += step * (s.lanes_open() as f64 - start_open).max(0.0);
         if trigger.is_none()
             && (s.alert_level() >= AlertLevel::Alert || s.forecast().spill_in_s.is_some_and(|x| x < 120.0))
         {
@@ -371,19 +386,15 @@ fn your_verdict(b: &PlanSummary, run: &PlanRun) -> String {
     v
 }
 
-/// Lower is better, in "seconds of walkway blocking" units. An owner cares about the walkway, the
-/// wait and above all customers who walk out; an extra cashier costs something but much less than
-/// a lost sale.
-fn score(s: &PlanSummary, action: WhatIfId) -> f64 {
-    s.blocked_min * 60.0
-        + 0.5 * s.avg_wait_s
-        + 25.0 * s.gave_up as f64
-        + if action == WhatIfId::OpenLane2 {
-            2.0 * s.extra_staff_min
-        } else {
-            0.0
-        }
-        + if s.worst_entrance >= Level::Crowded { 120.0 } else { 0.0 }
+/// Lower is better (see `crate::score`, shared with the live what-if).
+fn plan_score(s: &PlanSummary) -> f64 {
+    score::score(
+        s.blocked_min * 60.0,
+        s.avg_wait_s,
+        s.gave_up as f64,
+        s.extra_staff_min,
+        s.worst_entrance >= Level::Crowded,
+    )
 }
 
 /// Run a plan. `live` is the current floor (needed for `From::Live` and `Situation::AsNow`).
@@ -391,20 +402,25 @@ pub fn plan(space: &Space, live: Option<&Sim>, req: &PlanRequest) -> PlanResult 
     let started = Instant::now();
     let minutes = req.minutes.clamp(5.0, 30.0);
     let scale = (1.0 + req.crowd_pct.clamp(-50.0, 100.0) / 100.0).max(0.1);
+    let site = Controls::for_space(space);
     let (base_checkout, base_passers) = live
         .map(|l| (l.controls().checkout_per_min, l.controls().passers_per_min))
-        .unwrap_or((6.0, 18.0));
+        .unwrap_or((site.checkout_per_min, site.passers_per_min));
     let situation = if req.situation == Situation::AsNow && live.is_none() {
         Situation::Normal
     } else {
         req.situation
     };
+    let site_layout = crate::layout::SimLayout::for_space(space);
+    let max_tills = site_layout.n_staffed.max(1) as u32;
+    let lanes = req.lanes.clamp(1, max_tills);
     let mut start = match (req.from, live) {
         (From::Live, Some(l)) => l.clone(),
         _ => {
             let c = Controls {
                 seed: 42,
-                ..Controls::default()
+                tills: lanes.min(site.tills),
+                ..site.clone()
             };
             let mut s = Sim::new(space.clone(), c);
             s.heat_enabled = false;
@@ -416,21 +432,27 @@ pub fn plan(space: &Space, live: Option<&Sim>, req: &PlanRequest) -> PlanResult 
         c.service_s = sv.clamp(3.0, 90.0);
         start.set_controls(c);
     }
-    if req.lanes >= 2 && start.lanes_open() < 2 {
-        start.open_lane_now(1);
+    for i in 1..lanes as usize {
+        start.open_lane_now(i);
     }
     let _ = start.take_history();
+    let as_now = situation == Situation::AsNow;
     let spec = Spec {
         situation,
         scale,
         minutes,
         base_checkout,
         base_passers,
+        site_checkout: if as_now { 1.0 } else { site_layout.demand_scale },
+        site_passers: if as_now { 1.0 } else { site.passers_per_min / 18.0 },
     };
 
     let (baseline, trigger) = simulate(&start, &spec, WhatIfId::DoNothing, None);
     let mut candidates = vec![WhatIfId::FoldLine, WhatIfId::Reroute];
-    if start.lanes_open() < 2 {
+    if start.actions().contains(&WhatIfId::SingleLine) && !start.single_line() {
+        candidates.push(WhatIfId::SingleLine);
+    }
+    if start.lanes_open() < start.max_tills() {
         candidates.insert(0, WhatIfId::OpenLane2);
     }
     let mine = req.action.filter(|&a| a != WhatIfId::DoNothing);
@@ -451,17 +473,17 @@ pub fn plan(space: &Space, live: Option<&Sim>, req: &PlanRequest) -> PlanResult 
         .iter()
         .enumerate()
         .min_by(|a, b| {
-            score(&a.1.summary, a.1.action)
-                .partial_cmp(&score(&b.1.summary, b.1.action))
+            plan_score(&a.1.summary)
+                .partial_cmp(&plan_score(&b.1.summary))
                 .expect("finite")
         })
         .map(|(i, _)| i);
-    let base_score = score(&baseline.summary, WhatIfId::DoNothing);
+    let base_score = plan_score(&baseline.summary);
     // the owner's own change is always the one shown, however it scores
     let chosen = match (req.action, mine) {
         (Some(WhatIfId::DoNothing), _) => None,
         (_, Some(a)) => runs.iter().position(|r| r.action == a),
-        _ => best.filter(|&i| score(&runs[i].summary, runs[i].action) < base_score - 30.0),
+        _ => best.filter(|&i| plan_score(&runs[i].summary) < base_score - 30.0),
     };
     let (suggested, others) = match chosen {
         Some(i) => {
@@ -490,7 +512,14 @@ pub fn plan(space: &Space, live: Option<&Sim>, req: &PlanRequest) -> PlanResult 
         }
     };
 
-    let lanes_txt = if start.lanes_open() >= 2 { "2 tills" } else { "1 till" };
+    let n_open = start.lanes_open().max(1);
+    let lanes_txt = {
+        let tills = format!("{n_open} till{}", if n_open == 1 { "" } else { "s" });
+        match site_layout.kinds.len() - site_layout.n_staffed {
+            0 => tills,
+            n => format!("{tills} + {n} self-checkouts"),
+        }
+    };
     let busy = if req.crowd_pct.abs() < 1.0 {
         String::new()
     } else if req.crowd_pct > 0.0 {
@@ -499,9 +528,9 @@ pub fn plan(space: &Space, live: Option<&Sim>, req: &PlanRequest) -> PlanResult 
         format!(", {:.0}% quieter", -req.crowd_pct)
     };
     let (lo, hi) = (0..=(minutes as i64))
-        .map(|m| situation.checkout(m as f64, base_checkout) * scale)
+        .map(|m| spec.checkout_at(m as f64))
         .fold((f64::MAX, 0.0_f64), |(lo, hi), v| (lo.min(v), hi.max(v)));
-    let cap = start.lanes_open().max(1) as f64 * 60.0 / start.controls().service_s.max(1.0);
+    let cap = start.nominal_capacity_per_min();
     let demand_note = if (hi - lo).abs() < 0.5 {
         format!("About {hi:.0} customers a minute head to the till; {lanes_txt} can serve about {cap:.0} a minute.")
     } else {
@@ -521,13 +550,18 @@ pub fn plan(space: &Space, live: Option<&Sim>, req: &PlanRequest) -> PlanResult 
             b.gave_up
         )
     } else if suggested.action == WhatIfId::DoNothing {
-        if b.blocked_min < 0.1 {
+        if b.blocked_min < 0.1 && hi > cap + 0.5 && b.avg_wait_s >= 45.0 {
+            // nothing drains above utilisation 1: say so instead of calling it fine
+            format!(
+                "The walkway stays clear for these {minutes:.0} minutes, but up to {hi:.0} customers a minute arrive against about {cap:.0} the tills can serve, so the line keeps growing (average wait {}). Staff another till before the rush.",
+                mmss(b.avg_wait_s)
+            )
+        } else if b.blocked_min < 0.1 {
             format!(
                 "No action needed: the walkway stays clear and the average wait is {}.",
                 mmss(b.avg_wait_s)
             )
         } else {
-            let cap = start.lanes_open().max(1) as f64 * 60.0 / start.controls().service_s.max(1.0);
             if hi > cap + 0.5 {
                 format!(
                     "More customers than the tills can serve: up to {hi:.0} a minute against about {cap:.0}. The walkway is crowded or blocked for {} whatever the line does. Staff another till before the rush or speed up checkout.",
@@ -688,5 +722,71 @@ mod tests {
         let two = plan(&Space::demo_concourse(), None, &req(Situation::LunchRush, 0.0, 2));
         assert!(two.baseline.summary.blocked_min < one.baseline.summary.blocked_min);
         assert!(two.situation_label.contains("2 tills"));
+    }
+    fn market_req(situation: Situation, lanes: u32) -> PlanRequest {
+        PlanRequest {
+            from: From::Fresh,
+            situation,
+            crowd_pct: 0.0,
+            lanes,
+            minutes: 15.0,
+            service_s: None,
+            action: None,
+            action_at_s: None,
+        }
+    }
+
+    #[test]
+    fn supermarket_lunch_rush_overloads_three_tills_and_opening_one_helps() {
+        let space = Space::demo_supermarket();
+        let r = plan(&space, None, &market_req(Situation::LunchRush, 3));
+        assert!(
+            r.situation_label.contains("3 tills + 4 self-checkouts"),
+            "{}",
+            r.situation_label
+        );
+        assert!(r.baseline.summary.blocked_min >= 0.5, "{:?}", r.baseline.summary);
+        assert_ne!(r.suggested.action, WhatIfId::DoNothing, "{}", r.verdict);
+        assert!(r.suggested.summary.blocked_min < r.baseline.summary.blocked_min);
+        let actions: Vec<WhatIfId> = r.others.iter().map(|o| o.action).collect();
+        assert!(
+            [r.suggested.action]
+                .iter()
+                .chain(&actions)
+                .any(|a| *a == WhatIfId::OpenLane2),
+            "open another till is always weighed"
+        );
+        assert!(
+            [r.suggested.action]
+                .iter()
+                .chain(&actions)
+                .any(|a| *a == WhatIfId::SingleLine),
+            "one shared line is weighed at the supermarket"
+        );
+        // the owner's own change: one more till straight away
+        let mut mine = market_req(Situation::LunchRush, 3);
+        mine.action = Some(WhatIfId::OpenLane2);
+        let m = plan(&space, None, &mine);
+        assert_eq!(m.suggested.action, WhatIfId::OpenLane2);
+        assert!(
+            m.suggested.summary.avg_wait_s < m.baseline.summary.avg_wait_s - 15.0,
+            "{}",
+            m.verdict
+        );
+        // more tills at the start clear the walkway: the whole point of staffing up
+        let five = plan(&space, None, &market_req(Situation::LunchRush, 5));
+        assert!(five.baseline.summary.blocked_min < r.baseline.summary.blocked_min + 1e-9);
+        assert!(five.baseline.summary.avg_wait_s < r.baseline.summary.avg_wait_s - 30.0);
+        // more tills than the store has are capped, and a quiet day needs nothing
+        let capped = plan(&space, None, &market_req(Situation::Normal, 99));
+        assert!(capped.situation_label.contains("6 tills"), "{}", capped.situation_label);
+        assert_eq!(capped.suggested.action, WhatIfId::DoNothing);
+    }
+
+    #[test]
+    fn overload_without_a_blocked_walkway_is_still_called_out() {
+        let r = plan(&Space::demo_supermarket(), None, &market_req(Situation::Weekend, 4));
+        assert!(r.baseline.summary.avg_wait_s >= 45.0, "{:?}", r.baseline.summary);
+        assert!(r.verdict.contains("Staff another till"), "{}", r.verdict);
     }
 }

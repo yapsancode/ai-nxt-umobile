@@ -40,6 +40,8 @@ export function useViewMode(): [Mode, (m: Mode) => void] {
 
 let gpuOk: boolean | null = null
 function canRender3D(): boolean {
+  // '?2d' forces the flat plan: useful on machines without a real GPU and for automated checks.
+  if (new URLSearchParams(window.location.search).has('2d')) return false
   if (gpuOk !== null) return gpuOk
   try {
     const c = document.createElement('canvas')

@@ -4,7 +4,7 @@
 use proto::Pt;
 use space::{FixtureKind, Space, contains};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub const CELL: f64 = 0.25;
 
@@ -133,17 +133,65 @@ impl Grid {
 pub struct Nav {
     pub grid: Arc<Grid>,
     cache: Arc<Mutex<FieldCache>>,
+    /// Only walk straight at the target when the straight line is really free. Plans with walls
+    /// and tight counter rows need it (people would hug a counter edge); it is off for the
+    /// open concourse so its results stay as they were.
+    line_of_sight: bool,
 }
+
+/// Navigation is a pure function of the floor plan, so every `Sim` (a plan's fresh start, each
+/// what-if fork, a rebuilt floor) of the same plan shares one grid and one cache of distance fields.
+static SHARED: OnceLock<Mutex<HashMap<String, Nav>>> = OnceLock::new();
 
 impl Nav {
     pub fn new(space: &Space) -> Nav {
+        let key = format!(
+            "{}|{}|{}|{}|{}|{}",
+            space.id,
+            space.width_m,
+            space.depth_m,
+            space.fixtures.len(),
+            space.walls.len(),
+            space.zones.len()
+        );
+        let shared = SHARED.get_or_init(|| Mutex::new(HashMap::new()));
+        let mut map = shared.lock().unwrap_or_else(|e| e.into_inner());
+        map.entry(key).or_insert_with(|| Nav::build(space)).clone()
+    }
+
+    /// Distance fields computed so far (a memory gauge: each is one f32 per grid cell).
+    pub fn cached_fields(&self) -> usize {
+        self.cache.lock().expect("nav cache").len()
+    }
+
+    fn build(space: &Space) -> Nav {
         Nav {
             grid: Arc::new(Grid::new(space)),
             cache: Arc::new(Mutex::new(HashMap::new())),
+            line_of_sight: space.interior_walls().next().is_some(),
         }
     }
 
+    /// Is the straight segment from `a` to `b` free of obstacles (sampled every 0.2 m)?
+    fn clear_line(&self, mode: Mode, a: Pt, b: Pt) -> bool {
+        let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let n = (len / 0.2).ceil() as usize;
+        (1..n).all(|k| {
+            let f = k as f64 / n as f64;
+            self.grid
+                .free_at(mode, [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f])
+        })
+    }
+
     fn field_for(&self, mode: Mode, target: Pt) -> Arc<Vec<f32>> {
+        // Big plans (walls, a crowd, hundreds of browse spots and queue slots): one field per metre
+        // instead of per quarter metre keeps the cache small; agents within 1.2 m walk straight at
+        // the real target anyway.
+        let target = if self.line_of_sight {
+            [(target[0]).floor() + 0.5, (target[1]).floor() + 0.5]
+        } else {
+            target
+        };
         let mut t = self.grid.cell_of(target);
         // if the target cell is blocked (e.g. a slot touching a fixture), use the nearest free cell
         if !self.grid.free(mode, t.0, t.1) {
@@ -184,7 +232,11 @@ impl Nav {
         let (c, r) = g.cell_of(from);
         let here = field[r * g.cols + c] as f64;
         // close and (roughly) unobstructed: go straight
-        if straight < 1.2 || (here.is_finite() && here < straight * 1.05 + 0.2) {
+        if straight < 1.2
+            || (here.is_finite()
+                && here < straight * 1.05 + 0.2
+                && (!self.line_of_sight || self.clear_line(mode, from, target)))
+        {
             return ([dx / straight, dy / straight], straight);
         }
         let mut best = (here, None);

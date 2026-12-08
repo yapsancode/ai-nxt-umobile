@@ -117,7 +117,10 @@ export interface Frame {
   paused: boolean
   speed: number
   people: Person[]
+  site_id: string // which built-in site is running
   lanes_open: number
+  /** One entry per till (staffed or self-checkout); the count is not always 2. */
+  lanes: { kind: 'staffed' | 'self_checkout'; open: boolean; queue: number; serving: boolean; busy: boolean }[]
   barrier: 'straight' | 'folded'
   reroute: boolean
   records: ZoneRecord[]
@@ -139,6 +142,9 @@ export interface ScenarioControls {
   service_s: number // seconds per customer (default 10)
   walk_speed: number // m/s
   lane2: boolean
+  /** Staffed tills open is the authority; lane2 mirrors tills >= 2. */
+  tills: number
+  single_line: boolean
   barrier: 'straight' | 'folded'
   reroute: boolean
   link: '5g' | 'wifi'
@@ -150,7 +156,18 @@ export interface ScenarioControls {
 export type Preset = 'observe' | 'spot' | 'respond'
 export type ScenarioEvent = 'rush' | 'stationary_group' | 'camera_drop' | 'staff_break'
 
-export type WhatIfId = 'do_nothing' | 'open_lane_2' | 'fold_line' | 'reroute'
+export type WhatIfId = 'do_nothing' | 'open_lane_2' | 'fold_line' | 'reroute' | 'single_line'
+
+/** GET /api/sites: a built-in floor that can be switched to. */
+export interface SiteInfo {
+  id: string
+  name: string
+  width_m: number
+  depth_m: number
+  tills: number // staffed tills available
+  self_checkouts: number
+  active: boolean
+}
 
 export interface WhatIfOption {
   id: WhatIfId
@@ -289,7 +306,7 @@ export interface PlanRequest {
   from: 'live' | 'fresh' // start from the current floor, or an empty shop at 12:00
   situation: Situation
   crowd_pct: number // -50..100: scales customers and passers-by (+30 = 30% busier)
-  lanes: 1 | 2 // tills staffed from the start
+  lanes: number // 1..site's staffed till count
   minutes: number // 10..30
   service_s?: number // seconds per customer, default 10
   /** The owner's own change, applied at action_at_s (default 0 = straight away). Omit to let Flowline choose. */

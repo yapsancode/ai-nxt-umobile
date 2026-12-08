@@ -60,7 +60,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("SQLite archive ready: {}", path.display());
         (Some(db), history)
     };
-    let state = state::AppState::configured(space::Space::demo_concourse(), store, auth, archive, history);
+    // FLOWLINE_SITE picks the starting site (demo-concourse, mall-supermarket); managers can switch later
+    let site = std::env::var("FLOWLINE_SITE").ok().filter(|s| !s.trim().is_empty());
+    let space = match site.as_deref().map(|id| (id, space::Space::by_id(id.trim()))) {
+        Some((_, Some(sp))) => sp,
+        Some((id, None)) => {
+            tracing::warn!("unknown FLOWLINE_SITE {id}: using demo-concourse");
+            space::Space::demo_concourse()
+        }
+        None => space::Space::demo_concourse(),
+    };
+    tracing::info!("site: {}", space.name);
+    let state = state::AppState::configured(space, store, auth, archive, history);
     tokio::spawn(state::run_sim_loop(state.clone()));
 
     let dist = root.join("web").join("dist");
