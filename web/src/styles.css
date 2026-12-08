@@ -109,6 +109,10 @@ a { color: var(--link); }
 /* shell */
 .shell { display: grid; grid-template-columns: 184px 1fr; grid-template-rows: 52px auto 1fr; grid-template-areas: 'top top' 'off off' 'nav main'; height: 100%; min-height: 100vh; }
 .topbar { grid-area: top; display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--bg); position: sticky; top: 0; z-index: 20; min-width: 0; }
+.f3d-flat { position: relative; height: 100%; }
+.f3d-try { position: absolute; right: 10px; bottom: 10px; z-index: 6; background: var(--blue); color: var(--on-blue); border: 1px solid var(--blue); border-radius: 6px; padding: 7px 12px; font: 600 12px var(--sans); cursor: pointer; }
+.f3d-try:hover { filter: brightness(1.1); }
+.f3d-try:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 .site-picker { position: relative; }
 .site-menu { position: absolute; z-index: 40; top: calc(100% + 6px); left: 0; min-width: 270px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px; display: grid; gap: 4px; }
 .site-opt { display: grid; gap: 2px; text-align: left; padding: 8px 10px; background: none; border: 1px solid transparent; border-radius: 6px; color: var(--text); cursor: pointer; font: inherit; }

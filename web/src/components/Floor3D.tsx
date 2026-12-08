@@ -9,8 +9,34 @@ import { ISO_AZ, ISO_EL, bboxOf, newCtl, type Ctl, type LabelDef, type Rect } fr
 // ---------------------------------------------------------------- 3D / Plan choice, remembered and shared between views
 
 const KEY = 'flowline.floor.view'
+const OPT3D = 'flowline.floor.3d'
 type Mode = '3d' | 'plan'
 const subs = new Set<() => void>()
+
+/** On a public link we cannot trust WebGPU: it can report a working adapter and still draw nothing.
+ * Start with the flat SVG plan (always renders) and let the visitor opt into 3D. On localhost,
+ * where the demo laptop has a real GPU, 3D stays the default. `?2d` / `?3d` override. */
+function preferFlat(): boolean {
+  try {
+    const q = new URLSearchParams(window.location.search)
+    if (q.has('2d')) return true
+    if (q.has('3d')) return false
+    const saved = localStorage.getItem(OPT3D)
+    if (saved === '1') return false
+    if (saved === '0') return true
+    return !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname)
+  } catch {
+    return false
+  }
+}
+const setOpt3d = (on: boolean) => {
+  try {
+    localStorage.setItem(OPT3D, on ? '1' : '0')
+  } catch {
+    /* private mode */
+  }
+}
+
 const readMode = (): Mode => {
   try {
     return localStorage.getItem(KEY) === 'plan' ? 'plan' : '3d'
@@ -83,20 +109,40 @@ export interface Floor3DProps {
   /** override view.smooth: tween between frames by id (live stream) instead of placing directly (replay) */
   smooth?: boolean
   className?: string
+  /** Escape hatch when the WebGPU canvas draws nothing on this device. */
+  onFlat?: () => void
 }
 
 export function Floor3D(props: Floor3DProps) {
   const { space, view } = props
+  const [flatFirst, setFlatFirst] = useState(preferFlat)
   const flat = <FloorPlan space={space} view={{ ...view, dots: props.dots ?? view.dots, smooth: props.smooth ?? view.smooth }} className={props.className} />
-  if (!canRender3D()) return flat
+  if (flatFirst || !canRender3D()) {
+    return (
+      <div className={`f3d-flat ${props.className ?? ''}`}>
+        {flat}
+        <button
+          type="button"
+          className="f3d-try"
+          title="Needs WebGPU. If the 3D floor stays blank, use the flat plan."
+          onClick={() => {
+            setOpt3d(true)
+            setFlatFirst(false)
+          }}
+        >
+          View in 3D
+        </button>
+      </div>
+    )
+  }
   return (
     <Boundary fallback={flat}>
-      <Floor3DInner {...props} />
+      <Floor3DInner {...props} onFlat={() => { setOpt3d(false); setFlatFirst(true) }} />
     </Boundary>
   )
 }
 
-function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp, className }: Floor3DProps) {
+function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp, className, onFlat }: Floor3DProps) {
   const dots = dotsProp ?? view.dots
   const smooth = smoothProp ?? view.smooth ?? false
   const [mode, setMode] = useViewMode()
@@ -286,6 +332,7 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
           <button type="button" className={mode === 'plan' ? 'on' : ''} onClick={() => setM('plan')}>Plan</button>
         </div>
         <button type="button" className="f3d-reset" onClick={mode === '3d' ? reset : resetPlan} title="Reset view">Reset view</button>
+        {onFlat && <button type="button" className="f3d-reset" onClick={onFlat} title="Flat plan works on every device">2D plan</button>}
       </div>
     </div>
   )
