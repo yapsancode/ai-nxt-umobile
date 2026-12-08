@@ -225,3 +225,5 @@ mod tests {
         }
     }
 }
+
+pub  fn   ci_gate_probe( )->u32 {42}
