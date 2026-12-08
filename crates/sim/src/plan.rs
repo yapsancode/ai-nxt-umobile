@@ -3,10 +3,10 @@
 //! sampled floors so the dashboard can replay them side by side.
 
 use crate::engine::{Controls, DT, ScenarioEvent, Sim, clock_of};
+use crate::par::{Instant, par_map};
 use proto::{AlertLevel, Los, WhatIfId};
 use serde::{Deserialize, Serialize};
 use space::Space;
-use std::time::Instant;
 
 const RESPONSE_S: f64 = 60.0;
 const SAMPLE_S: f64 = 2.0;
@@ -444,16 +444,7 @@ pub fn plan(space: &Space, live: Option<&Sim>, req: &PlanRequest) -> PlanResult 
         None => trigger.map(|t| t + RESPONSE_S),
     };
     let runs: Vec<PlanRun> = match action_at {
-        Some(at) if at < minutes * 60.0 => std::thread::scope(|scope| {
-            let hs: Vec<_> = candidates
-                .iter()
-                .map(|&a| {
-                    let (start, spec) = (&start, &spec);
-                    scope.spawn(move || simulate(start, spec, a, Some(at)).0)
-                })
-                .collect();
-            hs.into_iter().map(|h| h.join().expect("plan thread")).collect()
-        }),
+        Some(at) if at < minutes * 60.0 => par_map(&candidates, |&a| simulate(&start, &spec, a, Some(at)).0),
         _ => vec![],
     };
     let best = runs

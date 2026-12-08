@@ -14,3 +14,7 @@ space.workspace = true
 [[bin]]
 name = "sim"
 path = "src/main.rs"
+
+# Browser builds only: `std::time::Instant` panics on wasm32-unknown-unknown.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time = "1"

@@ -9,6 +9,7 @@
 //! Both active policies pay the same 90 s staff response delay and keep an opened lane at least 5 min.
 
 use crate::engine::{Controls, DT, Sim};
+use crate::par::par_map;
 use proto::AlertLevel;
 use serde::{Deserialize, Serialize};
 use space::Space;
@@ -213,12 +214,8 @@ fn run(space: &Space, policy: Policy, seed: u64) -> RunResult {
 }
 
 pub fn evaluate(space: &Space, seeds: &[u64]) -> Evaluation {
-    let results: Vec<(Policy, Vec<RunResult>)> = std::thread::scope(|scope| {
-        let hs: Vec<_> = Policy::ALL
-            .iter()
-            .map(|&p| scope.spawn(move || (p, seeds.iter().map(|&sd| run(space, p, sd)).collect::<Vec<_>>())))
-            .collect();
-        hs.into_iter().map(|h| h.join().expect("eval thread")).collect()
+    let results: Vec<(Policy, Vec<RunResult>)> = par_map(&Policy::ALL, |&p| {
+        (p, seeds.iter().map(|&sd| run(space, p, sd)).collect::<Vec<_>>())
     });
     let n = seeds.len().max(1) as f64;
     let r1 = |v: f64| (v * 10.0).round() / 10.0;

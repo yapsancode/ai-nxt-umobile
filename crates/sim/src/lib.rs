@@ -12,6 +12,7 @@ pub mod engine;
 pub mod eval;
 pub mod layout;
 pub mod nav;
+pub mod par;
 pub mod plan;
 pub mod rng;
 pub mod whatif;

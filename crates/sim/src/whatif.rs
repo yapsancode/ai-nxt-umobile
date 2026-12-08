@@ -3,8 +3,8 @@
 //! difference between options is the response, not luck.
 
 use crate::engine::{DT, Sim};
+use crate::par::{Instant, par_map};
 use proto::{Los, WhatIf, WhatIfId, WhatIfOption};
-use std::time::Instant;
 
 pub const RESPONSE_DELAY_S: f64 = 60.0;
 
@@ -97,23 +97,17 @@ fn score(o: &WhatIfOption, gave_up: f64, horizon: f64) -> f64 {
 
 pub fn whatif(base: &Sim, horizon: f64, seeds: &[u64]) -> WhatIf {
     let started = Instant::now();
-    let results: Vec<(WhatIfOption, f64)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = WhatIfId::ALL
+    let forks: Vec<(WhatIfId, Vec<Outcome>)> = par_map(&WhatIfId::ALL, |&id| {
+        let outs: Vec<Outcome> = seeds
             .iter()
-            .map(|&id| {
-                scope.spawn(move || {
-                    let outs: Vec<Outcome> = seeds
-                        .iter()
-                        .map(|&sd| run_fork(base, id, horizon, RESPONSE_DELAY_S, sd))
-                        .collect();
-                    (id, outs)
-                })
-            })
+            .map(|&sd| run_fork(base, id, horizon, RESPONSE_DELAY_S, sd))
             .collect();
-        handles
+        (id, outs)
+    });
+    let results: Vec<(WhatIfOption, f64)> = {
+        forks
             .into_iter()
-            .map(|h| {
-                let (id, outs) = h.join().expect("what-if thread");
+            .map(|(id, outs)| {
                 let blocked = mean(outs.iter().map(|o| o.blocked_s));
                 let wait = mean(outs.iter().map(|o| o.avg_wait_s));
                 let peak = outs.iter().map(|o| o.peak_queue).max().unwrap_or(0);
@@ -169,7 +163,7 @@ pub fn whatif(base: &Sim, horizon: f64, seeds: &[u64]) -> WhatIf {
                 (opt, gave_up)
             })
             .collect()
-    });
+    };
     let scores: Vec<f64> = results.iter().map(|(o, g)| score(o, *g, horizon)).collect();
     let mut options: Vec<WhatIfOption> = results.into_iter().map(|(o, _)| o).collect();
     if let Some(best) = (0..options.len()).min_by(|&a, &b| scores[a].partial_cmp(&scores[b]).expect("finite score")) {
