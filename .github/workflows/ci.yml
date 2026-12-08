@@ -16,11 +16,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  validate:
-    name: validate
-    # The project's dev/target host is Windows; simulator libm differences make
-    # long deterministic runs diverge on Linux. Keep CI on the supported platform.
-    runs-on: windows-latest
+  native:
+    name: native (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -38,7 +40,35 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Lint
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --locked --workspace
+
+  wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --release -p flowline-wasm --target wasm32-unknown-unknown
+      # Must match the wasm-bindgen schema version in crates/wasm/Cargo.toml.
+      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - name: Run the native walkway regression in WebAssembly (Node)
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        run: cargo test --locked --release --target wasm32-unknown-unknown -p sim --lib opening_tills_in_the_supermarket
+
+  # Keep the existing required check name. A skipped or failed dependency must not pass it.
+  validate:
+    needs: [native, wasm]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all platforms
+        env:
+          NATIVE: ${{ needs.native.result }}
+          WASM: ${{ needs.wasm.result }}
+        run: test "$NATIVE" = success && test "$WASM" = success
