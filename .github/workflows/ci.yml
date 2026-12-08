@@ -18,7 +18,9 @@ concurrency:
 jobs:
   validate:
     name: validate
-    runs-on: ubuntu-latest
+    # The project's dev/target host is Windows; simulator libm differences make
+    # long deterministic runs diverge on Linux. Keep CI on the supported platform.
+    runs-on: windows-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
