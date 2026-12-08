@@ -1165,6 +1165,25 @@ impl Sim {
         }
     }
 
+    /// Whether someone arriving at `p` would actually walk in. Real people don't push into a packed
+    /// crowd: past Fruin LOS F (> 2.15 people/m², here 7+ people within 1 m) they go round or turn
+    /// back, and no floor holds more than 1.5 people/m² overall. Without this, a floor where more
+    /// people arrive than can leave grows without limit (2,163 people on 280 m² after 2.75 h).
+    fn room_at(&self, p: Pt) -> bool {
+        const CROWD_R: f64 = 1.0;
+        const CROWD_N: usize = 7;
+        let cap = (self.space.width_m * self.space.depth_m * 1.5).clamp(50.0, 3000.0) as usize;
+        if self.agents.len() >= cap {
+            return false;
+        }
+        self.agents
+            .iter()
+            .filter(|a| dist(a.pos, p) < CROWD_R)
+            .take(CROWD_N)
+            .count()
+            < CROWD_N
+    }
+
     fn spawn(&mut self, pos: Pt, kind: PersonKind, goal: Goal, speed_factor: f64) -> u32 {
         // plans drawn in the editor: nobody appears inside a fixture (they could never get out)
         let pos = if self.layout.robust { self.standable(pos) } else { pos };
@@ -1311,9 +1330,14 @@ impl Sim {
             let p = if self.layout.buyers_in_store {
                 spot
             } else {
-                self.entries.push_back(self.t);
                 self.entrance_spawn()
             };
+            if !self.room_at(p) {
+                continue;
+            }
+            if !self.layout.buyers_in_store {
+                self.entries.push_back(self.t);
+            }
             self.spawn(
                 p,
                 PersonKind::Shopper,
@@ -1333,6 +1357,9 @@ impl Sim {
                 .rng
                 .range(self.layout.browse_dwell_s.0, self.layout.browse_dwell_s.1);
             let p = self.entrance_spawn();
+            if !self.room_at(p) {
+                continue;
+            }
             self.spawn(
                 p,
                 PersonKind::Shopper,
@@ -1354,6 +1381,7 @@ impl Sim {
                 f64::INFINITY
             };
             let r = self.rng.f64();
+            let via_entrance = r >= 0.85;
             let (from, to) = if r < 0.35 {
                 (self.random_on(self.layout.west), self.random_on(self.layout.east))
             } else if r < 0.7 {
@@ -1367,7 +1395,6 @@ impl Sim {
                 let f = self.random_on(side);
                 (f, self.layout.entrance_out)
             } else {
-                self.entries.push_back(self.t);
                 let side = if self.rng.chance(0.5) {
                     self.layout.west
                 } else {
@@ -1376,6 +1403,12 @@ impl Sim {
                 let to = self.random_on(side);
                 (self.entrance_spawn(), to)
             };
+            if !self.room_at(from) {
+                continue;
+            }
+            if via_entrance {
+                self.entries.push_back(self.t);
+            }
             self.spawn(from, PersonKind::Passer, Goal::Exit(to), 1.0);
         }
     }
@@ -2547,5 +2580,32 @@ impl Sim {
 
     pub fn is_in_queue_zone(&self, p: Pt) -> bool {
         contains(&self.layout.queue_zone, p)
+    }
+}
+
+#[cfg(test)]
+mod crowd_cap_tests {
+    use super::*;
+
+    /// Far more people arriving than one checkout and a 2 m walkway can carry: the floor must fill
+    /// up and then stay bounded (people turn away), never grow without limit.
+    #[test]
+    fn overloaded_floor_stays_bounded() {
+        let space = Space::demo_concourse();
+        let c = Controls {
+            checkout_per_min: 30.0,
+            passers_per_min: 90.0,
+            seed: 42,
+            ..Controls::default()
+        };
+        let cap = (space.width_m * space.depth_m * 1.5) as usize;
+        let mut s = Sim::new(space, c);
+        let mut peak = 0;
+        for _ in 0..(30 * 60 * 10) {
+            s.step(0.1);
+            peak = peak.max(s.agents.len());
+        }
+        assert!(peak <= cap, "peak {peak} people > cap {cap}");
+        assert!(peak > 60, "the floor should still get crowded (peak {peak})");
     }
 }
