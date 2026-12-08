@@ -1,0 +1,125 @@
+//! Settings (AI engine and key) and the data-kept statement.
+
+use super::common::*;
+use crate::ai;
+use crate::settings::{Settings, SettingsUpdate};
+use crate::state::Shared;
+use axum::Json;
+use axum::extract::State;
+use serde::Serialize;
+
+#[derive(Serialize)]
+pub struct SettingsTest {
+    pub ok: bool,
+    pub latency_ms: u64,
+    pub model: String,
+    pub message: String,
+}
+
+#[derive(Serialize)]
+pub(super) struct DataKept {
+    stored: Vec<&'static str>,
+    never_stored: Vec<&'static str>,
+    retention: Vec<&'static str>,
+}
+
+pub(super) async fn get_settings(State(s): State<Shared>) -> Json<Settings> {
+    Json(s.settings().public())
+}
+
+pub(super) async fn post_settings(State(s): State<Shared>, Json(u): Json<SettingsUpdate>) -> ApiResult<Settings> {
+    s.settings().update(u).map(Json).map_err(bad)
+}
+
+pub(super) async fn test_settings(State(s): State<Shared>) -> Json<SettingsTest> {
+    let cfg = s.settings().ai_config();
+    Json(ai::test_connection(&s.http, &cfg).await)
+}
+
+pub(super) async fn data_kept() -> Json<DataKept> {
+    Json(DataKept {
+        stored: vec![
+            "Counts per zone every 5 s (arrivals, waiting, passing)",
+            "Heat grid values (0.5 m cells, every 10 s)",
+            "Anonymous positions (x, y in metres) and track ids",
+            "Alerts, dispatches and checks with timestamps",
+        ],
+        never_stored: vec![
+            "Video or camera images",
+            "Faces or any biometric data",
+            "Names, phone numbers or payment data",
+        ],
+        retention: vec![
+            "Raw counts and grids: 30 days",
+            "Minute and hour summaries: kept for reports",
+            "Snap & suggest photos: face-blurred on the device, sent once to HY4, discarded after the answer",
+        ],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testkit::*;
+    use crate::routes::router;
+
+    #[tokio::test]
+    async fn settings_never_return_the_key() {
+        let (app, _) = app();
+        let (_, v) = call(
+            &app,
+            post_json("/api/settings", json!({"api_key": "sk-supersecret-0123456789"})),
+        )
+        .await;
+        assert_eq!(v["api_key_set"], true);
+        assert!(!v.to_string().contains("supersecret"));
+        let (_, v) = call(&app, Request::get("/api/settings").body(Body::empty()).unwrap()).await;
+        assert_eq!(v["api_key_hint"], "sk-…6789");
+        assert!(v.get("api_key").is_none());
+    }
+
+    #[tokio::test]
+    async fn settings_need_the_admin_pin() {
+        let (app, _) = room_app();
+        let boss = join_as(&app, "Tuan", "manager").await;
+        let (st, _, _) = call_as(&app, "GET", "/api/settings", Some(&boss), None, &[]).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        let (st, _, _) = call_as(
+            &app,
+            "POST",
+            "/api/settings",
+            Some(&boss),
+            Some(json!({})),
+            &[("x-admin-pin", "1111")],
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        let (st, _, _) = call_as(
+            &app,
+            "POST",
+            "/api/settings",
+            Some(&boss),
+            Some(json!({})),
+            &[("x-admin-pin", "0000")],
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+
+        // a room without FLOWLINE_ADMIN_PIN: read-only
+        let auth = crate::auth::Auth::new(Some("4821".into()), None);
+        let state = AppState::with_auth(space::Space::demo_concourse(), SettingsStore::load(None, None), auth);
+        let app = router(state, None);
+        let boss = join_as(&app, "Tuan", "manager").await;
+        let (st, _, _) = call_as(&app, "GET", "/api/settings", Some(&boss), None, &[]).await;
+        assert_eq!(st, StatusCode::OK);
+        let (st, _, _) = call_as(
+            &app,
+            "POST",
+            "/api/settings",
+            Some(&boss),
+            Some(json!({})),
+            &[("x-admin-pin", "0000")],
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+    }
+}

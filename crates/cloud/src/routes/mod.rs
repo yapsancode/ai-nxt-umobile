@@ -1,0 +1,64 @@
+//! REST + SSE routes: exactly the endpoints listed at the bottom of `web/src/api/types.ts`.
+//! One module per area; this file only assembles the router.
+
+mod common;
+mod eval;
+mod live;
+mod plan;
+mod settings;
+mod sites;
+mod team;
+#[cfg(test)]
+mod testkit;
+
+pub use settings::SettingsTest;
+
+use crate::auth::{self, ApiErr as ApiError};
+use crate::state::Shared;
+use axum::Router;
+use axum::http::StatusCode;
+use axum::routing::{delete, get, post};
+use std::path::PathBuf;
+use tower_http::services::{ServeDir, ServeFile};
+
+pub fn router(state: Shared, dist: Option<PathBuf>) -> Router {
+    let api = Router::new()
+        .route("/space", get(sites::get_space))
+        .route("/sites", get(sites::get_sites))
+        .route("/site", post(sites::post_site))
+        .route("/sites/{id}/space", get(sites::get_site_space))
+        .route("/spaces/check", post(sites::check_space))
+        .route("/spaces", post(sites::save_space))
+        .route("/spaces/{id}", delete(sites::delete_space))
+        .route("/stream", get(live::stream))
+        .route("/scenario", get(live::get_scenario).post(live::post_scenario))
+        .route("/whatif", get(plan::get_whatif))
+        .route("/recommend", post(plan::recommend))
+        .route("/dispatch", post(team::dispatch))
+        .route("/tasks", get(team::get_tasks))
+        .route("/tasks/{id}/ack", post(team::ack))
+        .route("/tasks/{id}/done", post(team::done))
+        .route("/tasks/{id}/decline", post(team::decline))
+        .route("/history", get(live::get_history))
+        .route("/evaluation", get(eval::get_evaluation))
+        .route("/settings", get(settings::get_settings).post(settings::post_settings))
+        .route("/settings/test", post(settings::test_settings))
+        .route("/data-kept", get(settings::data_kept))
+        .route("/plan", post(plan::post_plan))
+        .route("/health", get(team::health).options(team::health_options))
+        .route("/join", post(team::join))
+        .route("/me", get(team::me))
+        .route("/leave", post(team::leave))
+        .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "unknown endpoint".into()) })
+        // Added last so it wraps every route above (join/me/leave/health are let through inside).
+        .layer(axum::middleware::from_fn_with_state(state.clone(), auth::guard));
+    let app = Router::new().nest("/api", api).with_state(state);
+    match dist {
+        // SPA: unknown paths serve index.html so client-side routes survive a refresh.
+        Some(d) => app.fallback_service(ServeDir::new(&d).fallback(ServeFile::new(d.join("index.html")))),
+        None => app.route(
+            "/",
+            get(|| async { "Flowline API is running. Start the dashboard with: cd web && npm run dev" }),
+        ),
+    }
+}
