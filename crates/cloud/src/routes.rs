@@ -50,17 +50,21 @@ fn internal(msg: impl Into<String>) -> ApiError {
 type ApiResult<T> = Result<Json<T>, ApiError>;
 
 pub fn router(state: Shared, dist: Option<PathBuf>) -> Router {
+    let durable = axum::middleware::from_fn_with_state(state.clone(), durable_response);
     let api = Router::new()
         .route("/space", get(get_space))
         .route("/stream", get(stream))
-        .route("/scenario", get(get_scenario).post(post_scenario))
+        .route(
+            "/scenario",
+            get(get_scenario).merge(post(post_scenario).route_layer(durable.clone())),
+        )
         .route("/whatif", get(get_whatif))
         .route("/recommend", post(recommend))
-        .route("/dispatch", post(dispatch))
+        .route("/dispatch", post(dispatch).route_layer(durable.clone()))
         .route("/tasks", get(get_tasks))
-        .route("/tasks/{id}/ack", post(ack))
-        .route("/tasks/{id}/done", post(done))
-        .route("/tasks/{id}/decline", post(decline))
+        .route("/tasks/{id}/ack", post(ack).route_layer(durable.clone()))
+        .route("/tasks/{id}/done", post(done).route_layer(durable.clone()))
+        .route("/tasks/{id}/decline", post(decline).route_layer(durable))
         .route("/history", get(get_history))
         .route("/evaluation", get(get_evaluation))
         .route("/settings", get(get_settings).post(post_settings))
@@ -83,6 +87,29 @@ pub fn router(state: Shared, dist: Option<PathBuf>) -> Router {
             get(|| async { "Flowline API is running. Start the dashboard with: cd web && npm run dev" }),
         ),
     }
+}
+
+/// Incident writes are acknowledged only after their history is on disk (when recording).
+async fn durable_response(
+    State(s): State<Shared>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let failure = || {
+        ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Cannot save incident history; check the host disk and refresh before retrying".into(),
+        )
+        .into_response()
+    };
+    if s.flush().await.is_err() {
+        return failure();
+    }
+    let res = next.run(req).await;
+    if res.status().is_success() && s.flush().await.is_err() {
+        return failure();
+    }
+    res
 }
 
 async fn get_space(State(s): State<Shared>) -> Json<space::Space> {
@@ -464,24 +491,29 @@ async fn test_settings(State(s): State<Shared>) -> Json<SettingsTest> {
     Json(ai::test_connection(&s.http, &cfg).await)
 }
 
-async fn data_kept() -> Json<DataKept> {
+async fn data_kept(State(s): State<Shared>) -> Json<DataKept> {
     Json(DataKept {
-        stored: vec![
-            "Counts per zone every 5 s (arrivals, waiting, passing)",
-            "Heat grid values (0.5 m cells, every 10 s)",
-            "Anonymous positions (x, y in metres) and track ids",
-            "Alerts, dispatches and checks with timestamps",
-        ],
+        stored: if s.recording() {
+            vec![
+                "SQLite on the demo host: scenario events, alerts, staff actions and passage/entrance checks",
+                "Simulated zone counts every 5 simulation seconds; one numeric heat grid every 10",
+            ]
+        } else {
+            vec!["Live scenario history in memory only"]
+        },
         never_stored: vec![
             "Video or camera images",
             "Faces or any biometric data",
             "Names, phone numbers or payment data",
         ],
-        retention: vec![
-            "Raw counts and grids: 30 days",
-            "Minute and hour summaries: kept for reports",
-            "Snap & suggest photos: face-blurred on the device, sent once to HY4, discarded after the answer",
-        ],
+        retention: if s.recording() {
+            vec![
+                "Raw counts and grids expire after 30 days, checked on startup and sampling",
+                "Incident history stays in the local database; the dashboard shows up to 500 recent events",
+            ]
+        } else {
+            vec!["History ends when the server stops"]
+        },
     })
 }
 
@@ -520,6 +552,58 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
         assert!(v["width_m"].as_f64().unwrap() > 0.0);
         assert!(v["zones"].as_array().unwrap().len() >= 3);
+    }
+
+    #[tokio::test]
+    async fn only_incident_writes_flush_pending_history() {
+        struct TempDir(PathBuf);
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let tmp = std::env::var_os("TMPDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let dir = TempDir(tmp.join(format!("flowline-route-scope-{}", getrandom::u64().unwrap())));
+        std::fs::create_dir(&dir.0).unwrap();
+        let path = dir.0.join("test.sqlite3");
+        let archive = store::Archive::open(&path, true).await.unwrap();
+        let observer = store::Archive::open(&path, true).await.unwrap();
+        let state = AppState::configured(
+            space::Space::demo_concourse(),
+            SettingsStore::load(None, None),
+            auth::Auth::open(),
+            Some(archive),
+            Vec::new(),
+        );
+        // No simulation loop: only a route's durability layer can flush this marker.
+        state.lock().log("check", "scope probe".into());
+        let app = router(state, None);
+        for req in [
+            Request::get("/api/scenario").body(Body::empty()).unwrap(),
+            post_json("/api/settings", json!({})),
+            post_json("/api/leave", json!({})),
+        ] {
+            let uri = req.uri().clone();
+            assert_eq!(call(&app, req).await.0, StatusCode::OK);
+            assert!(
+                observer.history(10).await.unwrap().is_empty(),
+                "{uri} flushed the archive"
+            );
+        }
+        assert_eq!(
+            call(&app, post_json("/api/scenario", json!({}))).await.0,
+            StatusCode::OK
+        );
+        assert!(
+            observer
+                .history(10)
+                .await
+                .unwrap()
+                .iter()
+                .any(|e| e.text == "scope probe")
+        );
     }
 
     #[tokio::test]

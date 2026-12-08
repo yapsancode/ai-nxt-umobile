@@ -6,7 +6,7 @@ One line per decision. Newest last. **Status**: decided · pick (can be overturn
 |---|---|---|---|
 | 7 Dec | Challenge 01: Intelligent Visitor Flow and Space Utilisation | decided | Team's assigned challenge |
 | 7 Dec | Rust core (tokio, axum) | decided | Team preference; speed; reference repos monocode/chimera |
-| 7 Dec | PostgreSQL + TimescaleDB + PostGIS via sqlx | decided | Time series + spatial zones + LISTEN/NOTIFY in one store; beats MariaDB for this workload |
+| 7 Dec | PostgreSQL + TimescaleDB + PostGIS via sqlx | superseded | Original design, not shipped; replaced by SQLite below |
 | 7 Dec | Browser on localhost (not a native app) | decided | Reaches control room and floor phones; native later via Tauri or GPUI |
 | 7 Dec | Tencent HY4: hy4-flash (fast text), hy4 (recommendation) via TokenHub | decided | Tencent partner models; OpenAI-compatible API |
 | 7 Dec | three.js r187 (WebGPU + TSL), R3F v10 beta, fallback R3F v9 | decided | Latest; gate on 8 Dec |
@@ -25,3 +25,4 @@ One line per decision. Newest last. **Status**: decided · pick (can be overturn
 | 7 Dec | Heat grid stored as one array row per site per 10 s | decided | Per-cell rows would be ~11k rows/s at 100 sites |
 | 7 Dec | Positioning: effect on the shared passage + simulate before acting + verify passage and entrance | decided | Xovis/V-Count already do predictive wait and lane alerts |
 | 7 Dec | Simulation result (~half the rule's blocked time, ~28% less cashier time) is a target | decided | Toy model only (tools/policy_sim.py); must be reproduced in the Rust sim |
+| 8 Dec | SQLite via sqlx on the demo host | decided | Owner chose a local file instead of PostgreSQL. The existing Rust engine and API still drive the UI; the database archives observations and incident history. No PostgreSQL data migration required in this repository. |
