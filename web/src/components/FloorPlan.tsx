@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import type { Frame, Level, Los, PlanSample, Pt, Space } from '../api/types'
-import { LEVEL_COLOR, bbox, losOf, pointInPoly } from '../util'
+import { bbox, losOf, pointInPoly } from '../util'
+import { useTheme, type Palette } from '../theme'
 
 export type DotKind = 'shopper' | 'passer' | 'staff' | 'group' | 'waiting'
 export interface Dot {
@@ -22,28 +23,8 @@ export interface FloorView {
   spillLabel?: boolean
 }
 
-const C = {
-  wall: '#C9C9C2',
-  ink: '#F3F3EE',
-  sub: '#A6A69E',
-  dim: '#6E6E67',
-  fix: '#262624',
-  fixL: '#4A4A46',
-  link: '#7FA2FF',
-  blue: '#0000F2',
-  red: '#FF6B5E',
-  amber: '#EDB045',
-  green: '#7ED79B',
-  bg: '#171715',
-}
-
-export const DOT_COLOR: Record<DotKind, string> = {
-  shopper: C.ink,
-  passer: C.link,
-  staff: '#B9B9B0',
-  group: '#8E8E87',
-  waiting: C.amber,
-}
+export type DotColors = Record<DotKind, string>
+export const dotColors = (p: Palette): DotColors => ({ shopper: p.shopper, passer: p.passer, staff: p.staff, group: p.group, waiting: p.amber })
 
 export function viewFromFrame(f: Frame, heat = false): FloorView {
   const dots: Dot[] = f.people.map((p) => ({
@@ -122,6 +103,10 @@ function zoneCands(b: Box, fs: number): Cand[] {
 }
 
 export function FloorPlan({ space, view, className }: { space: Space; view: FloorView; className?: string }) {
+  const { palette: P } = useTheme()
+  const C = { wall: P.wall, ink: P.ink, sub: P.sub, dim: P.dim, fix: P.fix, fixL: P.fixL, link: P.link, blue: P.blue, red: P.red, amber: P.amber, green: P.green, bg: P.planBg }
+  const DOT_COLOR = dotColors(P)
+  const levelColor: Record<Level, string> = { clear: P.green, busy: P.amber, crowded: P.amber, blocked: P.red }
   const W = space.width_m
   const D = space.depth_m
   const m = 0.7
@@ -170,7 +155,7 @@ export function FloorPlan({ space, view, className }: { space: Space; view: Floo
     }
     return { tillBadges, areas, spillLbl, br }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [space, view.lanesOpen, spillKey])
+  }, [space, view.lanesOpen, spillKey, P])
 
   const heat = view.heat
   const heatCells = useMemo(() => {
@@ -184,13 +169,13 @@ export function FloorPlan({ space, view, className }: { space: Space; view: Floo
     return out
   }, [heat])
 
-  const wcol = LEVEL_COLOR[view.walkway]
-  const ecol = LEVEL_COLOR[view.entrance]
-  const halo = { stroke: C.bg, strokeWidth: 0.16, paintOrder: 'stroke' as const, strokeLinejoin: 'round' as const }
+  const wcol = levelColor[view.walkway]
+  const ecol = levelColor[view.entrance]
+  const halo = { stroke: P.halo, strokeWidth: 0.16, paintOrder: 'stroke' as const, strokeLinejoin: 'round' as const }
 
   return (
     <svg className={`plan ${className ?? ''}`} viewBox={vb} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`Floor plan of ${space.name}`}>
-      <rect x={-m} y={-m} width={W + 2 * m} height={D + 2 * m} fill="#141412" />
+      <rect x={-m} y={-m} width={W + 2 * m} height={D + 2 * m} fill={P.halo} />
       <rect x={0} y={0} width={W} height={D} fill={C.bg} />
 
       {/* areas: solid soft fills */}
@@ -227,7 +212,7 @@ export function FloorPlan({ space, view, className }: { space: Space; view: Floo
             key={f.id}
             points={pts(f.poly)}
             rx={0.1}
-            fill={f.kind === 'counter' ? (on ? '#1E2A6E' : '#2E2E2B') : C.fix}
+            fill={f.kind === 'counter' ? (on ? P.counterOn : P.counterOff) : C.fix}
             stroke={f.kind === 'counter' ? (on ? C.link : C.dim) : C.fixL}
             strokeWidth={f.kind === 'counter' ? 0.09 : 0.05}
           />
@@ -250,7 +235,7 @@ export function FloorPlan({ space, view, className }: { space: Space; view: Floo
           <line key={i} x1={w.a[0]} y1={w.a[1]} x2={w.b[0]} y2={w.b[1]} stroke={C.wall} strokeWidth={Math.max(w.thickness_m, 0.15)} />
         ))}
         {space.openings.map((o, i) => (
-          <line key={`o${i}`} x1={o.a[0]} y1={o.a[1]} x2={o.b[0]} y2={o.b[1]} stroke="#141412" strokeWidth={0.34} strokeLinecap="butt" />
+          <line key={`o${i}`} x1={o.a[0]} y1={o.a[1]} x2={o.b[0]} y2={o.b[1]} stroke={P.halo} strokeWidth={0.34} strokeLinecap="butt" />
         ))}
       </g>
 
@@ -285,8 +270,8 @@ export function FloorPlan({ space, view, className }: { space: Space; view: Floo
         const w = t.box.x1 - t.box.x0 + 0.3
         return (
           <g key={t.text}>
-            <rect x={(t.box.x0 + t.box.x1) / 2 - w / 2} y={t.box.y0 - 0.1} width={w} height={t.box.y1 - t.box.y0 + 0.2} rx={0.2} fill={t.open ? C.blue : '#2E2E2B'} stroke={t.open ? C.link : C.dim} strokeWidth={0.05} />
-            <text x={(t.box.x0 + t.box.x1) / 2} y={t.y} textAnchor="middle" fontFamily="Inter, sans-serif" fontSize={t.fs} fontWeight={600} fill={t.fill}>
+            <rect x={(t.box.x0 + t.box.x1) / 2 - w / 2} y={t.box.y0 - 0.1} width={w} height={t.box.y1 - t.box.y0 + 0.2} rx={0.2} fill={t.open ? C.blue : P.counterOff} stroke={t.open ? C.link : C.dim} strokeWidth={0.05} />
+            <text x={(t.box.x0 + t.box.x1) / 2} y={t.y} textAnchor="middle" fontFamily="Inter, sans-serif" fontSize={t.fs} fontWeight={600} fill={t.open ? '#ffffff' : t.fill}>
               {t.text}
             </text>
           </g>

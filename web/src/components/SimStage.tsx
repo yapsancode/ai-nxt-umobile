@@ -6,6 +6,7 @@ import type { FloorView } from './FloorPlan'
 import { Icon } from './Icon'
 import { useInterp } from './replay'
 import { LEVEL_TONE, LEVEL_WORD, mmss } from '../util'
+import { useTheme } from '../theme'
 
 type Mode = 'mine' | 'nothing' | 'side'
 const SPEEDS = [1, 5, 20]
@@ -53,6 +54,7 @@ const T = 17
 const B = 14
 
 function Chart({ mine, nothing, pos, n, markS, onSeek }: { mine: PlanRun; nothing: PlanRun; pos: number; n: number; markS: number | null; onSeek: (p: number) => void }) {
+  const P = useTheme().palette
   const ref = useRef<HTMLDivElement | null>(null)
   const [w, setW] = useState(600)
   useEffect(() => {
@@ -111,23 +113,23 @@ function Chart({ mine, nothing, pos, n, markS, onSeek }: { mine: PlanRun; nothin
         <text x={w} y={9} textAnchor="end" className="axis">p/m²</text>
         {[0, 1].map((k) => (
           <g key={k}>
-            <line x1={L} x2={L + pw} y1={T + ph * k} y2={T + ph * k} stroke="#2F2F2C" />
+            <line x1={L} x2={L + pw} y1={T + ph * k} y2={T + ph * k} stroke={P.grid} />
             <text x={L - 4} y={T + ph * k + 3} textAnchor="end" className="axis">{k === 0 ? qMax : 0}</text>
             <text x={L + pw + 4} y={T + ph * k + 3} className="axis">{k === 0 ? dMax : 0}</text>
           </g>
         ))}
         {ticks.map((i) => (
           <g key={i}>
-            <line x1={x(i)} x2={x(i)} y1={T + ph} y2={T + ph + 3} stroke="#6E6E67" />
+            <line x1={x(i)} x2={x(i)} y1={T + ph} y2={T + ph + 3} stroke={P.tick} />
             <text x={x(i)} y={CH - 2} textAnchor="middle" className="axis">{clockAt(i)}</text>
           </g>
         ))}
-        <path d={path(nothing, 'walkway', yd)} fill="none" stroke="#F3F3EE" strokeOpacity={0.5} strokeWidth={1.2} strokeDasharray="4 3" />
-        <path d={path(nothing, 'queue', yq)} fill="none" stroke="#7FA2FF" strokeOpacity={0.7} strokeWidth={1.5} strokeDasharray="4 3" />
-        <path d={path(mine, 'walkway', yd)} fill="none" stroke="#F3F3EE" strokeWidth={1.4} />
-        <path d={path(mine, 'queue', yq)} fill="none" stroke="#7FA2FF" strokeWidth={1.8} />
-        {markI !== null && <line x1={x(markI)} x2={x(markI)} y1={T - 2} y2={T + ph} stroke="#F3F3EE" strokeOpacity={0.6} strokeDasharray="2 2" />}
-        <line x1={px} x2={px} y1={T - 2} y2={T + ph} stroke="#F3F3EE" strokeWidth={1.5} />
+        <path d={path(nothing, 'walkway', yd)} fill="none" stroke={P.ink} strokeOpacity={0.5} strokeWidth={1.2} strokeDasharray="4 3" />
+        <path d={path(nothing, 'queue', yq)} fill="none" stroke={P.link} strokeOpacity={0.7} strokeWidth={1.5} strokeDasharray="4 3" />
+        <path d={path(mine, 'walkway', yd)} fill="none" stroke={P.ink} strokeWidth={1.4} />
+        <path d={path(mine, 'queue', yq)} fill="none" stroke={P.link} strokeWidth={1.8} />
+        {markI !== null && <line x1={x(markI)} x2={x(markI)} y1={T - 2} y2={T + ph} stroke={P.ink} strokeOpacity={0.6} strokeDasharray="2 2" />}
+        <line x1={px} x2={px} y1={T - 2} y2={T + ph} stroke={P.ink} strokeWidth={1.5} />
       </svg>
     </div>
   )

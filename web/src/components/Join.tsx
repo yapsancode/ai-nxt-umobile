@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { ApiError, api } from '../api/client'
+import { ThemeToggle } from './ThemeToggle'
 import type { Me, Role } from '../api/types'
 
 const NAME_KEY = 'flowline_name'
@@ -49,6 +50,7 @@ export function Join({ onJoined, notice }: { onJoined: (me: Me) => void; notice?
 
   return (
     <div className="join-wrap">
+      <ThemeToggle className="theme-corner" />
       <form className="card join" onSubmit={submit} aria-labelledby="join-h">
         <div className="wordmark join-mark">Flowline</div>
         <h1 id="join-h">Join the Flowline demo</h1>

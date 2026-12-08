@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { Level, Pt } from '../../api/types'
+import type { Palette } from '../../theme'
 
 /** Camera and mode state shared between the DOM shell (pointer input) and the scene (useFrame). Mutated, never React state. */
 export interface Ctl {
@@ -75,26 +76,16 @@ export const bboxOf = (poly: Pt[]): Rect => {
   return { x0, y0, x1, y1 }
 }
 
-export const PALETTE = {
-  bg: '#141412',
-  wall: '#C9C9C2',
-  wallTop: '#DADAD3',
-  floor: '#A3A39D',
-  rim: '#6C6C67',
-  slabSide: '#55554F',
-  blue: '#0000F2',
-  link: '#7FA2FF',
-  red: '#FF6B5E',
-  amber: '#EDB045',
-  green: '#7ED79B',
-}
+/** '#RRGGBB' -> 'r,g,b' for rgba() strings. */
+export const rgbOf = (hex: string) => `${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)}`
 
-export const LEVEL_TINT: Record<Level, { color: string; opacity: number }> = {
-  clear: { color: '#0000F2', opacity: 0.1 },
-  busy: { color: '#EDB045', opacity: 0.26 },
-  crowded: { color: '#FF6B5E', opacity: 0.16 },
-  blocked: { color: '#FF6B5E', opacity: 0.22 },
-}
+/** Zone tint colour + opacity per level, from the theme palette. */
+export const levelTint = (p: Palette): Record<Level, { color: string; opacity: number }> => ({
+  clear: { color: p.blue, opacity: 0.1 },
+  busy: { color: p.amber, opacity: 0.26 },
+  crowded: { color: p.red, opacity: 0.16 },
+  blocked: { color: p.red, opacity: 0.22 },
+})
 
 export interface LabelDef {
   id: string
@@ -153,13 +144,13 @@ export function gridTexture(): THREE.CanvasTexture {
   return t
 }
 
-export function hatchTexture(): THREE.CanvasTexture {
+export function hatchTexture(red = '255,107,94'): THREE.CanvasTexture {
   const c = document.createElement('canvas')
   c.width = c.height = 64
   const g = c.getContext('2d')!
-  g.fillStyle = 'rgba(255,107,94,0.22)'
+  g.fillStyle = `rgba(${red},0.22)`
   g.fillRect(0, 0, 64, 64)
-  g.strokeStyle = 'rgba(255,107,94,1)'
+  g.strokeStyle = `rgba(${red},1)`
   g.lineWidth = 8
   g.beginPath()
   for (const o of [-64, 0, 64]) {

@@ -14,6 +14,7 @@ const P: Record<string, string> = {
   tag: 'M4 12l8-8h8v8l-8 8z M16 8v.1',
   cup: 'M5 9h11v6a4 4 0 01-4 4H9a4 4 0 01-4-4z M16 10h2a2 2 0 010 4h-2 M8 4v2 M12 4v2',
   sun: 'M12 8a4 4 0 100 8 4 4 0 000-8z M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M19 5l-2 2 M7 17l-2 2',
+  moon: 'M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z',
   pulse: 'M3 12h4l3-7 4 14 3-7h4',
   trend: 'M3 17l6-6 4 4 8-8 M15 7h6v6',
   columns: 'M4 5h7v14H4z M13 5h7v14h-7z',

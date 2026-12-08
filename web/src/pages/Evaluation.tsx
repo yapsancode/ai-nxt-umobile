@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import type { EvalPolicy, Evaluation as Ev } from '../api/types'
+import { useTheme, type Palette } from '../theme'
 
 type Key = 'blocked_s' | 'obstruction_to_alert_s' | 'missed_alerts' | 'false_alerts' | 'avg_wait_s' | 'abandoned' | 'staff_min'
 const METRICS: { k: Key; t: string; tech: string; u: string }[] = [
@@ -12,11 +13,13 @@ const METRICS: { k: Key; t: string; tech: string; u: string }[] = [
   { k: 'abandoned', t: 'Customers who gave up', tech: 'abandoned', u: 'people' },
   { k: 'staff_min', t: 'Extra staff time', tech: 'staff minutes', u: 'min' },
 ]
-const COLOR: Record<EvalPolicy['policy'], string> = { none: '#6E6E67', rule: '#7FA2FF', flowline: '#0000F2' }
+const colorOf = (p: Palette): Record<EvalPolicy['policy'], string> => ({ none: p.barNone, rule: p.link, flowline: p.blue })
 
 const fmt = (v: number | null) => (v === null ? 'n/a' : Number.isInteger(v) ? String(v) : v.toFixed(1))
 
 export function Evaluation() {
+  const P = useTheme().palette
+  const COLOR = colorOf(P)
   const [ev, setEv] = useState<Ev | null>(null)
   const [err, setErr] = useState<string | null>(null)
   useEffect(() => {
@@ -75,7 +78,7 @@ export function Evaluation() {
             <div className="legend">
               {ev.policies.map((p) => (
                 <span key={p.policy}>
-                  <i style={{ background: COLOR[p.policy], border: '1px solid #7FA2FF' }} />
+                  <i style={{ background: COLOR[p.policy], border: `1px solid ${P.link}` }} />
                   {p.label}
                 </span>
               ))}

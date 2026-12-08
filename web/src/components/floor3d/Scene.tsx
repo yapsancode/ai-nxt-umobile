@@ -5,13 +5,14 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import type { Level, Pt, Space } from '../../api/types'
 import type { Dot } from '../FloorPlan'
 import { People } from './People'
+import { useTheme } from '../../theme'
 import {
   CUT_WALL_H,
   FLAT_WALL_H,
   ISO_AZ,
   ISO_EL,
-  LEVEL_TINT,
-  PALETTE,
+  levelTint,
+  rgbOf,
   PLAN_EL,
   TRANSITION_S,
   WALL_H,
@@ -109,6 +110,7 @@ function Rig({ space, ctl }: { space: Space; ctl: Ctl }) {
 // ------------------------------------------------------------------ floor
 
 function Floor({ space }: { space: Space }) {
+  const S = useTheme().palette.scene
   const W = space.width_m
   const D = space.depth_m
   const grid = useMemo(() => {
@@ -122,15 +124,15 @@ function Floor({ space }: { space: Space }) {
     <group>
       <mesh position={[W / 2, -0.25, D / 2]}>
         <boxGeometry args={[W + rim * 2, 0.5, D + rim * 2]} />
-        <meshStandardMaterial color={PALETTE.slabSide} roughness={0.95} />
+        <meshStandardMaterial color={S.slabSide} roughness={0.95} />
       </mesh>
       <mesh rotation-x={-Math.PI / 2} position={[W / 2, 0.002, D / 2]}>
         <planeGeometry args={[W + rim * 2, D + rim * 2]} />
-        <meshStandardMaterial color={PALETTE.rim} roughness={0.95} />
+        <meshStandardMaterial color={S.rim} roughness={0.95} />
       </mesh>
       <mesh rotation-x={-Math.PI / 2} position={[W / 2, 0.008, D / 2]}>
         <planeGeometry args={[W, D]} />
-        <meshStandardMaterial color={PALETTE.floor} map={grid} roughness={0.92} />
+        <meshStandardMaterial color={S.floor} map={grid} roughness={0.92} />
       </mesh>
     </group>
   )
@@ -213,6 +215,7 @@ const smooth01 = (x: number) => {
 }
 
 function Walls({ space, ctl }: { space: Space; ctl: Ctl }) {
+  const S = useTheme().palette.scene
   const walls = useMemo(() => buildWalls(space), [space])
   const refs = useRef<(THREE.Group | null)[]>([])
   const hs = useRef<number[]>([])
@@ -247,7 +250,7 @@ function Walls({ space, ctl }: { space: Space; ctl: Ctl }) {
                 {p.glass ? (
                   <meshStandardMaterial color="#27303F" roughness={0.15} metalness={0.5} transparent opacity={0.82} />
                 ) : (
-                  <meshStandardMaterial color={PALETTE.wall} roughness={0.9} />
+                  <meshStandardMaterial color={S.wall} roughness={0.9} />
                 )}
               </mesh>
             ))}
@@ -277,6 +280,7 @@ function Bevel({ w, h, d, y, color, x = 0, z = 0, r = 0.035, rough = 0.85 }: { w
 }
 
 function Fixture({ f, r, ctl, open, shadowTex }: { f: Space['fixtures'][number]; r: Rect; ctl: Ctl; open: boolean; shadowTex: THREE.Texture }) {
+  const shadowK = useTheme().palette.scene.shadowOpacity / 0.9
   const ref = useRef<THREE.Group>(null)
   useFrame(() => {
     if (ref.current) ref.current.scale.y = 1 - 0.94 * ctl.e
@@ -333,7 +337,7 @@ function Fixture({ f, r, ctl, open, shadowTex }: { f: Space['fixtures'][number];
     <>
       <mesh rotation-x={-Math.PI / 2} position={[cx + 0.12, 0.014, cz - 0.1]} renderOrder={1}>
         <planeGeometry args={[w + 0.9, d + 0.9]} />
-        <meshBasicMaterial map={shadowTex} transparent opacity={0.55} depthWrite={false} />
+        <meshBasicMaterial map={shadowTex} transparent opacity={0.55 * shadowK} depthWrite={false} />
       </mesh>
       <group ref={ref} position={[cx, 0.01, cz]}>
         {body}
@@ -477,7 +481,8 @@ function ZoneFill({ poly, color, opacity, y }: { poly: Pt[]; color: string; opac
 
 function Hatch({ target }: { target: Rect | null }) {
   const ref = useRef<THREE.Mesh>(null)
-  const tex = useMemo(() => hatchTexture(), [])
+  const redRgb = rgbOf(useTheme().palette.red)
+  const tex = useMemo(() => hatchTexture(redRgb), [redRgb])
   const mat = useRef<THREE.MeshBasicMaterial>(null)
   const cur = useRef<Rect & { a: number }>({ x0: 0, y0: 0, x1: 1, y1: 1, a: 0 })
   useEffect(() => () => tex.dispose(), [tex])
@@ -518,9 +523,11 @@ function Zones({ space, walkway, entrance, lanesOpen, hatch }: { space: Space; w
   const passage = space.zones.find((z) => z.kind === 'passage')
   const entry = space.zones.find((z) => z.kind === 'entry')
   const queues = space.zones.filter((z) => z.kind === 'queue')
-  const wt = LEVEL_TINT[walkway]
-  const et = LEVEL_TINT[entrance]
-  const dashCol = (l: Level) => (l === 'clear' ? '#5B78FF' : l === 'busy' ? PALETTE.amber : PALETTE.red)
+  const P = useTheme().palette
+  const tint = levelTint(P)
+  const wt = tint[walkway]
+  const et = tint[entrance]
+  const dashCol = (l: Level) => (l === 'clear' ? P.neutralDash : l === 'busy' ? P.amber : P.red)
   return (
     <>
       {passage && (
@@ -539,8 +546,8 @@ function Zones({ space, walkway, entrance, lanesOpen, hatch }: { space: Space; w
         const on = i < Math.max(1, lanesOpen)
         return (
           <group key={q.id}>
-            <ZoneFill poly={q.poly} color={PALETTE.amber} opacity={on ? 0.14 : 0.05} y={0.018} />
-            <Dashed poly={q.poly} color={PALETTE.amber} opacity={on ? 0.8 : 0.35} y={0.022} />
+            <ZoneFill poly={q.poly} color={P.amber} opacity={on ? 0.14 : 0.05} y={0.018} />
+            <Dashed poly={q.poly} color={P.amber} opacity={on ? 0.8 : 0.35} y={0.022} />
           </group>
         )
       })}
@@ -676,14 +683,16 @@ export interface SceneProps {
 export function Scene({ space, ctl, dots, smooth, walkway, entrance, lanesOpen, hatch, defsRef, rootRef }: SceneProps) {
   const passage = useMemo(() => space.zones.find((z) => z.kind === 'passage')?.poly ?? null, [space])
   const gl = useThree((s) => s.gl)
+  const { theme, palette } = useTheme()
+  const S = palette.scene
   useEffect(() => {
     gl.toneMapping = THREE.NoToneMapping
   }, [gl])
   return (
     <>
-      <color attach="background" args={[PALETTE.bg]} />
-      <hemisphereLight args={['#ffffff', '#8a8a84', 1.25]} />
-      <directionalLight position={[-14, 24, 16]} intensity={1.9} color="#fff8ee" />
+      <color key={theme} attach="background" args={[S.bg]} />
+      <hemisphereLight args={[S.hemiSky, S.hemiGround, S.hemi]} />
+      <directionalLight position={[-14, 24, 16]} intensity={S.sun} color="#fff8ee" />
       <directionalLight position={[16, 10, -8]} intensity={0.35} color="#dfe6ff" />
       <Rig space={space} ctl={ctl} />
       <Floor space={space} />

@@ -144,7 +144,6 @@ export function levelOf(l: Los): Level {
 }
 
 export const LEVEL_WORD: Record<Level, string> = { clear: 'Clear', busy: 'Busy', crowded: 'Crowded', blocked: 'Blocked' }
-export const LEVEL_COLOR: Record<Level, string> = { clear: '#7ED79B', busy: '#EDB045', crowded: '#EDB045', blocked: '#FF6B5E' }
 /** Same colours as the floor legend: clear = blue tint, busy = amber, crowded and blocked = red. */
 export const LEVEL_TONE: Record<Level, Tone> = { clear: 'neutral', busy: 'amber', crowded: 'red', blocked: 'red' }
 

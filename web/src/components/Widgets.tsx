@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import type { Alert, DataKept as DataKeptT, Frame, Space, ZoneRecord } from '../api/types'
 import { f1, f2, mmss, recordFor } from '../util'
+import { useTheme } from '../theme'
 
 export function Pill({ tone, children, title, className = '' }: { tone: 'neutral' | 'amber' | 'red' | 'green'; children: React.ReactNode; title?: string; className?: string }) {
   return (
@@ -133,6 +134,7 @@ export function RecordsTable({ records }: { records: ZoneRecord[] }) {
 }
 
 export function Trend({ trend }: { trend: Frame['trend'] }) {
+  const P = useTheme().palette
   const W = 640
   const H = 220
   const L = 44
@@ -157,7 +159,7 @@ export function Trend({ trend }: { trend: Frame['trend'] }) {
       <svg className="trend" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Queue length and passage density over the last 10 minutes">
         {ticks.map((k) => (
           <g key={k}>
-            <line x1={L} x2={W - R} y1={T + k * (H - T - B)} y2={T + k * (H - T - B)} stroke="#2F2F2C" strokeWidth={1} />
+            <line x1={L} x2={W - R} y1={T + k * (H - T - B)} y2={T + k * (H - T - B)} stroke={P.grid} strokeWidth={1} />
             <text x={L - 6} y={T + k * (H - T - B) + 3} textAnchor="end" className="axis">
               {Math.round(qMax * (1 - k))}
             </text>
@@ -168,14 +170,14 @@ export function Trend({ trend }: { trend: Frame['trend'] }) {
         ))}
         {dMax >= 0.72 && (
           <g>
-            <line x1={L} x2={W - R} y1={yd(0.72)} y2={yd(0.72)} stroke="#EDB045" strokeDasharray="5 4" strokeWidth={1} />
+            <line x1={L} x2={W - R} y1={yd(0.72)} y2={yd(0.72)} stroke={P.amber} strokeDasharray="5 4" strokeWidth={1} />
             <text x={L + 4} y={yd(0.72) - 4} className="axis amber-t">
               LOS D 0.72 p/m²
             </text>
           </g>
         )}
-        {n > 1 && <path d={qPath} fill="none" stroke="#7FA2FF" strokeWidth={2} />}
-        {n > 1 && <path d={dPath} fill="none" stroke="#EDB045" strokeWidth={2} />}
+        {n > 1 && <path d={qPath} fill="none" stroke={P.link} strokeWidth={2} />}
+        {n > 1 && <path d={dPath} fill="none" stroke={P.amber} strokeWidth={2} />}
         {xTicks.map((i) => (
           <text key={i} x={x(i)} y={H - B + 16} textAnchor="middle" className="axis">
             {trend[i].clock}
@@ -192,8 +194,8 @@ export function Trend({ trend }: { trend: Frame['trend'] }) {
         </text>
       </svg>
       <div className="legend">
-        <span><i style={{ background: '#7FA2FF' }} />Queue length (people, left axis)</span>
-        <span><i style={{ background: '#EDB045' }} />Passage density (p/m², right axis)</span>
+        <span><i style={{ background: P.link }} />Queue length (people, left axis)</span>
+        <span><i style={{ background: P.amber }} />Passage density (p/m², right axis)</span>
       </div>
     </div>
   )

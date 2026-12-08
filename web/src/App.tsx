@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ApiError, UNAUTH_EVENT, api, findLiveSession, isSolo, useStream } from './api/client'
 import type { Me, Space } from './api/types'
 import { DemoControls } from './components/DemoControls'
+import { ThemeToggle } from './components/ThemeToggle'
 import { Icon, type IconName } from './components/Icon'
 import { Join } from './components/Join'
 import { PresenceBar } from './components/Presence'
@@ -78,6 +79,7 @@ function StaffApp({ me, leave }: { me: Me; leave: () => void }) {
           <div className="wordmark">Flowline</div>
           <span className="muted small staff-name">{me.name}</span>
           <span className="spacer" />
+          <ThemeToggle />
           <button type="button" className="linkbtn small" onClick={leave}>
             Leave
           </button>
@@ -216,6 +218,7 @@ function ManagerApp({ me, leave }: { me: Me; leave: () => void }) {
             </>
           )}
           {isSolo() ? <SoloBar /> : <PresenceBar me={me} devices={frame?.devices ?? []} onLeave={leave} />}
+          <ThemeToggle />
           <DemoControls />
         </header>
         <Offline shown={!online} />

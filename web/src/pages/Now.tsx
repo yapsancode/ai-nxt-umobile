@@ -7,6 +7,7 @@ import { Floor3D } from '../components/Floor3D'
 import { FloorLegend } from '../components/FloorLegend'
 import { standingInWalkway } from '../components/Owner'
 import { AlertCard, DataKept, ForecastLine, Measures, RecordsTable, Trend } from '../components/Widgets'
+import { useTheme } from '../theme'
 import { ACTION_LABEL, LEVEL_TONE, LEVEL_WORD, clockSecs, levelOf, minutes, mmss, owner, taskLine, useApp } from '../util'
 
 const SOURCE: Record<Recommendation['source'], string> = { hy4: 'HY4', codebuddy: 'CodeBuddy', fallback: 'Built-in advice' }
@@ -34,13 +35,14 @@ function effect(o: WhatIfOption, dn: WhatIfOption | null): string {
 const secs = clockSecs
 
 function Spark({ trend }: { trend: Frame['trend'] }) {
+  const link = useTheme().palette.link
   const pts = trend.slice(-60)
   if (pts.length < 2) return <svg width={60} height={18} aria-hidden="true" />
   const max = Math.max(3, ...pts.map((p) => p.queue))
   const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${((i / (pts.length - 1)) * 58 + 1).toFixed(1)} ${(16 - (p.queue / max) * 14).toFixed(1)}`).join(' ')
   return (
     <svg width={60} height={18} viewBox="0 0 60 18" aria-label="Line length, last 10 minutes" role="img">
-      <path d={d} fill="none" stroke="#7FA2FF" strokeWidth={1.5} strokeLinejoin="round" />
+      <path d={d} fill="none" stroke={link} strokeWidth={1.5} strokeLinejoin="round" />
     </svg>
   )
 }

@@ -4,19 +4,23 @@ import * as THREE from 'three'
 import type { Pt } from '../../api/types'
 import { pointInPoly } from '../../util'
 import type { Dot, DotKind } from '../FloorPlan'
-import { DOT_COLOR } from '../FloorPlan'
+import { dotColors } from '../FloorPlan'
+import { useTheme, type Palette } from '../../theme'
 import { discShadowTexture, type Ctl } from './shared'
 
 const MAX = 400
 const FADE_S = 0.3
 
-// DOT_COLOR semantics; staff is darkened because a light grey figure disappears on the grey model floor.
-const COLORS: Record<DotKind, THREE.Color> = {
-  shopper: new THREE.Color(DOT_COLOR.shopper),
-  passer: new THREE.Color(DOT_COLOR.passer),
-  staff: new THREE.Color('#4F4F4B'),
-  group: new THREE.Color(DOT_COLOR.group),
-  waiting: new THREE.Color(DOT_COLOR.waiting),
+// dotColors() semantics; staff is darkened (dark theme) because a light grey figure disappears on the grey model floor.
+const colorsFor = (p: Palette): Record<DotKind, THREE.Color> => {
+  const d = dotColors(p)
+  return {
+    shopper: new THREE.Color(d.shopper),
+    passer: new THREE.Color(d.passer),
+    staff: new THREE.Color(p.staff3d),
+    group: new THREE.Color(d.group),
+    waiting: new THREE.Color(d.waiting),
+  }
 }
 
 interface P {
@@ -58,6 +62,9 @@ export function People({ dots, smooth, passage, ctl }: { dots: Dot[]; smooth: bo
   const head = useRef<THREE.InstancedMesh>(null)
   const shadow = useRef<THREE.InstancedMesh>(null)
   const ring = useRef<THREE.InstancedMesh>(null)
+  const { palette } = useTheme()
+  const colorsRef = useRef<Record<DotKind, THREE.Color>>(null as unknown as Record<DotKind, THREE.Color>)
+  colorsRef.current = useMemo(() => colorsFor(palette), [palette])
   const store = useRef(new Map<number | string, P>())
   const lastUpdate = useRef(0)
   const est = useRef(250)
@@ -208,8 +215,8 @@ export function People({ dots, smooth, passage, ctl }: { dots: Dot[]; smooth: bo
       dummy.scale.set(0.95 * e, 1, 0.95 * e)
       dummy.updateMatrix()
       sh.setMatrixAt(n, dummy.matrix)
-      b.setColorAt(n, COLORS[p.k])
-      h.setColorAt(n, COLORS[p.k])
+      b.setColorAt(n, colorsRef.current[p.k])
+      h.setColorAt(n, colorsRef.current[p.k])
       if (p.ring && !p.gone) {
         dummy.position.set(p.x, 0.035, p.y)
         dummy.scale.setScalar(1)
@@ -228,10 +235,10 @@ export function People({ dots, smooth, passage, ctl }: { dots: Dot[]; smooth: bo
   return (
     <>
       <instancedMesh ref={shadow} args={[geos.shadowG, undefined, MAX]} frustumCulled={false} renderOrder={2}>
-        <meshBasicMaterial map={shadowTex} transparent depthWrite={false} opacity={0.9} />
+        <meshBasicMaterial map={shadowTex} transparent depthWrite={false} opacity={palette.scene.shadowOpacity} />
       </instancedMesh>
       <instancedMesh ref={ring} args={[geos.ringG, undefined, MAX]} frustumCulled={false} renderOrder={3}>
-        <meshBasicMaterial color="#FF6B5E" transparent opacity={0.95} depthWrite={false} side={THREE.DoubleSide} />
+        <meshBasicMaterial color={palette.red} transparent opacity={0.95} depthWrite={false} side={THREE.DoubleSide} />
       </instancedMesh>
       <instancedMesh ref={body} args={[geos.bodyG, undefined, MAX]} frustumCulled={false}>
         <meshStandardMaterial roughness={0.85} metalness={0} />
