@@ -126,7 +126,7 @@ export function AskBox({ onOpened }: { onOpened?: () => void }) {
       {open && (waiting || ans || err) && (
         <div className="ask-answer" role="dialog" aria-label="Answer from HY4" aria-live="polite">
           <div className="ask-head">
-            <span className="chip mono">HY4</span>
+            <span className="chip mono">{ans?.source === 'cli' ? 'HY4 (WorkBuddy CLI)' : 'HY4'}</span>
             <span className="ask-q">{q}</span>
             <button type="button" className="x" aria-label="Close" onClick={() => setOpen(false)}>
               <Icon name="close" size={16} />

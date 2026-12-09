@@ -1,8 +1,9 @@
 //! The AI model looks at ONE still frame (every person blurred by the analysis script) and names the kind
 //! of place, the objects it sees and the entrance side. It never gives sizes or counts: positions
 //! and sizes in the draft come from the tracker. Its words land in the draft's `found` list as `hy4`
-//! (with the model's name in `model`). The still goes through the same OpenAI-compatible chat API
-//! as every other AI call, as an `image_url` data URL; nothing else of the video leaves the server.
+//! (with the model's name in `model`). The still goes through the same switchable AI path as every
+//! other call (`ai::describe_image`: an `image_url` data URL on the API, an `@file` on the CLI);
+//! nothing else of the video leaves the server.
 
 use crate::settings::{AiConfig, Engine};
 use serde_json::{Value, json};
@@ -80,46 +81,18 @@ pub fn parse(text: &str) -> Option<StillRead> {
     })
 }
 
-/// Standard base64 with padding (the image is a few hundred kB, so this needs no crate).
-pub fn base64(bytes: &[u8]) -> String {
-    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(ABC[(n >> (18 - 6 * i) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
-
-/// The chat messages: one text part and the blurred still as an OpenAI-style `image_url` data URL.
-pub fn image_messages(png: &[u8]) -> Value {
-    json!([
-        {"role": "system", "content": SYSTEM},
-        {"role": "user", "content": [
-            {"type": "text", "text": TASK},
-            {"type": "image_url", "image_url": {"url": format!("data:image/png;base64,{}", base64(png))}},
-        ]},
-    ])
-}
-
-/// Why the model was not asked, or `None` when it can be.
+/// Why the model was not asked, or `None` when it can be. The CLI needs no key here.
 pub fn unavailable(cfg: &AiConfig) -> Option<&'static str> {
-    (cfg.engine == Engine::Off || cfg.api_key.is_none()).then_some("needs an AI key in Settings")
+    (cfg.engine == Engine::Off || (cfg.engine == Engine::Api && cfg.api_key.is_none()))
+        .then_some("needs an AI key or the WorkBuddy CLI in Settings")
 }
 
-/// What the draft and progress text call the AI: "HY4" on the TokenHub preset, otherwise the
-/// provider's model name, e.g. `AI (gemini-4-hydrogen)`.
+/// What the draft and progress text call the AI: "HY4 (WorkBuddy CLI)" on the CLI, "HY4" on the
+/// TokenHub preset, otherwise the provider's model name, e.g. `AI (gemini-4-hydrogen)`.
 pub fn ai_name(cfg: &AiConfig) -> String {
-    if cfg.base_url.trim_end_matches('/') == crate::settings::TOKENHUB_URL {
+    if cfg.engine == Engine::Cli {
+        "HY4 (WorkBuddy CLI)".into()
+    } else if cfg.base_url.trim_end_matches('/') == crate::settings::TOKENHUB_URL {
         "HY4".into()
     } else {
         format!("AI ({})", cfg.fast_model)
@@ -130,13 +103,7 @@ pub async fn read_still(client: &reqwest::Client, cfg: &AiConfig, still: &Path) 
     if let Some(why) = unavailable(cfg) {
         return Err(why.into());
     }
-    let png = std::fs::read(still).map_err(|_| "the still frame could not be read".to_string())?;
-    // A picture takes longer than a sentence: give it more time than live advice gets.
-    let cfg = AiConfig {
-        timeout_s: cfg.timeout_s.max(60),
-        ..cfg.clone()
-    };
-    let text = crate::ai::chat(client, &cfg, &cfg.fast_model, image_messages(&png), 400, false)
+    let text = crate::ai::describe_image(client, cfg, SYSTEM, TASK, still, 400)
         .await
         // A 4xx on a picture means the model or endpoint takes text only.
         .map_err(|e| {
@@ -259,17 +226,8 @@ mod tests {
             ("fooba", "Zm9vYmE="),
             ("foobar", "Zm9vYmFy"),
         ] {
-            assert_eq!(base64(i.as_bytes()), o);
+            assert_eq!(crate::ai::base64(i.as_bytes()), o);
         }
-    }
-
-    #[test]
-    fn the_still_goes_out_as_one_image_url_data_message() {
-        let m = image_messages(&[0x89, b'P', b'N', b'G']);
-        let parts = m[1]["content"].as_array().unwrap();
-        assert_eq!(parts[0]["type"], "text");
-        assert_eq!(parts[1]["type"], "image_url");
-        assert_eq!(parts[1]["image_url"]["url"], "data:image/png;base64,iVBORw==");
     }
 
     #[tokio::test]
@@ -300,7 +258,7 @@ mod tests {
         // no key: the model is never asked
         assert_eq!(
             read_still(&client, &cfg, &still).await.unwrap_err(),
-            "needs an AI key in Settings"
+            "needs an AI key or the WorkBuddy CLI in Settings"
         );
         assert!(requests.try_recv().is_err());
         cfg.api_key = Some("test-key".into());
@@ -315,6 +273,9 @@ mod tests {
             "data:image/png;base64,iVBORw=="
         );
         assert_eq!(ai_name(&cfg), "AI (fast-vision)");
+        cfg.engine = Engine::Cli;
+        assert_eq!(ai_name(&cfg), "HY4 (WorkBuddy CLI)");
+        assert!(unavailable(&cfg).is_none(), "the CLI needs no key");
         server.abort();
         let _ = std::fs::remove_dir_all(dir);
     }

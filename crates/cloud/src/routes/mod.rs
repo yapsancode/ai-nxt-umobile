@@ -2,6 +2,7 @@
 //! One module per area; this file only assembles the router.
 
 mod ask;
+mod cli;
 mod common;
 mod eval;
 mod history;
@@ -72,6 +73,9 @@ pub fn router(state: Shared, dist: Option<PathBuf>) -> Router {
         .route("/evaluation", get(eval::get_evaluation))
         .route("/settings", get(settings::get_settings).post(settings::post_settings))
         .route("/ai/providers", get(async || Json(crate::settings::PRESETS)))
+        .route("/ai/cli/status", get(cli::status))
+        .route("/ai/cli/check", post(cli::check))
+        .route("/ai/cli/login", post(cli::login))
         .route("/settings/test", post(settings::test_settings))
         .route("/settings/telegram-test", post(settings::test_telegram))
         .route("/data-kept", get(settings::data_kept))

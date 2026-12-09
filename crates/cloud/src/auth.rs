@@ -434,7 +434,7 @@ pub async fn guard(State(s): State<Shared>, mut req: Request, next: Next) -> Res
     if role == Role::Staff && !staff_allowed(req.method(), &path) {
         return ApiErr::new(StatusCode::FORBIDDEN, "Manager only").into_response();
     }
-    if path.starts_with("/settings") {
+    if path.starts_with("/settings") || path.starts_with("/ai/cli") {
         let pin = req.headers().get("x-admin-pin").and_then(|v| v.to_str().ok());
         let write = req.method() != Method::GET;
         if s.auth.admin_pin.is_none() {

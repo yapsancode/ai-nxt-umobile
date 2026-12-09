@@ -34,7 +34,13 @@ pub(super) async fn get_settings(State(s): State<Shared>) -> Json<Settings> {
 }
 
 pub(super) async fn post_settings(State(s): State<Shared>, Json(u): Json<SettingsUpdate>) -> ApiResult<Settings> {
-    s.settings().update(u).map(Json).map_err(bad)
+    // A new or removed CodeBuddy key makes the last sign-in check stale.
+    let key_changed = u.clear_cli_key == Some(true) || u.cli_api_key.as_deref().is_some_and(|k| !k.trim().is_empty());
+    let saved = s.settings().update(u).map(Json).map_err(bad)?;
+    if key_changed {
+        *s.cli_check.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+    Ok(saved)
 }
 
 pub(super) async fn test_settings(State(s): State<Shared>) -> Json<SettingsTest> {

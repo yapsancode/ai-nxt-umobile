@@ -95,13 +95,14 @@ pub enum Provider {
     Custom,
 }
 
-/// `Api` calls the configured OpenAI-compatible endpoint; `Off` uses the built-in text everywhere.
-/// Settings files from the CodeBuddy-CLI days say `codebuddy`: that reads as `Off` here and
-/// `SettingsStore::load` turns it into `Api` when a key is available.
+/// `Api` calls the configured OpenAI-compatible endpoint (bring your own key); `Cli` runs the
+/// WorkBuddy/CodeBuddy command-line tool on this computer; `Off` uses the built-in text everywhere.
+/// Settings files from the CodeBuddy-CLI days say `codebuddy`: that reads as `Cli`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Engine {
     Api,
+    Cli,
     Off,
 }
 
@@ -110,8 +111,9 @@ impl<'de> Deserialize<'de> for Engine {
         let text = String::deserialize(d)?;
         match text.as_str() {
             "api" => Ok(Engine::Api),
-            "off" | "codebuddy" => Ok(Engine::Off),
-            other => Err(serde::de::Error::unknown_variant(other, &["api", "off"])),
+            "cli" | "codebuddy" => Ok(Engine::Cli),
+            "off" => Ok(Engine::Off),
+            other => Err(serde::de::Error::unknown_variant(other, &["api", "cli", "off"])),
         }
     }
 }
@@ -127,11 +129,21 @@ struct Stored {
     timeout_s: u32,
     #[serde(default)]
     api_key: String,
+    /// Model name passed to the WorkBuddy/CodeBuddy CLI.
+    #[serde(default = "default_cli_model")]
+    cli_model: String,
+    /// Optional CodeBuddy API key for the CLI (`CODEBUDDY_API_KEY`); empty = use the CLI's own sign-in.
+    #[serde(default)]
+    cli_api_key: String,
     /// Optional Telegram floor alerts. Off unless both are set (here or in the environment).
     #[serde(default)]
     telegram_token: String,
     #[serde(default)]
     telegram_chat_id: String,
+}
+
+fn default_cli_model() -> String {
+    "hy4-flash".into()
 }
 
 impl Default for Stored {
@@ -144,6 +156,8 @@ impl Default for Stored {
             engine: Engine::Api,
             timeout_s: 12,
             api_key: String::new(),
+            cli_model: default_cli_model(),
+            cli_api_key: String::new(),
             telegram_token: String::new(),
             telegram_chat_id: String::new(),
         }
@@ -161,6 +175,11 @@ pub struct Settings {
     pub deep_model: String,
     pub engine: Engine,
     pub timeout_s: u32,
+    /// Model the WorkBuddy CLI is asked for.
+    pub cli_model: String,
+    /// A CodeBuddy API key is saved for the CLI (never returned).
+    pub cli_key_set: bool,
+    pub cli_key_hint: String,
     /// Telegram floor alerts: on only when a bot token and chat id are both available.
     pub telegram_on: bool,
     pub telegram_token_set: bool,
@@ -179,6 +198,10 @@ pub struct SettingsUpdate {
     pub timeout_s: Option<u32>,
     pub api_key: Option<String>,
     pub clear_key: Option<bool>,
+    pub cli_model: Option<String>,
+    /// Empty = leave unchanged (like `api_key`).
+    pub cli_api_key: Option<String>,
+    pub clear_cli_key: Option<bool>,
     /// Empty = leave unchanged (like `api_key`).
     pub telegram_token: Option<String>,
     pub clear_telegram_token: Option<bool>,
@@ -202,6 +225,10 @@ pub struct AiConfig {
     pub deep_model: String,
     pub engine: Engine,
     pub timeout_s: u32,
+    /// WorkBuddy/CodeBuddy CLI: model, optional API key and the command to run.
+    pub cli_model: String,
+    pub cli_api_key: Option<String>,
+    pub cli_cmd: String,
 }
 
 pub struct SettingsStore {
@@ -211,6 +238,8 @@ pub struct SettingsStore {
     env_key: Option<String>,
     /// `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`; used when nothing is saved.
     env_telegram: (Option<String>, Option<String>),
+    /// The CLI program to run (`codebuddy`); tests point it at a fake script.
+    cli_cmd: String,
 }
 
 /// First 3 chars + "…" + last 4. Short keys show only the ellipsis and the end.
@@ -257,27 +286,27 @@ impl SettingsStore {
             ..Stored::default()
         });
         // An older file: the retired `workbuddy` provider with its own URL becomes the matching
-        // preset (or Custom), and `engine: "codebuddy"` becomes the API when a key is available.
+        // preset (or Custom); `engine: "codebuddy"` reads as the CLI.
         if stored.provider == Provider::Tokenhub && !same_url(&stored.base_url, TOKENHUB_URL) {
             stored.provider = PRESETS
                 .iter()
                 .find(|p| same_url(p.base_url, &stored.base_url))
                 .map_or(Provider::Custom, |p| p.provider);
         }
-        let had_codebuddy = text
-            .as_deref()
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
-            .is_some_and(|v| v["engine"] == "codebuddy");
-        if had_codebuddy {
-            let has_key = !stored.api_key.is_empty() || (env_key.is_some() && same_url(&stored.base_url, TOKENHUB_URL));
-            stored.engine = if has_key { Engine::Api } else { Engine::Off };
-        }
         SettingsStore {
             path,
             stored,
             env_key,
             env_telegram: (None, None),
+            cli_cmd: "codebuddy".into(),
         }
+    }
+
+    /// Run another program as the CLI (tests only: a fake script).
+    #[cfg(test)]
+    pub fn with_cli_cmd(mut self, cmd: &str) -> Self {
+        self.cli_cmd = cmd.into();
+        self
     }
 
     /// Telegram values from the environment or `.env` (used until something is saved here).
@@ -331,6 +360,9 @@ impl SettingsStore {
             deep_model: self.stored.deep_model.clone(),
             engine: self.stored.engine,
             timeout_s: self.stored.timeout_s,
+            cli_model: self.stored.cli_model.clone(),
+            cli_key_set: !self.stored.cli_api_key.is_empty(),
+            cli_key_hint: mask_key(&self.stored.cli_api_key),
             telegram_on: self.telegram_config().is_some(),
             telegram_token_set: self.telegram_token().is_some(),
             telegram_token_hint: self.telegram_token().map(mask_key).unwrap_or_default(),
@@ -346,6 +378,9 @@ impl SettingsStore {
             deep_model: self.stored.deep_model.clone(),
             engine: self.stored.engine,
             timeout_s: self.stored.timeout_s,
+            cli_model: self.stored.cli_model.clone(),
+            cli_api_key: Some(self.stored.cli_api_key.clone()).filter(|k| !k.is_empty()),
+            cli_cmd: self.cli_cmd.clone(),
         }
     }
 
@@ -389,6 +424,20 @@ impl SettingsStore {
         }
         if let Some(e) = u.engine {
             next.engine = e;
+        }
+        if let Some(m) = u.cli_model {
+            let m = m.trim();
+            if !m.is_empty() {
+                next.cli_model = m.to_string();
+            }
+        }
+        if u.clear_cli_key == Some(true) {
+            next.cli_api_key.clear();
+        } else if let Some(k) = u.cli_api_key {
+            let k = k.trim();
+            if !k.is_empty() {
+                next.cli_api_key = k.to_string();
+            }
         }
         if let Some(t) = u.timeout_s {
             next.timeout_s = t.clamp(1, 120);
@@ -636,24 +685,82 @@ mod tests {
                 r#"{{"provider":"{provider}","base_url":"{url}","fast_model":"hy4-flash","deep_model":"hy4","engine":"{engine}","codebuddy_cmd":"codebuddy","timeout_s":12,"api_key":"{key}"}}"#
             )
         };
-        // codebuddy engine, no key anywhere: off
+        // the old CLI engine name reads as the CLI, with the default model and no CLI key
         std::fs::write(&path, old("codebuddy", "workbuddy", TOKENHUB_URL, "")).unwrap();
         let s = SettingsStore::load(Some(path.clone()), None).public();
-        assert_eq!((s.engine, s.provider), (Engine::Off, Provider::Tokenhub));
-        // codebuddy engine with the host key: api
-        let s = SettingsStore::load(Some(path.clone()), Some("env-key-1".into())).public();
-        assert_eq!(s.engine, Engine::Api);
-        // a saved key counts too; workbuddy on its own URL becomes Custom
-        std::fs::write(
-            &path,
-            old("codebuddy", "workbuddy", "http://localhost:9000/v1", "k-12345678"),
-        )
-        .unwrap();
+        assert_eq!((s.engine, s.provider), (Engine::Cli, Provider::Tokenhub));
+        assert_eq!((s.cli_model.as_str(), s.cli_key_set), ("hy4-flash", false));
+        // workbuddy on its own URL becomes Custom; the engine choice is kept as saved
+        std::fs::write(&path, old("api", "workbuddy", "http://localhost:9000/v1", "k-12345678")).unwrap();
         let s = SettingsStore::load(Some(path.clone()), None).public();
         assert_eq!((s.engine, s.provider), (Engine::Api, Provider::Custom));
-        // an explicit api/off choice is kept
+        // an explicit off is kept
         std::fs::write(&path, old("off", "tokenhub", TOKENHUB_URL, "k-12345678")).unwrap();
         assert_eq!(SettingsStore::load(Some(path), None).public().engine, Engine::Off);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn engine_reads_api_cli_off_and_the_legacy_name() {
+        let e = |t: &str| serde_json::from_str::<Engine>(&format!("\"{t}\""));
+        assert_eq!(e("api").unwrap(), Engine::Api);
+        assert_eq!(e("cli").unwrap(), Engine::Cli);
+        assert_eq!(e("codebuddy").unwrap(), Engine::Cli);
+        assert_eq!(e("off").unwrap(), Engine::Off);
+        assert!(e("magic").is_err());
+        assert_eq!(serde_json::to_string(&Engine::Cli).unwrap(), "\"cli\"");
+    }
+
+    #[test]
+    fn the_cli_key_and_model_are_saved_masked_never_returned_and_removable() {
+        let mut s = SettingsStore::load(None, None);
+        let p = s.public();
+        assert_eq!(
+            (p.cli_model.as_str(), p.cli_key_set, p.cli_key_hint.as_str()),
+            ("hy4-flash", false, "")
+        );
+        assert!(s.ai_config().cli_api_key.is_none());
+        let out = s
+            .update(upd(|u| {
+                u.engine = Some(Engine::Cli);
+                u.cli_model = Some(" hy4 ".into());
+                u.cli_api_key = Some("cb-secret-key-9876543210".into());
+            }))
+            .unwrap();
+        assert_eq!(
+            (out.engine, out.cli_model.as_str(), out.cli_key_set),
+            (Engine::Cli, "hy4", true)
+        );
+        assert_eq!(out.cli_key_hint, "cb-…3210");
+        let json = serde_json::to_string(&out).unwrap();
+        assert!(!json.contains("secret-key") && !json.contains("cli_api_key"), "{json}");
+        assert_eq!(s.ai_config().cli_api_key.as_deref(), Some("cb-secret-key-9876543210"));
+        // empty keeps, blank model keeps, clear removes
+        let out = s
+            .update(upd(|u| {
+                u.cli_api_key = Some(String::new());
+                u.cli_model = Some("  ".into());
+            }))
+            .unwrap();
+        assert!(out.cli_key_set && out.cli_model == "hy4");
+        let out = s.update(upd(|u| u.clear_cli_key = Some(true))).unwrap();
+        assert!(!out.cli_key_set && out.cli_key_hint.is_empty());
+        assert!(s.ai_config().cli_api_key.is_none());
+    }
+
+    #[test]
+    fn the_cli_key_survives_a_restart_and_a_provider_change() {
+        let dir = std::env::temp_dir().join(format!("flowline-clikey-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        let mut s = SettingsStore::load(Some(path.clone()), None);
+        s.update(upd(|u| u.cli_api_key = Some("cb-secret-key-9876543210".into())))
+            .unwrap();
+        s.update(upd(|u| u.provider = Some(Provider::Openai))).unwrap();
+        let again = SettingsStore::load(Some(path), None);
+        assert!(
+            again.public().cli_key_set,
+            "an API endpoint change must not touch the CLI key"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

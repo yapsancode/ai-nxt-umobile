@@ -1,7 +1,7 @@
 //! The fast model writes the checkout briefing. The server owns the action, quantities and time horizon.
-use crate::ai::chat;
+use crate::ai::{self, Opts};
 use crate::floor_alerts::{FloorNotice, NoticeKind};
-use crate::settings::{AiConfig, Engine};
+use crate::settings::AiConfig;
 use proto::{Forecast, WhatIfId};
 use serde::Deserialize;
 use serde_json::json;
@@ -85,7 +85,7 @@ impl StaffForecast {
 
     pub async fn draft(&self, client: &reqwest::Client, cfg: &AiConfig) -> Option<String> {
         // Off, or no key: the built-in text.
-        if cfg.engine != Engine::Api || cfg.api_key.is_none() {
+        if ai::unavailable(cfg).is_some() {
             return None;
         }
         let context = json!({
@@ -100,16 +100,18 @@ impl StaffForecast {
             "{PROMPT}\nAllowed words for either clause: {QUEUE_WORDS}. Additional current words: {CURRENT_WORDS}. Additional outlook words: {OUTLOOK_WORDS} {}.",
             self.trend_words()
         );
-        let messages = json!([
-            {"role":"system","content":instructions},
-            {"role":"user","content":context.to_string()}
-        ]);
-        let completion = chat(client, cfg, &cfg.fast_model, messages, 180, true);
-        // Bound the entire draft, including the client's JSON-compatibility retry.
-        let reply = tokio::time::timeout(Duration::from_secs(4), completion)
-            .await
-            .ok()?
-            .ok()?;
+        // Bound the entire draft, including the client's JSON-compatibility retry. The CLI is
+        // slower to start, so it gets its own, longer limit.
+        let deadline = ai::short_deadline(cfg, Duration::from_secs(4));
+        let reply = ai::complete(
+            client,
+            cfg,
+            &instructions,
+            &context.to_string(),
+            Opts::fast(180, true, Some(deadline)),
+        )
+        .await
+        .ok()?;
         let draft = serde_json::from_str(&reply).ok()?;
         self.render(draft)
     }
@@ -167,7 +169,7 @@ fn clause<'a>(raw: &'a str, slot: &str, verbs: &str, trend: &str) -> Option<&'a 
 /// Only the server supplies locations, measurements, forecasts and approved instructions.
 impl FloorNotice {
     pub async fn draft(&self, client: &reqwest::Client, cfg: &AiConfig) -> Option<String> {
-        if cfg.engine != Engine::Api || cfg.api_key.is_none() {
+        if ai::unavailable(cfg).is_some() {
             return None;
         }
         let guide = match self.kind {
@@ -186,15 +188,16 @@ impl FloorNotice {
              Return JSON with one string field named message."
         );
         let facts = json!({"event": self.kind, "area": self.area, "details": self.details});
-        let messages = json!([
-            {"role":"system","content":prompt},
-            {"role":"user","content":facts.to_string()}
-        ]);
-        let completion = chat(client, cfg, &cfg.fast_model, messages, 160, true);
-        let reply = tokio::time::timeout(Duration::from_secs(4), completion)
-            .await
-            .ok()?
-            .ok()?;
+        let deadline = ai::short_deadline(cfg, Duration::from_secs(4));
+        let reply = ai::complete(
+            client,
+            cfg,
+            &prompt,
+            &facts.to_string(),
+            Opts::fast(160, true, Some(deadline)),
+        )
+        .await
+        .ok()?;
         let message = crate::ai::extract_json(&reply)?;
         self.render_draft(message.get("message")?.as_str()?)
     }
@@ -338,7 +341,7 @@ mod tests {
 
     #[tokio::test]
     async fn slow_model_has_a_total_deadline_and_disabled_ai_skips_the_call() {
-        use crate::settings::SettingsStore;
+        use crate::settings::{Engine, SettingsStore};
         use axum::{Router, routing::post};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut cfg = SettingsStore::load(None, None).ai_config();

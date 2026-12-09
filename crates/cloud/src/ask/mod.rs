@@ -18,7 +18,7 @@ pub use intent::Intent;
 use crate::ai;
 use crate::history::{HistoryStore, weekday_of};
 use crate::settings::{AiConfig, Engine};
-use serde_json::{Value, json};
+use serde_json::Value;
 use space::Space;
 use std::future::Future;
 use std::pin::Pin;
@@ -33,7 +33,7 @@ pub trait TextModel: Send + Sync {
     fn complete<'a>(&'a self, system: &'a str, user: &'a str) -> BoxFut<'a, Result<String, String>>;
 }
 
-/// The configured model (bring-your-own-key, OpenAI-compatible API).
+/// The configured model: the OpenAI-compatible API (own key) or the WorkBuddy CLI.
 pub struct LiveModel {
     client: reqwest::Client,
     cfg: AiConfig,
@@ -48,22 +48,16 @@ impl LiveModel {
 
 impl TextModel for LiveModel {
     fn name(&self) -> &str {
-        "hy4"
+        match self.cfg.engine {
+            Engine::Cli => "cli",
+            _ => "hy4",
+        }
     }
 
     fn complete<'a>(&'a self, system: &'a str, user: &'a str) -> BoxFut<'a, Result<String, String>> {
-        Box::pin(async move {
-            match self.cfg.engine {
-                Engine::Api => {
-                    let msgs = json!([
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": user},
-                    ]);
-                    ai::chat(&self.client, &self.cfg, &self.cfg.fast_model, msgs, 500, false).await
-                }
-                Engine::Off => Err("AI is off".into()),
-            }
-        })
+        Box::pin(
+            async move { ai::complete(&self.client, &self.cfg, system, user, ai::Opts::fast(500, false, None)).await },
+        )
     }
 }
 
@@ -83,7 +77,7 @@ pub struct AskResponse {
     pub inputs_used: Value,
     pub result: Value,
     pub answer: String,
-    /// Who wrote the answer: `hy4` (the configured model) or `template`.
+    /// Who wrote the answer: `hy4` (API), `cli` (WorkBuddy CLI) or `template`.
     pub source: String,
     /// Who read the question: `hy4` (the configured model) or `fallback` (keyword parser).
     pub intent_source: String,

@@ -115,7 +115,11 @@ async fn main() {
         .await
         .unwrap_or_else(|e| panic!("cannot listen on port {port}: {e}"));
     tracing::info!("Flowline API on http://localhost:{port} (simulated scenario)");
-    axum::serve(listener, routes::router(state, dist))
-        .await
-        .expect("server error");
+    // The peer address lets the sign-in window endpoint insist on a request from this computer.
+    axum::serve(
+        listener,
+        routes::router(state, dist).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await
+    .expect("server error");
 }

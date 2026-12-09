@@ -231,7 +231,14 @@ pub async fn run(id: String, clip: PathBuf, ai: AiConfig, client: reqwest::Clien
         match hy4::read_still(&client, &ai, &still).await {
             Ok(read) => {
                 hy4::apply(&mut draft, &read);
-                hy4::label_model(&mut draft, &ai.fast_model);
+                hy4::label_model(
+                    &mut draft,
+                    &if ai.engine == crate::settings::Engine::Cli {
+                        format!("{} (WorkBuddy CLI)", ai.cli_model)
+                    } else {
+                        crate::ai::model_name(&ai, false)
+                    },
+                );
             }
             Err(e) => hy4::note(
                 &mut draft,

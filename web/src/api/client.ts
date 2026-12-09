@@ -13,6 +13,7 @@ import type {
   Recommendation,
   ScenarioControls,
   ScenarioEvent,
+  CliStatus,
   ProviderPreset,
   Settings,
   SettingsTest,
@@ -107,7 +108,7 @@ export const adminPin = {
 async function http<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const headers: Record<string, string> = {}
   if (body !== undefined) headers['Content-Type'] = 'application/json'
-  const pin = path.startsWith('/api/settings') ? adminPin.get() : ''
+  const pin = path.startsWith('/api/settings') || path.startsWith('/api/ai/cli') ? adminPin.get() : ''
   if (pin) headers['X-Admin-Pin'] = pin
   const res = await fetch(path, {
     method,
@@ -170,7 +171,7 @@ export type ScenarioPatch = Partial<Omit<ScenarioControls, 'checkouts'>> & {
   checkouts?: CheckoutPatch[]
   line?: LineMode
 }
-export type SettingsPatch = Partial<Settings> & { api_key?: string; telegram_token?: string; clear_telegram_token?: boolean; clear_key?: boolean }
+export type SettingsPatch = Partial<Settings> & { api_key?: string; telegram_token?: string; clear_telegram_token?: boolean; clear_key?: boolean; cli_api_key?: string; clear_cli_key?: boolean }
 
 /** After a floor plan is saved, deleted or switched, tell the sidebar list to reload at once, and
  *  the floor views to re-read the plan (saving the active plan changes it in place). */
@@ -271,6 +272,9 @@ export const api = {
   settings: () => (local ? needsServer('Settings') : http<Settings>('/api/settings')),
   saveSettings: (p: SettingsPatch) => (local ? needsServer('Settings') : http<Settings>('/api/settings', 'POST', p)),
   testTelegram: () => (local ? needsServer('Telegram') : http<TelegramTest>('/api/settings/telegram-test', 'POST', {})),
+  cliStatus: () => (local ? needsServer('Settings') : http<CliStatus>('/api/ai/cli/status')),
+  cliCheck: () => (local ? needsServer('Settings') : http<CliStatus>('/api/ai/cli/check', 'POST', {})),
+  cliLogin: () => (local ? needsServer('Settings') : http<{ ok: boolean; message: string }>('/api/ai/cli/login', 'POST', {})),
   testSettings: () => (local ? needsServer('Settings') : http<SettingsTest>('/api/settings/test', 'POST', {})),
   plan: (r: PlanRequest) => (local ? viaLocal<PlanResult>((e) => e.plan(r)) : planWithRetry(r)),
   health: () =>

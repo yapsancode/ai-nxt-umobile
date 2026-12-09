@@ -1,8 +1,10 @@
-//! AI access: one OpenAI-compatible chat client (bring your own key: TokenHub HY4 Flash, Gemini,
-//! OpenRouter, DeepSeek, OpenAI or a custom endpoint) and the deterministic fallback
-//! recommendation built from the what-if ranking. The model recommends; the supervisor decides.
-//! Nothing here ever returns or logs the API key.
+//! AI access, switchable in Settings: one OpenAI-compatible chat client (bring your own key:
+//! TokenHub HY4 Flash, Gemini, OpenRouter, DeepSeek, OpenAI or a custom endpoint) or the
+//! WorkBuddy/CodeBuddy CLI on this computer, behind one dispatcher (`complete`, `describe_image`),
+//! plus the deterministic fallback recommendation built from the what-if ranking.
+//! The model recommends; the supervisor decides. Nothing here ever returns or logs a key.
 
+pub mod cli;
 mod provider;
 
 use crate::settings::{AiConfig, Engine};
@@ -17,6 +19,8 @@ use std::time::{Duration, Instant};
 pub enum Source {
     /// The configured model (HY4 Flash by default, or whichever provider the host chose).
     Hy4,
+    /// HY4 through the WorkBuddy/CodeBuddy CLI.
+    Cli,
     Fallback,
 }
 
@@ -273,19 +277,183 @@ pub async fn chat(
     }
 }
 
-/// `POST /api/settings/test`: a short round trip to the fast model.
+/// What one AI call needs besides the prompt. Same meaning on both engines.
+#[derive(Clone, Copy, Debug)]
+pub struct Opts {
+    /// The deep model (recommendation) instead of the fast one. The CLI has one model.
+    pub deep: bool,
+    pub max_tokens: u32,
+    /// Ask the API for a JSON object (the CLI is told in the prompt).
+    pub json_mode: bool,
+    /// Give up after this long. `None` = the API's own timeout setting. The CLI always gets at
+    /// least `cli::MIN_TIMEOUT_S`: it needs ~6 s to start and 16-30 s to answer.
+    pub deadline: Option<Duration>,
+}
+
+impl Opts {
+    pub const fn fast(max_tokens: u32, json_mode: bool, deadline: Option<Duration>) -> Self {
+        Opts {
+            deep: false,
+            max_tokens,
+            json_mode,
+            deadline,
+        }
+    }
+}
+
+/// The task line given to the CLI with the prompt on `-p`; the real instructions are the system prompt.
+const CLI_TASK: &str = "Follow the system instructions using the Flowline data on stdin.";
+
+/// Why no model can be asked right now, or `None` when one can. The CLI needs no key here:
+/// an unusable CLI shows up as an error from the call itself.
+pub fn unavailable(cfg: &AiConfig) -> Option<&'static str> {
+    match cfg.engine {
+        Engine::Off => Some("AI is off"),
+        Engine::Api if cfg.api_key.is_none() => Some("No API key set"),
+        Engine::Api | Engine::Cli => None,
+    }
+}
+
+/// The model name that answers on this engine.
+pub fn model_name(cfg: &AiConfig, deep: bool) -> String {
+    match cfg.engine {
+        Engine::Cli => cfg.cli_model.clone(),
+        _ if deep => cfg.deep_model.clone(),
+        _ => cfg.fast_model.clone(),
+    }
+}
+
+/// THE one text call: system prompt + user text in, the model's text out, on whichever engine is
+/// chosen. `Err` is a short human sentence, safe to show.
+pub async fn complete(
+    client: &reqwest::Client,
+    cfg: &AiConfig,
+    system: &str,
+    user: &str,
+    opts: Opts,
+) -> Result<String, String> {
+    if cfg.engine == Engine::Off {
+        return Err("AI is off".into());
+    }
+    let call = async {
+        match cfg.engine {
+            Engine::Off => Err("AI is off".to_string()),
+            Engine::Api => {
+                let msgs = json!([
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ]);
+                let model = model_name(cfg, opts.deep);
+                chat(client, cfg, &model, msgs, opts.max_tokens, opts.json_mode).await
+            }
+            Engine::Cli => cli::run(cfg, system, CLI_TASK, user, opts.deadline).await,
+        }
+    };
+    match opts.deadline {
+        // The CLI enforces its own (longer) limit inside `cli::run`.
+        Some(d) if cfg.engine == Engine::Api => tokio::time::timeout(d, call)
+            .await
+            .unwrap_or_else(|_| Err(format!("Timed out after {} s", d.as_secs()))),
+        _ => call.await,
+    }
+}
+
+/// The deadline to use for a short call: `api` on the API, the CLI's minimum on the CLI.
+pub fn short_deadline(cfg: &AiConfig, api: Duration) -> Duration {
+    match cfg.engine {
+        Engine::Cli => api.max(Duration::from_secs(cli::MIN_TIMEOUT_S.into())),
+        _ => api,
+    }
+}
+
+/// Standard base64 with padding (the image is a few hundred kB, so this needs no crate).
+pub fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ABC[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// The chat messages for one picture: a text part and the image as an OpenAI-style `image_url` data URL.
+pub fn image_messages(system: &str, task: &str, png: &[u8]) -> Value {
+    json!([
+        {"role": "system", "content": system},
+        {"role": "user", "content": [
+            {"type": "text", "text": task},
+            {"type": "image_url", "image_url": {"url": format!("data:image/png;base64,{}", base64(png))}},
+        ]},
+    ])
+}
+
+/// THE one picture call: one still frame (every person already blurred) in, the model's text out.
+/// API: an `image_url` message. CLI: the file is attached with `@file`. Nothing else leaves.
+pub async fn describe_image(
+    client: &reqwest::Client,
+    cfg: &AiConfig,
+    system: &str,
+    task: &str,
+    png_path: &std::path::Path,
+    max_tokens: u32,
+) -> Result<String, String> {
+    // A picture takes longer than a sentence: give it more time than live advice gets.
+    let long = Duration::from_secs(u64::from(cfg.timeout_s.max(cli::MIN_TIMEOUT_S)));
+    match cfg.engine {
+        Engine::Off => Err("AI is off".into()),
+        Engine::Cli => cli::run_image(cfg, system, task, png_path, Some(long)).await,
+        Engine::Api => {
+            let png = std::fs::read(png_path).map_err(|_| "the still frame could not be read".to_string())?;
+            let cfg = AiConfig {
+                timeout_s: long.as_secs() as u32,
+                ..cfg.clone()
+            };
+            chat(
+                client,
+                &cfg,
+                &cfg.fast_model,
+                image_messages(system, task, &png),
+                max_tokens,
+                false,
+            )
+            .await
+        }
+    }
+}
+
+/// `POST /api/settings/test`: a short round trip to the fast model (or the CLI).
 pub async fn test_connection(client: &reqwest::Client, cfg: &AiConfig) -> crate::routes::SettingsTest {
-    let model = cfg.fast_model.clone();
+    let model = model_name(cfg, false);
     let started = Instant::now();
-    let msgs = json!([{"role": "user", "content": "Reply with OK."}]);
     // Testing a key can wait for a cold model; live advice keeps its own, shorter deadline.
     let probe = AiConfig {
         timeout_s: cfg.timeout_s.max(60),
         ..cfg.clone()
     };
-    let res = chat(client, &probe, &model, msgs, 64, false).await;
+    let res = complete(
+        client,
+        &probe,
+        "Reply with OK.",
+        "Reply with OK.",
+        Opts::fast(64, false, None),
+    )
+    .await;
     let latency_ms = started.elapsed().as_millis() as u64;
     let (ok, message) = match res {
+        Ok(_) if cfg.engine == Engine::Cli => (
+            true,
+            format!("Connected through the WorkBuddy CLI. {model} replied in {latency_ms} ms."),
+        ),
         Ok(_) => (true, format!("Connected. {model} replied in {latency_ms} ms.")),
         Err(e) => (false, e),
     };
@@ -387,18 +555,21 @@ pub fn fallback(snap: &Snapshot, w: &WhatIf) -> Recommendation {
 pub async fn recommend(client: &reqwest::Client, cfg: &AiConfig, snap: &Snapshot, w: &WhatIf) -> Recommendation {
     let started = Instant::now();
     let context = build_context(snap, w).to_string();
-    let attempt: Result<(Parsed, Source), String> = match cfg.engine {
-        Engine::Off => Err("AI is off".into()),
-        Engine::Api => {
-            let msgs = json!([
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": format!("Current state and what-if results:\n{context}")},
-            ]);
-            match chat(client, cfg, &cfg.deep_model, msgs, 700, true).await {
-                Ok(text) => parse_recommendation(&text).map(|p| (p, Source::Hy4)),
-                Err(e) => Err(e),
-            }
-        }
+    let user = format!("Current state and what-if results:\n{context}");
+    let source = if cfg.engine == Engine::Cli {
+        Source::Cli
+    } else {
+        Source::Hy4
+    };
+    let opts = Opts {
+        deep: true,
+        max_tokens: 700,
+        json_mode: true,
+        deadline: None,
+    };
+    let attempt: Result<(Parsed, Source), String> = match complete(client, cfg, SYSTEM_PROMPT, &user, opts).await {
+        Ok(text) => parse_recommendation(&text).map(|p| (p, source)),
+        Err(e) => Err(e),
     };
     let latency_ms = started.elapsed().as_millis() as u64;
     match attempt {
@@ -409,7 +580,7 @@ pub async fn recommend(client: &reqwest::Client, cfg: &AiConfig, snap: &Snapshot
             evidence: p.evidence,
             confidence: p.confidence,
             caveats: p.caveats,
-            model: Some(cfg.deep_model.clone()),
+            model: Some(model_name(cfg, true)),
             source,
             latency_ms,
             error: None,
@@ -492,9 +663,71 @@ mod tests {
             deep_model: "d".into(),
             engine: Engine::Api,
             timeout_s: 2,
+            cli_model: "hy4-flash".into(),
+            cli_api_key: None,
+            cli_cmd: "codebuddy".into(),
         };
         let r = recommend(&reqwest::Client::new(), &cfg, &snap, &w).await;
         assert_eq!(r.source, Source::Fallback);
         assert_eq!(r.error.as_deref(), Some("No API key set"));
+    }
+
+    fn cfg(engine: Engine) -> AiConfig {
+        AiConfig {
+            engine,
+            ..SettingsStore::load(None, Some("k-1234567890".into())).ai_config()
+        }
+    }
+    use crate::settings::SettingsStore;
+
+    #[test]
+    fn labels_and_availability_follow_the_engine() {
+        assert_eq!(unavailable(&cfg(Engine::Off)), Some("AI is off"));
+        assert_eq!(unavailable(&cfg(Engine::Cli)), None);
+        assert_eq!(unavailable(&cfg(Engine::Api)), None);
+        let no_key = AiConfig {
+            api_key: None,
+            ..cfg(Engine::Api)
+        };
+        assert_eq!(unavailable(&no_key), Some("No API key set"));
+        let mut c = cfg(Engine::Cli);
+        c.cli_model = "other".into();
+        assert_eq!(model_name(&c, true), "other");
+        assert_eq!(short_deadline(&c, Duration::from_secs(4)), Duration::from_secs(60));
+        assert_eq!(
+            short_deadline(&cfg(Engine::Api), Duration::from_secs(4)),
+            Duration::from_secs(4)
+        );
+    }
+
+    #[tokio::test]
+    async fn off_never_asks_anything_and_the_cli_engine_runs_the_cli() {
+        let client = reqwest::Client::new();
+        let r = complete(&client, &cfg(Engine::Off), "s", "u", Opts::fast(10, false, None)).await;
+        assert_eq!(r.unwrap_err(), "AI is off");
+        // CLI engine with a command that does not exist: a plain "not installed" sentence, no network call
+        let mut c = cfg(Engine::Cli);
+        c.cli_cmd = "definitely-not-installed-cli".into();
+        let e = complete(&client, &c, "s", "u", Opts::fast(10, false, None))
+            .await
+            .unwrap_err();
+        assert!(e.contains("not installed"), "{e}");
+        let (snap, w) = live();
+        let rec = recommend(&client, &c, &snap, &w).await;
+        assert_eq!(rec.source, Source::Fallback);
+        assert!(rec.error.unwrap().contains("not installed"));
+    }
+
+    #[test]
+    fn the_image_message_is_one_image_url_data_message() {
+        let m = image_messages("sys", "task", &[0x89, b'P', b'N', b'G']);
+        let parts = m[1]["content"].as_array().unwrap();
+        assert_eq!(
+            (parts[0]["type"].as_str(), parts[0]["text"].as_str()),
+            (Some("text"), Some("task"))
+        );
+        assert_eq!(parts[1]["image_url"]["url"], "data:image/png;base64,iVBORw==");
+        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+        assert_eq!(base64(b"fo"), "Zm8=");
     }
 }

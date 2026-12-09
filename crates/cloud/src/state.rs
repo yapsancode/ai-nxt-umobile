@@ -307,6 +307,12 @@ pub struct AppState {
     telegram_client: reqwest::Client,
     /// A fake bot for tests; `None` = built from the settings.
     pub telegram_override: Mutex<Option<Telegram>>,
+    /// The last "is the WorkBuddy CLI signed in?" probe; only `POST /api/ai/cli/check` fills it.
+    pub cli_check: Mutex<Option<crate::ai::cli::Check>>,
+    /// A probe is running (one at a time).
+    pub cli_checking: std::sync::atomic::AtomicBool,
+    /// Opens the sign-in terminal window on this computer (swapped for a fake in tests).
+    pub cli_login_launcher: Mutex<fn() -> Result<(), crate::ai::cli::LoginError>>,
 }
 
 /// Why a custom floor plan could not be deleted.
@@ -339,6 +345,9 @@ impl AppState {
             ask_model: Mutex::new(None),
             telegram_client: crate::telegram::http_client(),
             telegram_override: Mutex::new(None),
+            cli_check: Mutex::new(None),
+            cli_checking: std::sync::atomic::AtomicBool::new(false),
+            cli_login_launcher: Mutex::new(crate::ai::cli::open_login_window),
         })
     }
 

@@ -1,6 +1,6 @@
 # CodeBuddy in Flowline
 
-> **9 Dec 2026: runtime switched to BYOK API; CodeBuddy remains our development tool.** The app no longer starts the CodeBuddy CLI: every AI call is an OpenAI-compatible HTTP request with the host's own key (TokenHub HY4 Flash by default). The sections below record how the CLI was used and measured before the switch, and what it generated while we built Flowline.
+> **Since 9 Dec the runtime AI is switchable: BYOK API or this CLI.** Settings picks between the host's own OpenAI-compatible key (TokenHub HY4 Flash by default), the CodeBuddy CLI (signed-in account or `CODEBUDDY_API_KEY`) and Off. The sections below record how the CLI was used and measured, and what it generated while we built Flowline.
 
 How Flowline uses Tencent's CodeBuddy CLI (also published as "WorkBuddy Code CLI"), and what we measured.
 
