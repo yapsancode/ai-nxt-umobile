@@ -293,6 +293,34 @@ mod tests {
     }
 
     #[test]
+    fn no_checkout_stays_frozen_on_a_wedged_customer() {
+        // Regression: with both concourse checkouts open for hours, a called customer could shuffle
+        // 14 m from Checkout 1 forever and hold it at "busy 100%" while Checkout 2 did all the work.
+        let space = Space::demo_concourse();
+        let c = Controls {
+            checkout_per_min: 2.5,
+            tills: 2,
+            lane2: true,
+            seed: 42,
+            ..Controls::for_space(&space)
+        };
+        let mut s = Sim::new(space, c);
+        s.heat_enabled = false;
+        let mut frozen_10min_windows = 0;
+        for _ in 0..12 {
+            run(&mut s, 600.0);
+            if s.snapshot().lanes.iter().any(|l| l.busy_pct >= 99.0) {
+                frozen_10min_windows += 1;
+            }
+        }
+        assert!(
+            frozen_10min_windows <= 1,
+            "a checkout looked frozen in {frozen_10min_windows} of 12 windows"
+        );
+        assert!(s.waits().len() > 300, "served {}", s.waits().len());
+    }
+
+    #[test]
     fn busy_share_matches_service_time_at_a_steady_load() {
         // 3/min at 10 s each on one checkout is about 50% busy
         let space = Space::demo_concourse();

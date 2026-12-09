@@ -73,7 +73,37 @@ Record format (in `proto`, emitted identically by `sim` and the detector pipelin
 | **Time from obstruction to alert** | Results | ✅ |
 | **How long the operator takes to decide** | Results (alert → dispatch) | ✅ |
 | Passage overlap before vs after the intervention | Before/After chart and table | ✅ |
-| Demonstrate improved flow, space use or faster response | Cost-vs-benefit "Compare fixes" table; space-use metrics in the engine | ⚠️ space-use view in the app still missing |
+| Demonstrate improved flow, space use or faster response | Cost-vs-benefit "Compare fixes" table; staffing plan for a whole day (open/close with demand vs peak staffing, simulated on the same customers); space-use metrics in the engine | ⚠️ space-use view in the app still missing |
+
+## Resource utilisation, both ways (reframe of 9 Dec)
+
+The brief asks for better "customer flow, space utilisation and operational response". Flowline now
+adapts capacity in both directions, not only when it gets crowded:
+
+| Situation | What Flowline does | Where | Status |
+|---|---|---|---|
+| Line about to block the walkway | Recommends opening a checkout (or a cheaper move), simulated first | Live, Simulate | ✅ |
+| Floor quiet for 2+ min with 2+ checkouts open | "Quiet: close Checkout 2": the least busy one, only if the rest stay at or below 70% busy; sent to the Team as a task; "Check first" opens Simulate with Before = keep open, After = close | Live | ✅ |
+| How hard each checkout works | Busy % per open checkout (5-min window) on Live; per checkout in every Simulate result | Live, Simulate | ✅ |
+| A whole day | Staffing plan per 15 min from the stored history (Erlang C), holding through dips of 30 min or less, then both policies simulated on the same seeded customers | Results | ✅ |
+
+Measured 9 Dec on the 28-day **synthetic** history (4 matching days each), wait target 1 min,
+seed 42, from `GET /api/staffing` (files: `docs/results/staffing-<site>-<day>.json`; re-run before
+quoting). "Fixed" = the busiest block's checkout count all day; "adaptive" = the plan.
+
+| Floor · day | Cashier time | Checkouts busy | Avg wait | 90% wait under | Walkway blocked |
+|---|---|---|---|---|---|
+| Mall supermarket · Wed | 72.0 h → **43.7 h** | 33% → 55% | 0:12 → 0:16 | 0:38 → 0:49 | 0 → 0 min |
+| Mall supermarket · Sat | 72.0 h → **64.0 h** | 54% → 59% | 0:18 → 0:18 | 0:50 → 0:49 | 0 → 0 min |
+| Concourse pop-up · Sat | 24.0 h → **18.8 h** | 54% → 67% | 0:20 → 0:21 | 0:52 → 0:54 | 4.3 → 4.3 min |
+| Concourse pop-up · Wed | 24.0 h → **16.5 h** | 58% → 72% | 0:23 → 0:15 | 1:06 → 0:37 | 3.8 → 0.1 min |
+
+On the concourse an unneeded 2nd checkout also costs walkway space (its line forms toward the
+entrance), which is why the plan is better there on waits as well as on cost.
+
+Found while measuring: on long runs a called customer could shuffle 14 m from a checkout forever
+and freeze it at "busy 100%". A watchdog now frees the checkout after 2 min overdue (regression
+test `no_checkout_stays_frozen_on_a_wedged_customer`); the seeded evaluation is byte-identical.
 
 ## What goes beyond the brief
 

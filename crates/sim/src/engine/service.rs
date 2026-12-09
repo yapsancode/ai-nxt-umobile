@@ -133,7 +133,40 @@ impl Sim {
         best.and_then(|(line, _)| self.lines[line].pop_front())
     }
 
+    /// A called customer who still hasn't reached the checkout two minutes after their service
+    /// should have ended is wedged (they shuffle in the crowd, so they never count as stuck, and the
+    /// checkout waits for them forever). Free the checkout and put them at the front of another open
+    /// line. Never fires in a normal run, so seeded results only change where a checkout froze.
+    fn release_wedged(&mut self) {
+        const OVERDUE_S: f64 = 120.0;
+        for i in 0..self.tills.len() {
+            let Some(id) = self.tills[i].busy else { continue };
+            let Some(k) = self.agents.iter().position(|a| a.id == id) else {
+                // the customer left the floor: nobody to wait for
+                self.tills[i].busy = None;
+                continue;
+            };
+            let a = &self.agents[k];
+            if a.goal != Goal::ToTill(i) || self.t < a.service_end + OVERDUE_S {
+                continue;
+            }
+            self.tills[i].busy = None;
+            let own = self.tills[i].line;
+            let line = (0..self.layout.n_staffed)
+                .filter(|&j| j != i && self.till_serving(&self.tills[j]))
+                .map(|j| self.tills[j].line)
+                .min_by_key(|&l| self.lines[l].len())
+                .unwrap_or(own);
+            self.lines[line].push_front(id);
+            let a = &mut self.agents[k];
+            a.goal = Goal::Queue;
+            a.arrived = false;
+            a.stuck_s = 0.0;
+        }
+    }
+
     pub(super) fn assign_tills(&mut self) {
+        self.release_wedged();
         for i in 0..self.tills.len() {
             if !self.till_serving(&self.tills[i]) || self.tills[i].busy.is_some() {
                 continue;
