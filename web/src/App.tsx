@@ -2,6 +2,10 @@ import { useEffect, useState } from 'react'
 import { ApiError, UNAUTH_EVENT, api, findLiveSession, isSolo, useStream } from './api/client'
 import type { Me, Space } from './api/types'
 import { DemoFeed } from './components/DemoFeed'
+import { GuidedRun } from './components/guided/GuidedRun'
+import { GuidedStrip } from './components/guided/GuidedStrip'
+import { useGuided } from './components/guided/guidedStore'
+import { LinkChip } from './components/LinkPanel'
 import { ThemeToggle } from './components/ThemeToggle'
 import { Join } from './components/Join'
 import { Logo } from './components/Logo'
@@ -166,6 +170,7 @@ function ManagerApp({ me, leave }: { me: Me; leave: () => void }) {
   const { frame, online } = useStream()
   const [space, setSpace] = useState<Space | null>(null)
   const route = useHash()
+  const guided = useGuided()
 
   useEffect(() => {
     if (space || !online) return
@@ -209,25 +214,25 @@ function ManagerApp({ me, leave }: { me: Me; leave: () => void }) {
   const fit = isLive || isSim || route.startsWith('/floor') || route.startsWith('/team')
   return (
     <AppCtx.Provider value={{ frame, online, space }}>
-      <div className="shell compact">
+      <div className={`shell compact${guided.running || guided.finished ? ' guided-on' : ''}`}>
         <header className="topbar">
           <Logo />
           <span className="mono clock">{frame?.clock.slice(0, 5) ?? '--:--'}</span>
           <span className="spacer" />
           {frame && (
             <>
-              <Pill tone="neutral" title="The camera link is simulated in this demo" className="link-pill">
-                {frame.link.mode === '5g' ? '5G' : 'Crowded Wi-Fi'} · {frame.link.latency_ms} ms (simulated)
-              </Pill>
+              <LinkChip frame={frame} />
               {frame.scenario && <Pill tone="amber">SCENARIO</Pill>}
               {frame.paused && <Pill tone="neutral">Paused</Pill>}
             </>
           )}
           {isSolo() ? <SoloBar /> : <PresenceBar me={me} devices={frame?.devices ?? []} onLeave={leave} />}
           <ThemeToggle />
+          <GuidedRun />
           <DemoFeed />
         </header>
         <Offline shown={!online} />
+        <GuidedStrip />
         <Sidebar route={route} />
         <main className={`main ${fit ? 'fit' : ''}`}>{page}</main>
       </div>

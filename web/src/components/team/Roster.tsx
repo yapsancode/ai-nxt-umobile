@@ -116,7 +116,7 @@ export function Roster() {
             This shift's names (one per line or separated by commas)
           </label>
           <div className="shift-row">
-            <textarea id="shift-names" className="input" rows={2} value={names} placeholder="Aisha, Ben, Chen" onChange={(e) => setNames(e.target.value)} />
+            <textarea id="shift-names" className="input" rows={2} value={names} placeholder="Aisyah, Chong, Ravi, Mei Ling" onChange={(e) => setNames(e.target.value)} />
             <button type="button" className="btn" disabled={busy || !names.trim()} onClick={saveNames}>
               Set team
             </button>

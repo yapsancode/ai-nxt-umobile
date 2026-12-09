@@ -2,6 +2,7 @@
 // /api/plan (never typed here), and the cheapest option that meets the target is highlighted.
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api/client'
+import { WAGE_NOTE, staffCostText } from '../money'
 import type { CheckoutState, PlanRequest, PlanResult, TimedMove } from '../api/types'
 
 export interface CompareFixesProps {
@@ -114,7 +115,7 @@ export function CompareFixes({ base, checkouts }: CompareFixesProps) {
       {open && (
         <>
           <p className="muted small">
-            Target: nobody waits more than {TARGET_WAIT_MIN} min and the walkway is blocked for at most {TARGET_BLOCKED_MIN} min. Staff cost is in staff-minutes. Speed-ups for helpers are labelled assumptions.
+            Target: nobody waits more than {TARGET_WAIT_MIN} min and the walkway is blocked for at most {TARGET_BLOCKED_MIN} min. Staff cost is in staff-minutes and ringgit ({WAGE_NOTE}). Speed-ups for helpers are labelled assumptions.
           </p>
           {busy && <div className="muted small">Running {list.length} seeded simulations…</div>}
           {rows && (
@@ -124,6 +125,7 @@ export function CompareFixes({ base, checkouts }: CompareFixesProps) {
                   <tr>
                     <th>Fix</th>
                     <th className="num" title="Staff-minutes used">Staff min</th>
+                    <th className="num" title={`Staff-minutes at ${WAGE_NOTE}`}>Staff cost</th>
                     <th className="num">Avg wait</th>
                     <th className="num" title="Minutes the walkway was crowded or blocked">Blocked min</th>
                     <th className="num">Peak line</th>
@@ -139,6 +141,7 @@ export function CompareFixes({ base, checkouts }: CompareFixesProps) {
                         <span className="muted small block">{r.error ?? r.note}</span>
                       </td>
                       <td className="num">{r.error ? '—' : r.staff.toFixed(0)}</td>
+                      <td className="num">{r.error ? '—' : staffCostText(r.staff)}</td>
                       <td className="num">{r.error ? '—' : mmss(r.wait_s)}</td>
                       <td className="num">{r.error ? '—' : r.blocked_min.toFixed(1)}</td>
                       <td className="num">{r.error ? '—' : r.peak}</td>

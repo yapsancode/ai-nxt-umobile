@@ -14,6 +14,7 @@ import { teamView } from '../components/team/teamView'
 import { useTeam } from '../components/team/useTeam'
 import { LiveTrend } from '../components/chart/LiveTrend'
 import { useTheme } from '../theme'
+import { WAGE_NOTE, decideBy, staffCostText } from '../money'
 import { ACTION_LABEL, LEVEL_TONE, LEVEL_WORD, clockSecs, levelOf, minutes, mmss, owner, taskLine, useApp } from '../util'
 
 const SOURCE: Record<Recommendation['source'], string> = { hy4: 'HY4', codebuddy: 'HY4 via CodeBuddy', fallback: 'Built-in advice' }
@@ -40,7 +41,7 @@ function pickOption(w: WhatIf | null): { best: WhatIfOption | null; dn: WhatIfOp
   return { best, dn, others: acts.filter((o) => o !== best) }
 }
 
-function effect(o: WhatIfOption, dn: WhatIfOption | null): string {
+function effect(o: WhatIfOption, dn: WhatIfOption | null, horizonS: number): string {
   const parts: string[] = []
   const bm = o.blocked_s / 60
   if (o.blocked_s === 0) parts.push('Walkway stays clear')
@@ -48,7 +49,9 @@ function effect(o: WhatIfOption, dn: WhatIfOption | null): string {
   else parts.push(`Walkway blocked ~${minutes(bm)}`)
   if (dn && Math.abs(dn.avg_wait_s - o.avg_wait_s) >= 5) parts.push(`wait ${mmss(dn.avg_wait_s)} → ${mmss(o.avg_wait_s)}`)
   else parts.push(`wait ${mmss(o.avg_wait_s)}`)
-  parts.push(o.staff_delta > 0 ? `+${o.staff_delta} staff` : 'no extra staff')
+  // staff-minutes over the what-if horizon (the same window every option is judged on), costed at the assumed wage
+  const staffMin = Math.max(0, o.staff_delta) * (horizonS / 60)
+  parts.push(o.staff_delta > 0 ? `+${o.staff_delta} staff · ${Math.round(staffMin)} staff-min · ${staffCostText(staffMin)}` : 'no extra staff · RM 0.00')
   return parts.join(' · ')
 }
 
@@ -244,6 +247,9 @@ export function Now() {
   const busyText = staffedOpen.length > 0 ? staffedOpen.map((l) => `${Math.round(l.busy_pct ?? 0)}%`).join(' / ') : null
   const quiet = !needsAction ? (frame.staffing ?? null) : null
 
+  // decide-by: predicted time the line reaches the walkway minus the move's setup time (assumed)
+  const decide = best ? decideBy({ clockS: secs(frame.clock), spillInS: f.spill_in_s, blockingNow: blocking, action: best.id }) : null
+
   const active = (id: string) => frame.tasks.some((t) => t.action === id && (t.status === 'sent' || t.status === 'acknowledged'))
   const tasks = [...frame.tasks].sort((x, y) => y.id - x.id)
   const nowS = secs(frame.clock)
@@ -333,7 +339,13 @@ export function Now() {
           {needsAction && best && (
             <>
               <div className="rec-title">{moveLabel(best.id, hasBarriers(space), ACTION_LABEL[best.id], owner(best.label))}</div>
-              <div className="muted small">{effect(best, dn)}</div>
+              <div className="muted small">{effect(best, dn, w?.horizon_s ?? 600)}</div>
+              {decide && (
+                <div className="decide-by" role="status">
+                  <b>{decide.kind === 'now' ? 'Decide now' : `Decide by ${decide.at}`}</b>
+                  <span className="muted small"> · {decide.kind === 'at' ? `takes ~${Math.round(decide.setupS / 60)} min to set up (assumed) · ` : ''}{WAGE_NOTE}</span>
+                </div>
+              )}
               <div className="rec-btns">
                 <button type="button" className="btn primary" disabled={busy !== null || active(best.id)} onClick={() => dispatch(best.id)}>
                   <Icon name="send" size={16} />
