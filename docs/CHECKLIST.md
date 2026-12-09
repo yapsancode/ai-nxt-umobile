@@ -67,7 +67,8 @@ Verified W0 myself: fmt + clippy clean, 117 tests pass, seeded eval identical to
 - [x] W2 Staffing plan per 15 min: open just in time, close as soon as the line drains *(9 Dec: Erlang C per 15 min from history, holds through dips <= 30 min, fixed vs adaptive simulated on the same seeded customers; Results card + `GET /api/staffing`; numbers in challenge-coverage.md from real runs)*
 - [x] W2 Quiet-time advice on Live: busy % per checkout, "Quiet: close Checkout N" (Send to Team / Check first in Simulate, verdict "frees a cashier"); refuses when only one is open *(9 Dec, browser-checked at 1180x820)*
 - [x] Engine fix: a wedged customer could freeze a checkout at busy 100% on long runs; watchdog + regression test, eval byte-identical *(9 Dec)*
-- [ ] Video → sim: stage 1 done (Auckland checkout clip, 39 tracks, boxes only); stage 2 `clip_to_sim.py` (metres + measured settings) and track replay still to build
+- [x] Video → sim: `detect_clip.py` (boxes only) → `clip_to_sim.py` (waiting, busy %, cashiers measured; service time / arrivals only when the clip shows them, else kept/estimated and labelled) → Simulate "From video" with dot replay and "Simulate from this clip" *(9 Dec, checked locally and on tuandev.app/flowline)*
+- [ ] Video → sim gaps: no floor homography for this clip (feet out of frame), so no walking speed; a longer clip (2+ min) would measure arrivals and service time instead of estimating
 - [x] W2 Cost vs benefit table (staff-min vs wait vs walk-aways vs walkway blocked), cheapest that meets the target highlighted  *(code + tests, checked in the app where it has UI)*
 
 ## 4. Space utilisation
@@ -135,7 +136,7 @@ Verified W0 myself: fmt + clippy clean, 117 tests pass, seeded eval identical to
 - [x] W3 End-to-end check of the joins between parts, on iPad size (Team flow, graph, Ask, Results checked at 1180x820)
 - [x] W3 Evaluation re-run; eval output byte-identical to the baseline; pitch deck uses the real table
 - [x] W3 Update `docs/challenge-coverage.md`, `AGENTS.md` commands, `docs/CODEBUDDY.md`
-- [x] W3 Republish tuandev.app/flowline (9 Dec: `index-D8weJ0YZ.js`, css, wasm, favicon all verified 200; 3D opt-in works on the public site)
+- [x] W3 Republish tuandev.app/flowline (9 Dec: `index-C1T-55u8.js`, css, wasm, favicon all verified 200; 3D opt-in works on the public site)
 - [x] W3 Demo video rendered 9 Dec: `docs/flowline-why-video/renders/flowline-demo.mp4` (1920x1080, 87.2 s, H.264/AAC, 22 MB). HyperFrames `check` passes; frames at 6 s / 40 s / 82 s inspected. An earlier 83.6 s explainer (`docs/flowline-explainer-video/renders/flowline-explainer.mp4`) also exists.
 - [x] W3 Pitch deck (`docs/pitch-deck.html`, 11 slides, numbers from real runs)
 - [ ] W3 Update PR #2 (push commits, description) — needs your go-ahead
