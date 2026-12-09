@@ -6,7 +6,7 @@
 
 use proto::Pt;
 use serde::{Deserialize, Serialize};
-use space::{FixtureKind, LaneKind, OpeningKind, Space, ZoneKind, area, bbox, contains};
+use space::{FixtureKind, LaneKind, LaneOpts, OpeningKind, Space, ZoneKind, area, bbox, contains};
 
 mod generate;
 mod geometry;
@@ -18,6 +18,8 @@ use geometry::path;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Barrier {
+    /// No barriers (the default for new plans): staff guide the line; it forms like `Straight`.
+    None,
     Straight,
     Folded,
 }
@@ -59,6 +61,10 @@ pub struct SimLayout {
     pub kinds: Vec<LaneKind>, // per till
     pub lane_ids: Vec<String>,
     pub lane_labels: Vec<String>, // "Checkout 1", "Self-checkout 2": what people read
+    /// Per lane: kiosk help, pickup wait, appointments (all off by default).
+    pub lane_opts: Vec<LaneOpts>,
+    /// The plan has queue barriers (posts). Built-in sites count as having them.
+    pub has_barriers: bool,
     pub n_staffed: usize,
     pub staff_posts: Vec<Pt>, // where the cashier stands for each staffed till
     pub staff_home: Pt,       // where extra staff come from
@@ -178,6 +184,11 @@ impl SimLayout {
                 ([5.4, 10.9], [3.0, 11.0]),
             ]);
         }
+        let barrier = if barrier == Barrier::None {
+            Barrier::Straight
+        } else {
+            barrier
+        };
         let row1 = ([17.4, 8.35], [13.6, 8.35]);
         let row2 = ([13.6, 9.15], [17.9, 9.15]);
         let row3 = ([17.9, 9.75], [13.6, 9.75]);
@@ -222,6 +233,7 @@ impl SimLayout {
                 segs.extend([([12.6, 10.9], [12.6, 10.9])]);
                 segs.extend(to_entrance);
             }
+            (Barrier::None, _) => unreachable!("mapped to Straight above"),
         }
         path(&segs)
     }

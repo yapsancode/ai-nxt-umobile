@@ -38,8 +38,7 @@ impl Sim {
     pub fn planned_capacity_per_min(&self) -> f64 {
         (0..self.layout.kinds.len())
             .filter(|&i| {
-                self.layout.kinds[i] == LaneKind::SelfCheckout
-                    || self.controls.staffed_open.get(i).copied().unwrap_or(i == 0)
+                self.layout.kinds[i].is_self_service() || self.controls.staffed_open.get(i).copied().unwrap_or(i == 0)
             })
             .map(|i| 60.0 / self.till_service_s(i).max(1.0))
             .sum()
@@ -47,9 +46,10 @@ impl Sim {
 
     /// Mean service time of a checkout kind (s): self-checkouts are slower per customer.
     pub(super) fn service_mean(&self, kind: LaneKind) -> f64 {
-        match kind {
-            LaneKind::Staffed => self.controls.service_s,
-            LaneKind::SelfCheckout => self.controls.service_s * self.layout.self_factor,
+        if kind.is_self_service() {
+            self.controls.service_s * self.layout.self_factor
+        } else {
+            self.controls.service_s
         }
     }
 
@@ -103,11 +103,12 @@ impl Sim {
     /// Next customer for a free till: its own line, else the head of another staffed line whose
     /// till is away or whose line has more than one waiting.
     pub(super) fn steal_from(&mut self, i: usize) -> Option<u32> {
-        if self.tills[i].kind != LaneKind::Staffed {
+        if !self.tills[i].kind.is_staffed() {
             return None;
         }
         let own = self.tills[i].line;
         let mut best: Option<(usize, usize)> = None;
+        let express = self.controls.behaviour.express_on();
         for j in 0..self.layout.n_staffed {
             let line = self.tills[j].line;
             if line == own {
@@ -115,6 +116,14 @@ impl Sim {
             }
             let len = self.lines[line].len();
             if len == 0 || (self.till_serving(&self.tills[j]) && len <= 1) {
+                continue;
+            }
+            // an express lane only takes small baskets from the front of another line
+            if express
+                && let Some(&front) = self.lines[line].front()
+                && let Some(a) = self.agents.iter().find(|a| a.id == front)
+                && !self.lane_allowed(i, a.items)
+            {
                 continue;
             }
             if best.is_none_or(|(_, l)| len > l) {
@@ -150,8 +159,9 @@ impl Sim {
             self.tills[i].busy = Some(id);
             let t = self.t;
             // the service clock starts when the till calls the customer (walking up is part of it)
-            let mean = self.till_service_s(i);
-            let service = self.rng.gamma_int(4, mean).max(2.0);
+            let mean = self.till_service_s(i) * self.service_factor(id, i);
+            let mut service = self.rng.gamma_int(4, mean).max(2.0);
+            service += self.assist_extra(i);
             self.busy_s += service;
             if let Some(a) = self.agents.iter_mut().find(|a| a.id == id) {
                 self.waits.push(t - a.join_t);

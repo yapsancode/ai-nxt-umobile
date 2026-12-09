@@ -38,6 +38,7 @@ impl Sim {
                 Goal::Serving(t) => (self.layout.lanes[t], Mode::Queue, true),
                 Goal::Exit(p) => (p, Mode::Walk, false),
                 Goal::Group { spot, .. } => (spot, Mode::Walk, a.arrived),
+                Goal::Pickup { spot, .. } => (spot, Mode::Queue, a.arrived),
                 Goal::Staff(t) => (self.layout.staff_posts[t], Mode::Queue, a.arrived),
                 Goal::StaffLeave => (self.layout.staff_home, Mode::Queue, false),
             };
@@ -178,6 +179,7 @@ impl Sim {
         let mut joiners = vec![];
         let mut hops = vec![];
         let mut remove = vec![];
+        let mut pickups_done: Vec<usize> = vec![];
         let ax = self.layout.passage_axis;
         let hold = self.group_hold_s;
         for (i, (np, v)) in moves.into_iter().enumerate() {
@@ -236,6 +238,15 @@ impl Sim {
                         a.goal = Goal::Exit(self.layout.east.0);
                     }
                 }
+                Goal::Pickup { spot, until } => {
+                    if !a.arrived && dist(a.pos, spot) < 0.35 {
+                        a.arrived = true;
+                        a.goal = Goal::Pickup { spot, until: t + until };
+                    } else if a.arrived && t >= until {
+                        a.arrived = false;
+                        pickups_done.push(i);
+                    }
+                }
                 Goal::Staff(k) => {
                     if dist(a.pos, self.layout.staff_posts[k]) < 0.4 {
                         a.arrived = true;
@@ -275,6 +286,10 @@ impl Sim {
                 self.agents[i].goal = Goal::Exit(self.layout.browse_exit);
             }
         }
+        for i in pickups_done {
+            let to = self.exit_choice();
+            self.agents[i].goal = Goal::Exit(to);
+        }
         // service times and service completion
         for i in 0..self.agents.len() {
             if let Goal::Serving(k) = self.agents[i].goal
@@ -283,6 +298,10 @@ impl Sim {
                 self.tills[k].busy = None;
                 if self.layout.buyers_in_store {
                     self.tills[k].clearing = Some(self.agents[i].id);
+                }
+                self.record_service(i, k);
+                if self.start_pickup(i, k) {
+                    continue;
                 }
                 let to = self.exit_choice();
                 self.agents[i].goal = Goal::Exit(to);

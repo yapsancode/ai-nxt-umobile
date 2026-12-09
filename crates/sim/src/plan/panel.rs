@@ -40,6 +40,8 @@ pub(super) fn plan_panel(
             passers,
             events: events.clone(),
         }),
+        with_space_use: req.space_use,
+        faults: sorted_faults(req),
     };
     let first_at = timed.first().map(|t| t.at_s).unwrap_or(0.0).min(minutes * 60.0);
     let mapped = mapped_action(&start, &timed);

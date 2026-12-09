@@ -127,12 +127,18 @@ impl Sim {
         }
         if layout_changed {
             self.rebuild_slots();
+            let posts = self.layout.has_barriers;
             let what = match (self.controls.single_line, self.controls.barrier, self.controls.reroute) {
                 (true, _, _) => "Line merged into one shared line for all checkouts",
-                (false, Barrier::Folded, true) => "Line folded into the barriers and redirected into the store",
-                (false, Barrier::Folded, false) => "Line folded into the barriers",
-                (false, Barrier::Straight, true) => "Line redirected into the store aisle",
+                (false, Barrier::Folded, true) if posts => {
+                    "Line folded into the barriers and redirected into the store"
+                }
+                (false, Barrier::Folded, true) => "Staff guide the line back and redirect it into the store",
+                (false, Barrier::Folded, false) if posts => "Line folded into the barriers",
+                (false, Barrier::Folded, false) => "Staff guide the line to fold back on itself",
+                (false, _, true) => "Line redirected into the store aisle",
                 (false, Barrier::Straight, false) => "Line back to a straight barrier",
+                (false, Barrier::None, false) => "Line back to a single file",
             };
             self.log("dispatch", what.to_string());
             if self.controls.single_line || self.controls.barrier == Barrier::Folded || self.controls.reroute {
@@ -162,7 +168,7 @@ impl Sim {
             let joined: HashMap<u32, f64> = self.agents.iter().map(|a| (a.id, a.join_t)).collect();
             all.sort_by(|a, b| joined[a].partial_cmp(&joined[b]).expect("finite"));
             self.lines[0].extend(all);
-            for t in self.tills.iter_mut().filter(|t| t.kind == LaneKind::Staffed) {
+            for t in self.tills.iter_mut().filter(|t| t.kind.is_staffed()) {
                 t.line = 0;
             }
         } else {
@@ -191,7 +197,7 @@ impl Sim {
             c.passers_per_min = pp;
         }
         if spec.reset_layout {
-            c.barrier = Barrier::Straight;
+            c.barrier = self.default_barrier();
             c.reroute = false;
             c.single_line = false;
             c.tills = spec.tills;

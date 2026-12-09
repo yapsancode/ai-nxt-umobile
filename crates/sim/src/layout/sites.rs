@@ -26,6 +26,10 @@ impl SimLayout {
                 .map(|s| s.lanes.iter().map(|l| l.id.clone()).collect())
                 .unwrap_or_default(),
             lane_labels: space.checkouts().into_iter().map(|c| c.label).collect(),
+            lane_opts: sp
+                .map(|s| s.lanes.iter().map(|l| l.opts.clone()).collect())
+                .unwrap_or_default(),
+            has_barriers: true,
             lanes,
             kinds,
             staff_home: [19.3, 5.0],
@@ -123,7 +127,7 @@ impl SimLayout {
     /// built on the transposed plan and turned back, so there is one set of path rules.
     pub(super) fn try_generated(space: &Space) -> Result<SimLayout, String> {
         let checkouts = space.checkouts();
-        if !checkouts.iter().any(|c| c.kind == LaneKind::Staffed) {
+        if !checkouts.iter().any(|c| c.kind.is_staffed()) {
             return Err("the plan needs at least one staffed checkout".into());
         }
         let passage = space

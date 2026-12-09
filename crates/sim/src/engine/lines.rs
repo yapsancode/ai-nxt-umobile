@@ -5,6 +5,31 @@ use super::*;
 impl Sim {
     /// The shortest line among the open staffed checkouts (ties: the lowest-numbered).
     pub(super) fn shortest_open_line(&self) -> Option<usize> {
+        self.shortest_open_line_for(0)
+    }
+
+    /// The shortest open line a person with `items` in the basket may join (express lanes take
+    /// small baskets only; when none is allowed, any open line).
+    pub(super) fn shortest_open_line_for(&self, items: u32) -> Option<usize> {
+        let mut best: Option<(usize, usize)> = None;
+        let anchor = self.anchor();
+        let express = self.controls.behaviour.express_on();
+        for i in 0..self.layout.n_staffed {
+            if (i == anchor || self.tills[i].open) && (!express || self.lane_allowed(i, items)) {
+                let line = self.tills[i].line;
+                let len = self.lines[line].len();
+                if best.is_none_or(|(_, l)| len < l) {
+                    best = Some((line, len));
+                }
+            }
+        }
+        if best.is_none() && express {
+            return self.shortest_open_line_any();
+        }
+        best.map(|(line, _)| line)
+    }
+
+    fn shortest_open_line_any(&self) -> Option<usize> {
         let mut best: Option<(usize, usize)> = None;
         let anchor = self.anchor();
         for i in 0..self.layout.n_staffed {
@@ -26,12 +51,23 @@ impl Sim {
 
     /// Pick a line for a shopper who is ready to pay: some choose a self-checkout, the rest the
     /// shortest open staffed line.
-    pub(super) fn pick_line(&mut self) -> usize {
+    pub(super) fn pick_line(&mut self, idx: usize) -> usize {
+        let (items, pref) = (self.agents[idx].items, self.agents[idx].pref);
+        // booked at a desk: that desk's line
+        if let Some(i) = pref
+            && self.line_usable(self.tills[i].line)
+        {
+            return self.tills[i].line;
+        }
         let self_line = self.layout.n_staffed;
-        if self.layout.has_self() && self.rng.chance(self.layout.self_share) && self.lines[self_line].len() < 12 {
+        if self.layout.has_self()
+            && self.rng.chance(self.self_share_now())
+            && self.lines[self_line].len() < 12
+            && self.self_serving()
+        {
             self_line
         } else {
-            self.shortest_open_line().unwrap_or(0)
+            self.shortest_open_line_for(items).unwrap_or(0)
         }
     }
 
@@ -41,13 +77,16 @@ impl Sim {
         self.tills
             .iter()
             .enumerate()
-            .any(|(i, t)| t.line == line && (t.open || i == anchor || t.kind == LaneKind::SelfCheckout))
+            .any(|(i, t)| t.line == line && (t.open || i == anchor || t.kind.is_self_service()))
     }
 
     /// A shopper is ready to pay: join the line now, or head for the back of it.
     pub(super) fn start_queueing(&mut self, idx: usize) {
+        if self.balks(idx) {
+            return;
+        }
         if self.layout.buyers_in_store {
-            let line = self.pick_line();
+            let line = self.pick_line(idx);
             self.agents[idx].goal = Goal::Heading(line);
             self.agents[idx].arrived = false;
         } else {
@@ -68,7 +107,7 @@ impl Sim {
         let line = match preferred {
             Some(l) if self.line_usable(l) => l,
             Some(_) => self.shortest_open_line().unwrap_or(0),
-            None => self.pick_line(),
+            None => self.pick_line(idx),
         };
         self.lines[line].push_back(self.agents[idx].id);
         self.joins.push_back(self.t);

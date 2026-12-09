@@ -2,8 +2,12 @@
 //! Serialises to the `Space` shape in `web/src/api/types.ts`.
 
 mod check;
+mod kiosk_field;
+mod lane;
 mod registry;
 mod supermarket;
+
+pub use lane::{Checkout, Hours, Lane, LaneKind, LaneOpts, owner_word, parse_clock};
 
 pub use check::{SpaceCheck, check, is_entry_label, is_exit_label};
 pub use registry::{custom_ids, custom_space, delete_custom, load_custom, save_custom};
@@ -70,37 +74,6 @@ pub struct Zone {
     pub poly: Vec<Pt>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LaneKind {
-    /// A checkout with a cashier: opened and closed by the floor team.
-    #[default]
-    Staffed,
-    /// A self-checkout station: no cashier, always open, slower per customer.
-    SelfCheckout,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Lane {
-    pub id: String,
-    /// Where the customer stands at the checkout.
-    pub pos: Pt,
-    #[serde(default)]
-    pub kind: LaneKind,
-    /// What people read, e.g. "Checkout 2"; when absent it is numbered by kind in plan order.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub label: Option<String>,
-}
-
-/// One checkout in display order (staffed first, then self-checkouts), with its owner-facing label.
-#[derive(Clone, Debug)]
-pub struct Checkout {
-    pub id: String,
-    pub label: String,
-    pub kind: LaneKind,
-    pub pos: Pt,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ServicePoint {
     pub id: String,
@@ -130,6 +103,9 @@ pub struct Space {
     pub zones: Vec<Zone>,
     pub service_points: Vec<ServicePoint>,
     pub cameras: Vec<Camera>,
+    /// Opening hours (optional).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hours: Option<Hours>,
 }
 
 pub fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<Pt> {
@@ -216,43 +192,59 @@ impl Space {
         })
     }
 
-    /// Every checkout in display order: staffed ones first, then self-checkouts, each group in plan
-    /// order. Unlabelled lanes are numbered "Checkout 1…" and "Self-checkout 1…".
+    /// Every checkout in display order: the ones staff open first (checkouts, desks, stalls), then the
+    /// self-service ones (self-checkouts, kiosks), each group in plan order. Unlabelled lanes are
+    /// numbered by kind in the owner's word: "Checkout 1", "Self-checkout 1", "Kiosk 2".
     pub fn checkouts(&self) -> Vec<Checkout> {
         let all: Vec<&Lane> = self.service_points.iter().flat_map(|s| s.lanes.iter()).collect();
         let mut out = vec![];
-        for kind in [LaneKind::Staffed, LaneKind::SelfCheckout] {
-            let word = match kind {
-                LaneKind::Staffed => "Checkout",
-                LaneKind::SelfCheckout => "Self-checkout",
-            };
-            for (k, l) in all.iter().filter(|l| l.kind == kind).enumerate() {
+        for self_service in [false, true] {
+            let group: Vec<&&Lane> = all
+                .iter()
+                .filter(|l| l.kind.is_self_service() == self_service)
+                .collect();
+            for (i, l) in group.iter().enumerate() {
+                let k = group[..i].iter().filter(|o| o.kind == l.kind).count();
                 out.push(Checkout {
                     id: l.id.clone(),
                     label: l
                         .label
                         .clone()
                         .filter(|t| !t.trim().is_empty())
-                        .unwrap_or_else(|| format!("{word} {}", k + 1)),
-                    kind,
+                        .unwrap_or_else(|| format!("{} {}", owner_word(l.kind), k + 1)),
+                    kind: l.kind,
                     pos: l.pos,
+                    opts: l.opts.clone(),
                 });
             }
         }
         out
     }
 
-    /// Staffed checkouts (lanes a cashier opens) and self-checkouts across all service points.
+    /// Lanes staff open (checkouts, desks, stalls) and self-service ones (self-checkouts, kiosks)
+    /// across all service points.
     pub fn till_counts(&self) -> (usize, usize) {
         let all = self.service_points.iter().flat_map(|s| s.lanes.iter());
         let (mut staffed, mut selfs) = (0, 0);
         for l in all {
-            match l.kind {
-                LaneKind::Staffed => staffed += 1,
-                LaneKind::SelfCheckout => selfs += 1,
+            if l.kind.is_self_service() {
+                selfs += 1;
+            } else {
+                staffed += 1;
             }
         }
         (staffed, selfs)
+    }
+
+    /// Does the plan have queue barriers (posts and tape)? Without them "fold the line" means staff
+    /// guide the line, and a shared snake line is not offered.
+    pub fn has_barriers(&self) -> bool {
+        self.fixtures.iter().any(|f| f.kind == FixtureKind::Barrier)
+    }
+
+    /// An open-air space: no walls (the plan rectangle is the boundary).
+    pub fn is_open_air(&self) -> bool {
+        self.walls.is_empty()
     }
 
     /// Ids of the built-in sites; the first is the default.
@@ -263,6 +255,7 @@ impl Space {
         match id {
             "demo-concourse" => Some(Space::demo_concourse()),
             "mall-supermarket" => Some(Space::demo_supermarket()),
+            "kiosk-field" => Some(Space::kiosk_field()),
             _ => custom_space(id),
         }
     }
@@ -451,18 +444,8 @@ impl Space {
                 id: s("checkout_a"),
                 label: s("Checkout A"),
                 lanes: vec![
-                    Lane {
-                        id: s("A1"),
-                        pos: [17.4, 6.9],
-                        kind: LaneKind::Staffed,
-                        label: Some(s("Checkout 1")),
-                    },
-                    Lane {
-                        id: s("A2"),
-                        pos: [8.5, 8.8],
-                        kind: LaneKind::Staffed,
-                        label: Some(s("Checkout 2")),
-                    },
+                    Lane::new("A1", [17.4, 6.9], LaneKind::Staffed, Some("Checkout 1")),
+                    Lane::new("A2", [8.5, 8.8], LaneKind::Staffed, Some("Checkout 2")),
                 ],
             }],
             cameras: vec![
@@ -481,6 +464,7 @@ impl Space {
                     range_m: 14.0,
                 },
             ],
+            hours: None,
         }
     }
 }

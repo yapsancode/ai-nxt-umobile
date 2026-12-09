@@ -106,12 +106,12 @@ impl Space {
                 &format!("Queue barrier {}", k + 1),
                 rect(x - 0.8, 23.5, x + 0.8, 25.95),
             ));
-            lanes.push(Lane {
-                id: format!("T{}", k + 1),
-                pos: [x, TILL_Y],
-                kind: LaneKind::Staffed,
-                label: Some(format!("Checkout {}", k + 1)),
-            });
+            lanes.push(Lane::new(
+                &format!("T{}", k + 1),
+                [x, TILL_Y],
+                LaneKind::Staffed,
+                Some(&format!("Checkout {}", k + 1)),
+            ));
         }
         for (k, &x) in self_x.iter().enumerate() {
             fixtures.push(fixture(
@@ -120,12 +120,12 @@ impl Space {
                 &format!("Self-checkout {}", k + 1),
                 rect(x + 0.45, 26.0, x + 1.35, 26.8),
             ));
-            lanes.push(Lane {
-                id: format!("S{}", k + 1),
-                pos: [x, TILL_Y],
-                kind: LaneKind::SelfCheckout,
-                label: Some(format!("Self-checkout {}", k + 1)),
-            });
+            lanes.push(Lane::new(
+                &format!("S{}", k + 1),
+                [x, TILL_Y],
+                LaneKind::SelfCheckout,
+                Some(&format!("Self-checkout {}", k + 1)),
+            ));
         }
         Space {
             id: s("mall-supermarket"),
@@ -230,6 +230,7 @@ impl Space {
                     range_m: 38.0,
                 },
             ],
+            hours: None,
         }
     }
 }

@@ -10,11 +10,12 @@ impl SimLayout {
         let zone = |k: ZoneKind| space.first_zone(k).map(|z| z.poly.clone()).unwrap_or_default();
         let builtin = Space::is_builtin(&space.id);
         let order = space.checkouts();
-        let n_staffed = order.iter().filter(|c| c.kind == LaneKind::Staffed).count();
+        let n_staffed = order.iter().filter(|c| c.kind.is_staffed()).count();
         let lanes: Vec<Pt> = order.iter().map(|c| c.pos).collect();
         let kinds: Vec<LaneKind> = order.iter().map(|c| c.kind).collect();
         let lane_ids: Vec<String> = order.iter().map(|c| c.id.clone()).collect();
         let lane_labels: Vec<String> = order.iter().map(|c| c.label.clone()).collect();
+        let lane_opts: Vec<LaneOpts> = order.iter().map(|c| c.opts.clone()).collect();
         if n_staffed == 0 {
             return Err("the plan needs at least one staffed checkout".into());
         }
@@ -304,7 +305,8 @@ impl SimLayout {
                 .map(|z| z.id.clone())
                 .unwrap_or_else(|| fallback.to_string())
         };
-        let single_line = n_staffed >= 2 && kinds.len() >= 3;
+        // a shared snake line needs posts: plans without barriers do not offer it
+        let single_line = n_staffed >= 2 && kinds.len() >= 3 && (builtin || space.has_barriers());
         let (wa, wb) = {
             let inset = |ext: f64| 0.5_f64.min(ext * 0.25);
             if passage_axis == 0 {
@@ -397,6 +399,8 @@ impl SimLayout {
             kinds,
             lane_ids,
             lane_labels,
+            lane_opts,
+            has_barriers: builtin || space.has_barriers(),
             generated: Some(generated),
         })
     }

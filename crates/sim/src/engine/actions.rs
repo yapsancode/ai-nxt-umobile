@@ -71,7 +71,7 @@ impl Sim {
                 id: self.layout.lane_ids[i].clone(),
                 label: self.layout.lane_label(i),
                 kind: self.layout.kinds[i],
-                open: self.layout.kinds[i] == LaneKind::SelfCheckout
+                open: self.layout.kinds[i].is_self_service()
                     || self.controls.staffed_open.get(i).copied().unwrap_or(i == 0),
                 service_s: (self.till_service_s(i) * 10.0).round() / 10.0,
             })
@@ -144,7 +144,7 @@ impl Sim {
     pub fn apply_line(&self, c: Controls, mode: LineMode) -> Result<Controls, String> {
         let mut c = c;
         match mode {
-            LineMode::Normal => (c.barrier, c.reroute, c.single_line) = (Barrier::Straight, false, false),
+            LineMode::Normal => (c.barrier, c.reroute, c.single_line) = (self.default_barrier(), false, false),
             LineMode::Folded => (c.barrier, c.reroute, c.single_line) = (Barrier::Folded, false, false),
             LineMode::IntoAisle => (c.barrier, c.reroute, c.single_line) = (Barrier::Straight, true, false),
             LineMode::Shared => {
@@ -159,6 +159,21 @@ impl Sim {
             }
         }
         Ok(c)
+    }
+
+    /// The barrier setting of a floor with nothing folded: a straight barrier where the plan has
+    /// posts, none where it does not.
+    pub fn default_barrier(&self) -> Barrier {
+        if self.layout.has_barriers {
+            Barrier::Straight
+        } else {
+            Barrier::None
+        }
+    }
+
+    /// Does the plan have queue barriers (posts)? Without them, "fold the line" is staff guiding it.
+    pub fn has_barriers(&self) -> bool {
+        self.layout.has_barriers
     }
 
     /// The staffed checkout that anchors the lines: the lowest-numbered one wanted open.

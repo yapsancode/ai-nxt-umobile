@@ -1,5 +1,6 @@
 //! Public data types of the simulated floor: controls, presets, events and the snapshot.
 
+use super::behaviour::Behaviour;
 use crate::layout::{Barrier, SimLayout};
 use proto::{Alert, Forecast, Grade, Los, Person, ZoneRecord};
 use serde::{Deserialize, Serialize};
@@ -39,6 +40,15 @@ pub struct Controls {
     pub speed: f64,
     pub paused: bool,
     pub seed: u64,
+    /// How people behave (patience, parties, baskets ...). The default changes nothing.
+    #[serde(default)]
+    pub behaviour: Behaviour,
+    /// Opening hours for this run (else the space's own, else none).
+    #[serde(default)]
+    pub hours: Option<space::Hours>,
+    /// Helpers on the floor (staff who help people at kiosks).
+    #[serde(default)]
+    pub helpers: u32,
 }
 
 impl Default for Controls {
@@ -59,6 +69,9 @@ impl Default for Controls {
             speed: 1.0,
             paused: false,
             seed: 42,
+            behaviour: Behaviour::default(),
+            hours: None,
+            helpers: 0,
         }
     }
 }
@@ -73,6 +86,12 @@ impl Controls {
             service_s: d.service_s,
             tills: d.tills,
             lane2: d.tills >= 2,
+            // new plans have no barriers unless they draw some; the demo sites keep theirs
+            barrier: if Space::is_builtin(&space.id) || space.has_barriers() {
+                Barrier::Straight
+            } else {
+                Barrier::None
+            },
             ..Controls::default()
         }
     }

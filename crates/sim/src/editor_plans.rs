@@ -23,12 +23,7 @@ fn shelf(id: String, kind: FixtureKind, label: String, poly: Vec<Pt>) -> Fixture
 }
 
 fn lane(id: String, pos: Pt, kind: LaneKind) -> Lane {
-    Lane {
-        id,
-        pos,
-        kind,
-        label: None,
-    }
+    Lane::new(&id, pos, kind, None)
 }
 
 /// A plan with the checkout row along the bottom wall, in its own frame (`w` × `d`).
@@ -177,6 +172,7 @@ fn bottom_plan(rng: &mut Rng, w: f64, d: f64) -> Space {
             lanes,
         }],
         cameras: vec![],
+        hours: None,
     }
 }
 
@@ -335,6 +331,7 @@ fn base_hall(w: f64, d: f64) -> Space {
         )],
         service_points: vec![],
         cameras: vec![],
+        hours: None,
     }
 }
 

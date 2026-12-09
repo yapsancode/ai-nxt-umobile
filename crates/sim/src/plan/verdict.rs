@@ -46,7 +46,7 @@ pub(super) fn plan_score(s: &PlanSummary) -> f64 {
         s.blocked_min * 60.0,
         s.avg_wait_s,
         s.gave_up as f64,
-        s.extra_staff_min,
+        s.extra_staff_min + s.extra.staff_cost_min,
         s.worst_entrance >= Level::Crowded,
     )
 }
@@ -61,7 +61,7 @@ pub(super) fn change_label(start: &Sim, t0: f64, timed: &[Timed]) -> Option<Stri
         let mut closes: Vec<String> = vec![];
         for p in &ch.patches {
             if let (Some(want), Some(i)) = (p.open, state.iter().position(|c| c.id == p.id))
-                && state[i].kind == LaneKind::Staffed
+                && state[i].kind.is_staffed()
                 && open[i] != want
             {
                 open[i] = want;
@@ -82,6 +82,9 @@ pub(super) fn change_label(start: &Sim, t0: f64, timed: &[Timed]) -> Option<Stri
             && mode != start.line_mode()
         {
             pieces.push((ch.at_s, mode.label().to_string()));
+        }
+        for m in &ch.moves {
+            pieces.push((ch.at_s, m.label().to_lowercase()));
         }
     }
     if pieces.is_empty() {
@@ -112,12 +115,10 @@ pub(super) fn change_label(start: &Sim, t0: f64, timed: &[Timed]) -> Option<Stri
 /// The stock response that best matches what the owner changed (what "Send to floor team" dispatches).
 pub(super) fn mapped_action(start: &Sim, timed: &[Timed]) -> WhatIfId {
     let state = start.checkout_states();
-    let opens_one = timed.iter().flat_map(|t| &t.patches).any(|p| {
-        p.open == Some(true)
-            && state
-                .iter()
-                .any(|c| c.id == p.id && c.kind == LaneKind::Staffed && !c.open)
-    });
+    let opens_one = timed
+        .iter()
+        .flat_map(|t| &t.patches)
+        .any(|p| p.open == Some(true) && state.iter().any(|c| c.id == p.id && c.kind.is_staffed() && !c.open));
     if opens_one {
         return WhatIfId::OpenLane2;
     }

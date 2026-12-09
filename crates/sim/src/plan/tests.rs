@@ -365,6 +365,7 @@ fn the_verdict_never_says_x_instead_of_x_and_admits_when_nothing_drains() {
         gave_up: 0,
         walkway_clear_from_s: None,
         walkway_clear_clock: None,
+        extra: RunExtras::default(),
     };
     let run = |sum: PlanSummary| PlanRun {
         label: "Open Checkout 2 at 12:00".into(),

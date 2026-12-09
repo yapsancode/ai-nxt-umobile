@@ -12,6 +12,10 @@ pub(super) struct Spec {
     pub(super) site_checkout: f64,
     pub(super) site_passers: f64,
     pub(super) panel: Option<Panel>,
+    /// Put the space-use metrics into every summary.
+    pub(super) with_space_use: bool,
+    /// Kiosks that go out of service (a condition of every future), sorted by time.
+    pub(super) faults: Vec<KioskFault>,
 }
 
 /// Panel mode: absolute demand plus events, the same in both futures.
@@ -46,6 +50,7 @@ pub(super) struct Timed {
     pub(super) at_s: f64,
     pub(super) patches: Vec<CheckoutPatch>,
     pub(super) line: Option<LineMode>,
+    pub(super) moves: Vec<LowCostMove>,
 }
 
 impl Spec {
@@ -93,6 +98,7 @@ pub(super) fn simulate_with(
     let start_open = s.lanes_open() as f64;
     let mut next_event = 0;
     let mut next_timed = 0;
+    let mut next_fault = 0;
     while t <= horizon + 1e-9 {
         // demand follows the situation (or the panel's numbers and events)
         let m = t / 60.0;
@@ -135,8 +141,16 @@ pub(super) fn simulate_with(
                 next_event += 1;
             }
         }
+        while next_fault < spec.faults.len() && t >= spec.faults[next_fault].at_s {
+            let f = &spec.faults[next_fault];
+            let _ = s.kiosk_fault(&f.lane_id, f.minutes);
+            next_fault += 1;
+        }
         while next_timed < timed.len() && t >= timed[next_timed].at_s {
             let ch = &timed[next_timed];
+            for m in &ch.moves {
+                let _ = s.apply_move(m);
+            }
             if !ch.patches.is_empty()
                 && let Ok(c) = s.controls_with_patches(&ch.patches)
                 && c != *s.controls()
@@ -215,6 +229,7 @@ pub(super) fn simulate_with(
             gave_up: s.abandoned() - ab0,
             walkway_clear_from_s: clear_from,
             walkway_clear_clock: clear_from.map(|c| clock_of(t0 + c)),
+            extra: s.run_extras(spec.with_space_use),
         },
     };
     (run, trigger)
@@ -244,7 +259,7 @@ pub fn try_plan(space: &Space, live: Option<&Sim>, req: &PlanRequest) -> Result<
         (From::Live, Some(l)) => l.clone(),
         _ => {
             let c = Controls {
-                seed: 42,
+                seed: req.seed.unwrap_or(42),
                 tills: if panel_mode { site.tills } else { lanes.min(site.tills) },
                 ..site.clone()
             };
@@ -253,6 +268,7 @@ pub fn try_plan(space: &Space, live: Option<&Sim>, req: &PlanRequest) -> Result<
             s
         }
     };
+    req.apply_conditions(&mut start);
     if panel_mode {
         validate_panel(&start, req)?;
         return plan_panel(start, req, minutes, base_checkout, base_passers, started);
@@ -277,6 +293,8 @@ pub fn try_plan(space: &Space, live: Option<&Sim>, req: &PlanRequest) -> Result<
         site_checkout: if as_now { 1.0 } else { site_layout.demand_scale },
         site_passers: if as_now { 1.0 } else { site.passers_per_min / 18.0 },
         panel: None,
+        with_space_use: req.space_use,
+        faults: sorted_faults(req),
     };
     let start_state = start_of(&start, base_checkout, base_passers);
 

@@ -1,7 +1,9 @@
 //! Is this floor plan good enough to simulate? Errors stop a save; warnings are advice. Messages are
 //! plain owner words (no ids, no jargon). The simulator adds its own check on top (`sim::check_space`).
 
-use crate::{FixtureKind, LaneKind, OpeningKind, Space, ZoneKind, area, bbox, contains};
+#[cfg(test)]
+use crate::LaneKind;
+use crate::{FixtureKind, OpeningKind, Space, ZoneKind, area, bbox, contains};
 use proto::Pt;
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +23,10 @@ pub struct SpaceCheck {
     pub self_checkouts: usize,
     /// Queue lines the simulator will form.
     pub lines: usize,
+    /// The plan has queue barriers (posts). Without them the shared snake line is not offered and
+    /// "fold the line" means staff guide the line.
+    #[serde(default)]
+    pub has_barriers: bool,
 }
 
 /// A door label that marks the way in ("Entry", "Entry gate", "Main entrance").
@@ -81,9 +87,10 @@ pub fn check(space: &Space) -> SpaceCheck {
     let mut errors: Vec<String> = vec![];
     let mut warnings: Vec<String> = vec![];
     let checkouts = space.checkouts();
-    let staffed = checkouts.iter().filter(|c| c.kind == LaneKind::Staffed).count();
+    let staffed = checkouts.iter().filter(|c| c.kind.is_staffed()).count();
     let selfs = checkouts.len() - staffed;
     let lines = staffed + usize::from(selfs > 0);
+    let has_barriers = space.has_barriers();
     let done = |errors: Vec<String>, warnings: Vec<String>| SpaceCheck {
         ok: errors.is_empty(),
         errors,
@@ -91,6 +98,7 @@ pub fn check(space: &Space) -> SpaceCheck {
         checkouts: staffed,
         self_checkouts: selfs,
         lines,
+        has_barriers,
     };
 
     // size
@@ -348,6 +356,7 @@ mod tests {
             zones: vec![],
             service_points: vec![],
             cameras: vec![],
+            hours: None,
         }
     }
 
@@ -404,12 +413,7 @@ mod tests {
         s.service_points.push(ServicePoint {
             id: "x".into(),
             label: "More".into(),
-            lanes: vec![Lane {
-                id: "A1".into(),
-                pos: [10.0, 11.0],
-                kind: LaneKind::Staffed,
-                label: None,
-            }],
+            lanes: vec![Lane::new("A1", [10.0, 11.0], LaneKind::Staffed, None)],
         });
         assert!(check(&s).errors.iter().any(|e| e.contains("share the same id")));
         let mut s = Space::demo_concourse();

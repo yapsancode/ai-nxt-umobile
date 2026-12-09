@@ -33,7 +33,7 @@ impl Sim {
     pub fn lanes_open(&self) -> u32 {
         self.tills
             .iter()
-            .filter(|t| t.kind == LaneKind::Staffed && self.till_serving(t))
+            .filter(|t| t.kind.is_staffed() && self.till_serving(t))
             .count() as u32
     }
 
@@ -138,12 +138,7 @@ impl Sim {
 
     /// Arrival rate the scenario is generating right now (per min).
     pub fn demand_per_min(&self) -> f64 {
-        self.controls.checkout_per_min
-            + if self.t < self.rush_until {
-                8.0 * self.layout.demand_scale
-            } else {
-                0.0
-            }
+        self.demand_at(self.t)
     }
 
     /// One line per till: state, who it is serving and how far they are from the till (debugging aid).

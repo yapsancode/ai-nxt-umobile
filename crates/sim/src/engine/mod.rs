@@ -15,14 +15,21 @@ use std::collections::{HashMap, VecDeque};
 mod actions;
 mod alerts;
 mod arrivals;
+mod assumptions;
+mod behaviour;
 mod controls;
+mod hours;
+mod kiosk;
 mod lines;
 mod log;
 mod measures;
 mod movement;
+mod moves;
 mod query;
 mod service;
 mod snapshot;
+mod space_use;
+mod stats;
 mod types;
 
 pub const DT: f64 = 0.1;
@@ -35,10 +42,24 @@ const DENSITY_TAU: f64 = 15.0; // smoothing for LOS (s), within the 15-30 s rule
 const ABANDON_P: f64 = 0.25;
 const START_CLOCK_S: f64 = 12.0 * 3600.0; // the scenario starts at 12:00:00
 
+pub use assumptions::{Assumption, Assumptions, assumptions};
+pub use behaviour::{Behaviour, BehaviourPreset, BehaviourPresetInfo, behaviour_presets};
+pub use hours::Cutoff;
+pub use moves::{LowCostMove, MoveInfo, MoveOutcome, action_staff_cost_min, move_catalog};
+pub use space_use::{SpaceUse, WalkGrid, ZoneUse};
+pub use stats::{LaneServed, RunExtras, RunStats};
 pub use types::*;
+
+use hours::EntryGate;
+use stats::Ext;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Goal {
+    /// Waiting at a food stall for the order: walk to `spot`, then wait `until` seconds.
+    Pickup {
+        spot: Pt,
+        until: f64,
+    },
     Browse {
         spot: Pt,
         until: f64,
@@ -73,6 +94,16 @@ struct Agent {
     arrived: bool,
     service_end: f64,
     prev_x: f64,
+    /// People in the party this buyer leads (1 = alone).
+    party: u32,
+    /// Items in the basket (0 = not tracked).
+    items: u32,
+    /// Has already moved to another line once.
+    jockeyed: bool,
+    /// A line-buster has pre-scanned this person's basket.
+    fast: bool,
+    /// Booked for this lane (clinic appointment).
+    pref: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -157,6 +188,8 @@ pub struct Sim {
     last_heat: f64,
     history: Vec<HistoryEvent>,
     checks: Vec<(f64, String, Los, Los)>,
+    /// Counters and state of the optional features (behaviour, hours, moves, space use).
+    ext: Ext,
 }
 
 fn dist(a: Pt, b: Pt) -> f64 {
@@ -224,7 +257,7 @@ impl Sim {
         let heat_rows = (space.depth_m / 0.5).round() as usize;
         let tills = (0..layout.lanes.len())
             .map(|i| {
-                let selfs = layout.kinds[i] == LaneKind::SelfCheckout;
+                let selfs = layout.kinds[i].is_self_service();
                 let on = selfs || controls.staffed_open.get(i).copied().unwrap_or(false);
                 Till {
                     kind: layout.kinds[i],
@@ -250,7 +283,9 @@ impl Sim {
             .collect();
         let spill = layout.spill_slots(controls.reroute);
         let layout_queue_zone = layout.queue_zone_id.clone();
+        let ext = Ext::new(&layout, &space);
         let mut sim = Sim {
+            ext,
             rng: Rng::new(controls.seed),
             win_ema: vec![0.0; win_x.len()],
             win_x,
@@ -347,9 +382,12 @@ impl Sim {
         self.t += dt;
         self.spawn_arrivals();
         self.update_tills();
+        self.behaviour_tick();
+        self.moves_tick();
         self.assign_tills();
         self.move_agents(dt);
         self.measure(dt);
+        self.sample_space_use();
         if self.t - self.last_eval >= 0.5 {
             self.last_eval = self.t;
             self.update_forecast();

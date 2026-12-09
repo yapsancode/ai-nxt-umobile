@@ -2,12 +2,13 @@
 //! with no action and with each possible response, taken when Flowline would raise it, and return
 //! sampled floors so the dashboard can replay them side by side.
 
-use crate::engine::{CheckoutPatch, CheckoutState, Controls, DT, LineMode, ScenarioEvent, Sim, clock_of, mmss};
+use crate::engine::{
+    CheckoutPatch, CheckoutState, Controls, DT, LineMode, LowCostMove, RunExtras, ScenarioEvent, Sim, clock_of, mmss,
+};
 use crate::par::{Instant, par_map};
 use crate::score;
 use proto::{AlertLevel, Los, WhatIfId};
 use serde::{Deserialize, Serialize};
-use space::LaneKind;
 use space::Space;
 
 const RESPONSE_S: f64 = 60.0;
@@ -81,6 +82,10 @@ pub struct PlanSummary {
     /// (0 = never crowded; None = still crowded near the end).
     pub walkway_clear_from_s: Option<f64>,
     pub walkway_clear_clock: Option<String>,
+    /// Counters of the optional features (balked, reneged, jockeyed, turned_away, served,
+    /// overtime_s, staff_cost_min, space_use); flattened into the summary.
+    #[serde(flatten)]
+    pub extra: RunExtras,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
