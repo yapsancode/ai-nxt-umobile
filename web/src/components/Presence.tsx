@@ -27,7 +27,7 @@ const sinceText = (iso: string) => {
   return Number.isNaN(d.getTime()) ? '–' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
-export function Devices({ devices }: { devices: Device[] }) {
+function Devices({ devices }: { devices: Device[] }) {
   const [open, setOpen] = useState(false)
   const box = useDismiss(open, () => setOpen(false))
   return (
@@ -69,7 +69,7 @@ export function QR({ text }: { text: string }) {
   return <div className="qr" role="img" aria-label="QR code for the invite link" dangerouslySetInnerHTML={{ __html: svg }} />
 }
 
-export function Invite({ room }: { room: string }) {
+function Invite({ room }: { room: string }) {
   const [open, setOpen] = useState(false)
   const box = useDismiss(open, () => setOpen(false))
   const link = `${window.location.origin}/?room=${room}`

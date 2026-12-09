@@ -6,6 +6,7 @@ import { GuidedRun } from './components/guided/GuidedRun'
 import { GuidedStrip } from './components/guided/GuidedStrip'
 import { useGuided } from './components/guided/guidedStore'
 import { LinkChip } from './components/LinkPanel'
+import { ConfirmHost } from './components/ConfirmDialog'
 import { ThemeToggle } from './components/ThemeToggle'
 import { Join } from './components/Join'
 import { Logo } from './components/Logo'
@@ -162,7 +163,10 @@ export function App() {
       />
     )
   return (
-    <SessionCtx.Provider value={{ me, leave }}>{me.role === 'staff' ? <StaffApp me={me} leave={leave} /> : <ManagerApp me={me} leave={leave} />}</SessionCtx.Provider>
+    <SessionCtx.Provider value={{ me, leave }}>
+      {me.role === 'staff' ? <StaffApp me={me} leave={leave} /> : <ManagerApp me={me} leave={leave} />}
+      <ConfirmHost />
+    </SessionCtx.Provider>
   )
 }
 

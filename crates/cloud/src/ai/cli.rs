@@ -184,10 +184,12 @@ async fn exec(cfg: &AiConfig, args: &[String], stdin_text: &str, timeout: Durati
     use std::fs::File;
     use tokio::process::Command;
 
-    // Never more than MAX_PROCESSES CLI processes at once, however many requests arrive.
-    let _slot = SLOTS
-        .acquire()
+    // Never more than MAX_PROCESSES CLI processes at once, however many requests arrive. Waiting for
+    // a free slot counts against the caller's deadline, so nobody queues behind two slow calls for
+    // longer than they were willing to wait for an answer.
+    let _slot = tokio::time::timeout(timeout, SLOTS.acquire())
         .await
+        .map_err(|_| "The WorkBuddy CLI is busy: timed out waiting for a free slot".to_string())?
         .map_err(|_| "The WorkBuddy CLI queue is closed".to_string())?;
     let dir = work_dir()?;
     let io = |e: std::io::Error| format!("WorkBuddy CLI files: {e}");

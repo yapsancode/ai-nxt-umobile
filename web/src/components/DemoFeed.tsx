@@ -111,7 +111,7 @@ export function DemoFeed() {
     <div className="demo" ref={box}>
       <button type="button" className={`btn small ${open ? 'on' : ''}`} onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="dialog" title="Steer the simulated camera feed">
         <Icon name="sliders" size={14} />
-        Demo feed
+        <span className="btn-txt">Demo feed</span>
       </button>
       {open && (
         <div className="demo-pop" role="dialog" aria-label="Demo feed">

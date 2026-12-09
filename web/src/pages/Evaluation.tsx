@@ -4,9 +4,6 @@ import type { EvalPolicy, Evaluation as Ev } from '../api/types'
 import { useTheme, type Palette } from '../theme'
 import { StaffingCard } from '../components/StaffingCard'
 import { SpaceUseCard } from '../components/SpaceUseCard'
-import { ForecastCheck } from '../components/ForecastCheck'
-
-const SHOW_FORECAST_CHECK = new URLSearchParams(window.location.search).has('forecastcheck')
 
 type Key = 'blocked_s' | 'obstruction_to_alert_s' | 'missed_alerts' | 'false_alerts' | 'avg_wait_s' | 'abandoned' | 'staff_min'
 const METRICS: { k: Key; t: string; tech: string; u: string }[] = [
@@ -83,7 +80,7 @@ export function Evaluation() {
                         <div className="tech">{m.tech}</div>
                       </td>
                       {ev.policies.map((p) => (
-                        <td key={p.policy} className="num">
+                        <td key={p.policy} className="num" data-label={p.label}>
                           {fmt(p[m.k])}
                         </td>
                       ))}
@@ -135,10 +132,6 @@ export function Evaluation() {
 
           <SpaceUseCard />
 
-          {/* Hidden until there is real history: on the synthetic days (some deliberately odd, e.g. a
-              Sunday that empties after 10:00) a same-weekday forecast scores ~96 % MAPE, which says
-              more about the generator than about forecasting. Shown with ?forecastcheck. */}
-          {SHOW_FORECAST_CHECK && <ForecastCheck />}
 
           <div className="card">
             <div className="kicker">How fast the supervisor decided</div>

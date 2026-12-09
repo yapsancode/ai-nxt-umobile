@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { isSelfService, type Frame, type Level, type Los, type PlanSample, type Pt, type Space } from '../api/types'
-import { bbox, losOf, pointInPoly } from '../util'
+import { bbox, pointInPoly } from '../geometry'
+import { losOf } from '../util'
 import { useTheme, type Palette } from '../theme'
 import { venueWords } from '../venueWords'
 import { NetworkLayer2D } from './network/NetworkLayer2D'

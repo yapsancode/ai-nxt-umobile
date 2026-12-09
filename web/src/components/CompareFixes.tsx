@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api/client'
 import { WAGE_NOTE, staffCostText } from '../money'
+import { mmss } from '../util'
 import { isSelfService, type CheckoutState, type PlanRequest, type PlanResult, type TimedMove } from '../api/types'
 
 export interface CompareFixesProps {
@@ -35,7 +36,6 @@ interface Row {
 
 const TARGET_WAIT_MIN = 3
 const TARGET_BLOCKED_MIN = 1
-const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`
 
 function candidates(checkouts: CheckoutState[]): Candidate[] {
   const openStaffed = checkouts.find((c) => !isSelfService(c.kind) && c.open)
@@ -140,12 +140,12 @@ export function CompareFixes({ base, checkouts }: CompareFixesProps) {
                         {r.id === cheapest && <span className="chip ok">Cheapest that meets it</span>}
                         <span className="muted small block">{r.error ?? r.note}</span>
                       </td>
-                      <td className="num">{r.error ? '—' : r.staff.toFixed(0)}</td>
-                      <td className="num">{r.error ? '—' : staffCostText(r.staff)}</td>
-                      <td className="num">{r.error ? '—' : mmss(r.wait_s)}</td>
-                      <td className="num">{r.error ? '—' : r.blocked_min.toFixed(1)}</td>
-                      <td className="num">{r.error ? '—' : r.peak}</td>
-                      <td className="num">{r.error ? '—' : r.gave_up}</td>
+                      <td className="num" data-label="Staff min">{r.error ? '—' : r.staff.toFixed(0)}</td>
+                      <td className="num" data-label="Staff cost">{r.error ? '—' : staffCostText(r.staff)}</td>
+                      <td className="num" data-label="Avg wait">{r.error ? '—' : mmss(r.wait_s)}</td>
+                      <td className="num" data-label="Blocked min">{r.error ? '—' : r.blocked_min.toFixed(1)}</td>
+                      <td className="num" data-label="Peak line">{r.error ? '—' : r.peak}</td>
+                      <td className="num" data-label="Gave up">{r.error ? '—' : r.gave_up}</td>
                     </tr>
                   ))}
                 </tbody>

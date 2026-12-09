@@ -16,11 +16,11 @@ import { useTeam } from '../components/team/useTeam'
 import { LiveTrend } from '../components/chart/LiveTrend'
 import { useTheme } from '../theme'
 import { WAGE_NOTE, decideBy, staffCostText } from '../money'
-import { ACTION_LABEL, LEVEL_TONE, LEVEL_WORD, clockSecs, levelOf, minutes, mmss, owner, taskLine, useApp, useVenue } from '../util'
-import { venueText, venueWords } from '../venueWords'
+import { routeCheckLine } from '../components/team/TaskCard'
+import { ACTION_LABEL, LEVEL_TONE, aiLabel, LEVEL_WORD, clockSecs, levelOf, minutes, mmss, owner, taskLine, useApp, useVenue } from '../util'
+import { staffedVenueWords, venueText, venueWords } from '../venueWords'
 import { isSelfService } from '../api/types'
 
-const SOURCE: Record<Recommendation['source'], string> = { hy4: 'HY4', cli: 'HY4 (WorkBuddy CLI)', fallback: 'Built-in advice' }
 
 /** Seconds since the AI request went out: the model usually answers in a few seconds. */
 function Waiting() {
@@ -141,6 +141,7 @@ function TaskRow({ t, nowS, onResend, busy }: { t: Task; nowS: number | null; on
       <div className="trow-sub mono">
         {taskLine(t)}
       </div>
+      {t.status === 'done' && t.route_check && <div className="trow-sub mono">{routeCheckLine(t.route_check)}</div>}
       {noReply && (
         <button type="button" className="btn small" disabled={busy} onClick={() => onResend(t)}>
           Resend
@@ -314,7 +315,7 @@ export function Now() {
           <div className="fc">{fc}</div>
           <div className="muted small">Arrivals {Math.round(f.arrivals_per_min)}/min · capacity {Math.round(f.capacity_per_min)}/min</div>
           {busyText && (
-            <div className="muted small" title={`Share of the last 5 minutes each open staffed ${vw.lane} spent serving`}>
+            <div className="muted small" title={`Share of the last 5 minutes each open staffed ${staffedVenueWords(space).lane} spent serving`}>
               {vw.Lanes} busy {busyText}
             </div>
           )}
@@ -368,7 +369,7 @@ export function Now() {
                   <div className="seg">
                     {others.filter((o) => o.id !== 'single_line' || hasBarriers(space)).map((o) => (
                       <button key={o.id} type="button" disabled={busy !== null || active(o.id)} onClick={() => dispatch(o.id)} title={`Send: ${moveLabel(o.id, hasBarriers(space), venueText(ACTION_LABEL[o.id] ?? '', vw) || undefined, owner(o.label, vw))}`}>
-                        {o.id === 'fold_line' ? moveShort('fold_line', hasBarriers(space), 'Fold line', '') : o.id === 'reroute' ? 'Into aisle' : o.id === 'open_lane_2' ? `Another ${vw.lane}` : o.id === 'single_line' ? 'Shared line' : owner(o.label, vw)} · {minutes(o.blocked_s / 60)}
+                        {o.id === 'fold_line' ? moveShort('fold_line', hasBarriers(space), 'Fold line', '') : o.id === 'reroute' ? 'Into aisle' : o.id === 'open_lane_2' ? `Another ${staffedVenueWords(space).lane}` : o.id === 'single_line' ? 'Shared line' : owner(o.label, vw)} · {minutes(o.blocked_s / 60)}
                       </button>
                     ))}
                   </div>
@@ -380,7 +381,7 @@ export function Now() {
           {pop && (
             <div className="popover" role="dialog" aria-label="HY4 advice">
               <div className="pop-head">
-                <span className="chip">{rec ? (rec.source === 'hy4' && rec.model && !rec.model.startsWith('hy4') ? `AI (${rec.model})` : SOURCE[rec.source]) : 'HY4'}</span>
+                <span className="chip">{rec ? (rec.source === 'fallback' ? 'Built-in advice' : aiLabel(rec.source, rec.model)) : 'HY4'}</span>
                 <button type="button" className="x" aria-label="Close" onClick={() => setPop(false)}>
                   <Icon name="close" size={16} />
                 </button>
@@ -393,7 +394,7 @@ export function Now() {
                   <p>{owner(rec.reason, vw)}</p>
                   {rec.source !== 'fallback' && rec.latency_ms > 0 && (
                     <div className="muted small">
-                      {rec.source === 'cli' ? 'HY4 (WorkBuddy CLI)' : (rec.model ?? 'HY4')} · {(rec.latency_ms / 1000).toFixed(1)} s · confidence {Math.round(rec.confidence * 100)}%
+                      {aiLabel(rec.source, rec.model)} · {(rec.latency_ms / 1000).toFixed(1)} s · confidence {Math.round(rec.confidence * 100)}%
                     </div>
                   )}
                   {rec.source === 'fallback' && rec.error && (

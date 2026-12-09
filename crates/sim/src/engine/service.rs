@@ -79,7 +79,8 @@ impl Sim {
                             format!("{cap} open; {moved} people moved from the back of the line")
                         };
                         self.log("dispatch", text);
-                        self.schedule_checks(&format!("Open {cap}"));
+                        let task_ids = std::mem::take(&mut self.tills[i].opening_tasks);
+                        self.schedule_checks(&format!("Open {cap}"), task_ids);
                     }
                 } else if let Some(sid) = self.tills[i].staff {
                     let post = self.layout.staff_posts[i];

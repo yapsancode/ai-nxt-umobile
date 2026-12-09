@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { api } from '../../api/client'
+import { median } from '../../util'
 
 /** Seconds since the last data arrived, and the median of the last 3 measured GET /api/health round trips (ms). */
 export function useLiveLink(data: unknown): { ageS: number; ms: number | null } {
@@ -14,15 +16,15 @@ export function useLiveLink(data: unknown): { ageS: number; ms: number | null } 
   }, [])
   useEffect(() => {
     let dead = false
+    let misses = 0
     const probe = async () => {
-      const t0 = performance.now()
       try {
-        const r = await fetch('/api/health', { cache: 'no-store' })
-        if (!r.ok) throw new Error(String(r.status))
-        const dt = performance.now() - t0
+        const dt = await api.ping()
+        misses = 0
         if (!dead) setRtts((a) => [...a, dt].slice(-3))
       } catch {
-        if (!dead) setRtts([])
+        // one lost packet keeps the last good median; three in a row clear it
+        if (++misses >= 3 && !dead) setRtts([])
       }
     }
     void probe()
@@ -32,7 +34,7 @@ export function useLiveLink(data: unknown): { ageS: number; ms: number | null } 
       window.clearInterval(id)
     }
   }, [])
-  const ms = rtts.length === 0 ? null : [...rtts].sort((a, b) => a - b)[Math.floor(rtts.length / 2)]
+  const ms = median(rtts)
   return { ageS: Math.max(0, Math.floor((performance.now() - rx.current) / 1000)), ms }
 }
 

@@ -4,7 +4,7 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState, type Reac
 // (plain three materials) needs. Both builds share the same store/context module.
 import { Canvas } from '@react-three/fiber/legacy'
 import type { Level, Space } from '../api/types'
-import { pointInPoly } from '../util'
+import { pointInPoly, zoneCentreXY } from '../geometry'
 import { venueWords } from '../venueWords'
 import { FloorPlan, type Dot, type FloorView } from './FloorPlan'
 import { Scene } from './floor3d/Scene'
@@ -53,7 +53,7 @@ const readMode = (): Mode => {
     return '3d'
   }
 }
-export function useViewMode(): [Mode, (m: Mode) => void] {
+function useViewMode(): [Mode, (m: Mode) => void] {
   const [m, setM] = useState<Mode>(readMode)
   useEffect(() => {
     const f = () => setM(readMode())
@@ -132,10 +132,6 @@ class Boundary extends Component<{ fallback: ReactNode; children: ReactNode }, {
 // ---------------------------------------------------------------- labels
 
 const LEVEL_WORD: Record<Level, string> = { clear: 'clear', busy: 'busy', crowded: 'crowded', blocked: 'blocked' }
-const centroid = (poly: [number, number][]) => {
-  const b = bboxOf(poly)
-  return { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }
-}
 
 export interface Floor3DProps {
   space: Space
@@ -306,7 +302,7 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
       out.push({ id: 'entry', text: view.entrance === 'clear' ? '01 Entry' : `01 Entry · ${LEVEL_WORD[view.entrance]}`, x: (eb.x0 + eb.x1) / 2, y: eb.y1 - 0.3, tone: view.entrance === 'clear' ? 'blue' : view.entrance === 'blocked' ? 'red' : 'amber', pref: [-1, -1], prio: 1, visible: true })
     }
     queues.forEach((q, i) => {
-      const c = centroid(q.poly)
+      const c = zoneCentreXY(q.poly)
       const waiting = dots.filter((d) => d.k === 'waiting' && pointInPoly([d.x, d.y], q.poly)).length
       out.push({
         id: `line${i}`,

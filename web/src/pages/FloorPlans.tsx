@@ -6,22 +6,23 @@ import type { SiteInfo, Space } from '../api/types'
 import { FloorPlan, type FloorView } from '../components/FloorPlan'
 import { Icon, type IconName } from '../components/Icon'
 import { VideoUpload } from '../components/VideoUpload'
+import { askConfirm } from '../components/ConfirmDialog'
 import { useApp } from '../util'
 
 /** One line per built-in venue type: what it is and what its queue spills into. Sizes are assumed. */
-/** `noun` = what the plan's staffed lanes are called (the same word venueWords() reads from a loaded plan). */
+/** `noun` = what the plan's staffed lanes are called (the same word venueWords() reads from a loaded plan: the majority of all its lanes). */
 const VENUES: Record<string, { icon: IconName; line: string; noun?: string }> = {
   'demo-concourse': { icon: 'door', line: 'Pop-up shop on a mall concourse: one checkout near the entrance, a 2 m passage in front.' },
   'mall-supermarket': { icon: 'till', line: 'Mall grocer with 6 checkouts and 4 self-checkouts; the line can spill onto the mall walkway.' },
   'restaurant-qsr': { noun: 'till', icon: 'cup', line: 'Quick-service restaurant: 3 tills, 2 self-order kiosks and a pickup counter on the mall walkway.' },
   'clinic-outpatient': { noun: 'counter', icon: 'pulse', line: 'Outpatient clinic: 3 registration counters, pharmacy pickup and seated waiting beside a corridor.' },
-  'kiosk-hall': { noun: 'counter', icon: 'bus', line: 'Ticket hall: 7 self-service kiosks and 2 help counters off a concourse.' },
+  'kiosk-hall': { noun: 'kiosk', icon: 'bus', line: 'Ticket hall: 7 self-service kiosks and 2 help counters off a concourse.' },
   'event-entry': { noun: 'gate', icon: 'calendar', line: 'Outdoor event entry: 6 gates with bag check and a holding pen; the public footpath must stay clear.' },
 }
 
 const EMPTY: FloorView = { dots: [], lanesOpen: 1, walkway: 'clear', entrance: 'clear' }
 
-export const editHref = (id: string) => `#/floors/edit?id=${encodeURIComponent(id)}`
+const editHref = (id: string) => `#/floors/edit?id=${encodeURIComponent(id)}`
 
 function Preview({ id }: { id: string }) {
   const [space, setSpace] = useState<Space | null>(null)
@@ -63,8 +64,13 @@ export function FloorPlans() {
     return () => window.removeEventListener('flowline:sites-changed', load)
   }, [load])
 
-  const use = (s: SiteInfo) => {
-    if (!confirm(`Use “${s.name}” on the live floor? The floor restarts on this plan for everyone in this session.`)) return
+  const use = async (s: SiteInfo) => {
+    const yes = await askConfirm({
+      title: `Use “${s.name}” on the live floor?`,
+      body: 'The floor restarts on this plan for everyone in this session.',
+      confirm: 'Use on live floor',
+    })
+    if (!yes) return
     setBusy(s.id)
     setErr('')
     api
@@ -76,8 +82,14 @@ export function FloorPlans() {
       .finally(() => setBusy(''))
   }
 
-  const remove = (s: SiteInfo) => {
-    if (!confirm(`Delete the floor plan “${s.name}”? This cannot be undone.`)) return
+  const remove = async (s: SiteInfo) => {
+    const yes = await askConfirm({
+      title: `Delete “${s.name}”?`,
+      body: 'This floor plan is removed for everyone. This cannot be undone.',
+      confirm: 'Delete',
+      danger: true,
+    })
+    if (!yes) return
     setBusy(s.id)
     setErr('')
     api

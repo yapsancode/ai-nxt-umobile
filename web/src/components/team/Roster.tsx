@@ -23,7 +23,7 @@ function ago(v: string | number | null | undefined, floorClock: string | undefin
   return a !== null && b !== null && b >= a ? b - a : null
 }
 
-export const seenText = (m: TeamMember, floorClock: string | undefined): string => {
+const seenText = (m: TeamMember, floorClock: string | undefined): string => {
   const s = ago(m.last_seen, floorClock)
   if (s === null) return m.status === 'offline' ? 'not seen for a while' : ''
   return s < 5 ? 'seen just now' : `seen ${s < 90 ? `${Math.round(s)} s` : mmss(s)} ago`

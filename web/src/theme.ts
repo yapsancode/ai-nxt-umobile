@@ -95,7 +95,7 @@ const LIGHT: Palette = {
   swatchBase: '#E4E4DE',
 }
 
-export const PALETTES: Record<Theme, Palette> = { dark: DARK, light: LIGHT }
+const PALETTES: Record<Theme, Palette> = { dark: DARK, light: LIGHT }
 
 // ------------------------------------------------------------------ store
 
@@ -132,8 +132,7 @@ function apply(t: Theme) {
   subs.forEach((f) => f())
 }
 
-export const getTheme = () => current
-export const getPalette = () => PALETTES[current]
+const getTheme = () => current
 
 /** Current theme and its palette; re-renders on change. */
 export function useTheme(): { theme: Theme; palette: Palette } {

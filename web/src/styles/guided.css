@@ -23,14 +23,12 @@ button.link-pill-btn:focus-visible { outline: 2px solid var(--link); outline-off
 .hops { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .hops li { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); }
 .hops li span:first-child { flex: 1; min-width: 0; }
-.tag { font: 500 10px var(--mono); padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--sub); }
-.tag.real { border-color: var(--green); color: var(--green); }
-.tag.sim { border-color: var(--amber); color: var(--amber); }
+.src-tag { font: 500 10px var(--mono); padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--sub); }
+.src-tag.real { border-color: var(--green); color: var(--green); }
+.src-tag.sim { border-color: var(--amber); color: var(--amber); }
+.src-tag.est { border-color: var(--amber); color: var(--amber); }
 .link-nums { display: grid; grid-template-columns: 1fr auto auto; gap: 4px 8px; align-items: baseline; margin: 0; }
 .link-nums dt { color: var(--sub); }
 .link-nums dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
 .why5g { margin: 0; color: var(--sub); font-size: 12.5px; line-height: 1.45; }
 
-.fc-check .acc-grid { margin-bottom: 8px; }
-.fc-chart { width: 100%; height: auto; display: block; }
-.fc-chart text { fill: var(--sub); font: 500 10px var(--mono); }

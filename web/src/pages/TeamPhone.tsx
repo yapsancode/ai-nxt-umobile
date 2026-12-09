@@ -48,7 +48,7 @@ export function TeamPhone() {
       {err && <div className="err">{err}</div>}
       {tasks.length === 0 && <div className="card empty">{online ? 'Nothing to do right now. New jobs show up here.' : 'Server offline. Retrying'}</div>}
       {tasks.map((t) => (
-        <TaskCard key={t.id} t={t} space={space} me={me} frame={frame} busy={busy === t.id} onAct={act} />
+        <TaskCard key={t.id} t={t} space={space} me={me} online={online} busy={busy === t.id} onAct={act} />
       ))}
     </div>
   )

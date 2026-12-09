@@ -133,6 +133,19 @@ pub struct HistoryEvent {
     pub text: String,
     pub passage_los: Option<Los>,
     pub entrance_los: Option<Los>,
+    /// The one-minute check that belongs to completed floor tasks (see `Sim::apply_task`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_check: Option<TaskRouteCheck>,
+}
+
+/// What the walkway and the entrance looked like when the check after a task ran. A zone whose
+/// camera was down at that moment is `None` (no reading), never a number.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TaskRouteCheck {
+    pub task_ids: Vec<u32>,
+    pub checked_at: String,
+    pub passage: Option<Grade>,
+    pub entrance: Option<Grade>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

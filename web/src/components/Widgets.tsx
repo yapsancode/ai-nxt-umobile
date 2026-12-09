@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import type { Alert, DataKept as DataKeptT, Frame, Space, ZoneRecord } from '../api/types'
 import { f1, f2, mmss, recordFor } from '../util'
-import { useTheme } from '../theme'
 
 export function Pill({ tone, children, title, className = '' }: { tone: 'neutral' | 'amber' | 'red' | 'green'; children: React.ReactNode; title?: string; className?: string }) {
   return (
@@ -128,74 +127,6 @@ export function RecordsTable({ records }: { records: ZoneRecord[] }) {
             ))}
           </tbody>
         </table>
-      </div>
-    </div>
-  )
-}
-
-export function Trend({ trend }: { trend: Frame['trend'] }) {
-  const P = useTheme().palette
-  const W = 640
-  const H = 220
-  const L = 44
-  const R = 48
-  const T = 14
-  const B = 34
-  const n = trend.length
-  const maxQ = Math.max(10, ...trend.map((t) => t.queue))
-  const qMax = Math.ceil(maxQ / 5) * 5
-  const maxD = Math.max(1.5, ...trend.map((t) => t.passage_density))
-  const dMax = Math.ceil(maxD * 2) / 2
-  const x = (i: number) => L + (n <= 1 ? 0 : (i / (n - 1)) * (W - L - R))
-  const yq = (v: number) => T + (1 - v / qMax) * (H - T - B)
-  const yd = (v: number) => T + (1 - v / dMax) * (H - T - B)
-  const qPath = trend.map((t, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${yq(t.queue).toFixed(1)}`).join(' ')
-  const dPath = trend.map((t, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${yd(t.passage_density).toFixed(1)}`).join(' ')
-  const ticks = [0, 1, 2, 3, 4].map((k) => k / 4)
-  const xTicks = n > 1 ? [0, Math.floor((n - 1) / 3), Math.floor(((n - 1) * 2) / 3), n - 1] : []
-  return (
-    <div className="card">
-      <div className="kicker">Last 10 min</div>
-      <svg className="trend" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Queue length and passage density over the last 10 minutes">
-        {ticks.map((k) => (
-          <g key={k}>
-            <line x1={L} x2={W - R} y1={T + k * (H - T - B)} y2={T + k * (H - T - B)} stroke={P.grid} strokeWidth={1} />
-            <text x={L - 6} y={T + k * (H - T - B) + 3} textAnchor="end" className="axis">
-              {Math.round(qMax * (1 - k))}
-            </text>
-            <text x={W - R + 6} y={T + k * (H - T - B) + 3} className="axis amber-t">
-              {(dMax * (1 - k)).toFixed(1)}
-            </text>
-          </g>
-        ))}
-        {dMax >= 0.72 && (
-          <g>
-            <line x1={L} x2={W - R} y1={yd(0.72)} y2={yd(0.72)} stroke={P.amber} strokeDasharray="5 4" strokeWidth={1} />
-            <text x={L + 4} y={yd(0.72) - 4} className="axis amber-t">
-              LOS D 0.72 p/m²
-            </text>
-          </g>
-        )}
-        {n > 1 && <path d={qPath} fill="none" stroke={P.link} strokeWidth={2} />}
-        {n > 1 && <path d={dPath} fill="none" stroke={P.amber} strokeWidth={2} />}
-        {xTicks.map((i) => (
-          <text key={i} x={x(i)} y={H - B + 16} textAnchor="middle" className="axis">
-            {trend[i].clock}
-          </text>
-        ))}
-        <text x={L} y={H - 4} className="axis">
-          Time (hh:mm:ss, one point per 10 s)
-        </text>
-        <text x={4} y={10} className="axis link-t">
-          Queue (people)
-        </text>
-        <text x={W - 4} y={10} textAnchor="end" className="axis amber-t">
-          Passage density (p/m²)
-        </text>
-      </svg>
-      <div className="legend">
-        <span><i style={{ background: P.link }} />Queue length (people, left axis)</span>
-        <span><i style={{ background: P.amber }} />Passage density (p/m², right axis)</span>
       </div>
     </div>
   )

@@ -2,10 +2,10 @@
 // Plain words, text only, opens on tap (or mouse hover), closes on a tap elsewhere or Esc.
 import { useEffect, useState, type ReactNode } from 'react'
 import { LinkPanel } from '../LinkPanel'
+import { DataTag } from '../DataTag'
 import { selectDevice, useSelected } from './netStore'
 import { stateWord, type NetModel } from './netModel'
 
-const Tag = ({ real }: { real: boolean }) => <span className={`tag ${real ? 'real' : 'sim'}`}>{real ? 'REAL' : 'SIMULATED'}</span>
 const Row = ({ k, children }: { k: string; children: ReactNode }) => (
   <div className="nc-row">
     <span className="nc-k">{k}</span>
@@ -36,7 +36,7 @@ export function NetworkOverlay({ m }: { m: NetModel }) {
   useEffect(() => setDetails(false), [sel])
 
   const l = m.frame.link
-  const sug = m.suggested ? <Row k="Position">Suggested position: the floor has no network data yet.</Row> : null
+  const sug = m.suggested ? <Row k="Position">Placed automatically. This floor plan has no network layout of its own yet.</Row> : null
   let title = ''
   let body: ReactNode = null
   const cam = m.cams.find((c) => c.dev.id === sel)
@@ -54,7 +54,7 @@ export function NetworkOverlay({ m }: { m: NetModel }) {
         <Row k="Privacy">Video stays on the edge box.</Row>
         {cam.dev.note && <Row k="Note">{cam.dev.note}</Row>}
         <Row k="Source">
-          The camera feed is simulated in this demo. <Tag real={false} />
+          The camera feed is simulated in this demo. <DataTag kind="simulated" />
         </Row>
       </>
     )
@@ -69,7 +69,7 @@ export function NetworkOverlay({ m }: { m: NetModel }) {
         {m.hub.note && <Row k="Note">{m.hub.note}</Row>}
         {sug}
         <Row k="Source">
-          Modelled in this demo. <Tag real={false} />
+          Modelled in this demo. <DataTag kind="simulated" />
         </Row>
       </>
     )
@@ -80,7 +80,7 @@ export function NetworkOverlay({ m }: { m: NetModel }) {
       <>
         <Row k="Role">{backup ? '5G backup: idle until the wired line is down.' : 'Carries the counts to the Flowline server over 5G, around the venue Wi-Fi.'}</Row>
         <Row k="Link">
-          {m.wifi ? 'Crowded Wi-Fi (simulated)' : '5G'} · {l.latency_ms} ms · dropped {l.dropped_pct.toFixed(1)} % · frame age {l.frame_age_s.toFixed(1)} s <Tag real={false} />
+          {m.wifi ? 'Crowded Wi-Fi (simulated)' : '5G'} · {l.latency_ms} ms · dropped {l.dropped_pct.toFixed(1)} % · frame age {l.frame_age_s.toFixed(1)} s <DataTag kind="simulated" />
         </Row>
         <Row k="Plan">U Mobile ULTRA5G Reserve: priority, not guaranteed.</Row>
         {m.wifi && <Row k="Effect">Data arrives late, so Flowline shows its age instead of guessing.</Row>}
@@ -104,7 +104,7 @@ export function NetworkOverlay({ m }: { m: NetModel }) {
         <Row k="Link">{LINK_WORD[other.link ?? 'ethernet']}</Row>
         {other.note && <Row k="Note">{other.note}</Row>}
         <Row k="Source">
-          Modelled in this demo. <Tag real={false} />
+          Modelled in this demo. <DataTag kind="simulated" />
         </Row>
       </>
     )
@@ -116,7 +116,7 @@ export function NetworkOverlay({ m }: { m: NetModel }) {
         <Row k="Place">{phone.member.location?.label ?? 'chosen on the phone'}</Row>
         <Row k="Last task">{t ? `${t.title} · ${stateWord(t)}` : 'none yet'}</Row>
         <Row k="Link">
-          On 5G (cellular), not the venue Wi-Fi. Simulated here; the round trip is measured on the staff phone page. <Tag real={false} />
+          On 5G (cellular), not the venue Wi-Fi. Simulated here; the round trip is measured on the staff phone page. <DataTag kind="simulated" />
         </Row>
       </>
     )
@@ -130,7 +130,7 @@ export function NetworkOverlay({ m }: { m: NetModel }) {
         {!m.detail && <Row k="Uplink">{m.uplink === 'wired' ? 'Wired shop broadband.' : m.uplink === '5g' ? '5G router (no wired line here).' : 'Wired shop broadband, with a 5G backup that takes over if it goes down.'}</Row>}
         <Row k="Privacy">Counts only leave the building: no video, no images.</Row>
         <Row k="Source">
-          The devices and links are modelled in this demo. <Tag real={false} />
+          The devices and links are modelled in this demo. <DataTag kind="simulated" />
         </Row>
       </>
     )
@@ -140,7 +140,7 @@ export function NetworkOverlay({ m }: { m: NetModel }) {
       <>
         <Row k="Why">A pop-up has no wired network, so this counter connects over 5G.</Row>
         <Row k="Source">
-          Modelled in this demo. <Tag real={false} />
+          Modelled in this demo. <DataTag kind="simulated" />
         </Row>
       </>
     )
@@ -149,7 +149,7 @@ export function NetworkOverlay({ m }: { m: NetModel }) {
     <>
       <button type="button" data-net-hit className="net-badge" aria-expanded={sel === SUMMARY} onClick={() => selectDevice(sel === SUMMARY ? null : SUMMARY)}>
         <span className="nb-txt">Network · {m.summary}</span>
-        <span className="tag sim">simulated</span>
+        <DataTag kind="simulated" />
       </button>
       {title && (
         <div className="net-card" role="dialog" aria-label={title}>

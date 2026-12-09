@@ -23,11 +23,11 @@ export interface ClipMeasured {
   replay: [number, number, number, number, string][]
 }
 
-export const CLIP = clip as unknown as ClipMeasured
+const CLIP = clip as unknown as ClipMeasured
 
 /** Customers a minute to start Simulate with: measured if the clip showed arrivals; otherwise, if
  *  the line held steady with the counter busy, about what one checkout serves (an inference). */
-export function clipCustomers(m: ClipMeasured, serviceS: number): { n: number; how: 'measured' | 'inferred' } | null {
+function clipCustomers(m: ClipMeasured, serviceS: number): { n: number; how: 'measured' | 'inferred' } | null {
   if (m.arrivals.value_per_min !== null) return { n: Math.round(m.arrivals.value_per_min), how: 'measured' }
   if (!m.sim_start.steady_line) return null
   const svc = m.service_time.value_s ?? serviceS
@@ -37,7 +37,7 @@ export function clipCustomers(m: ClipMeasured, serviceS: number): { n: number; h
 const ZONE_CLASS: Record<string, string> = { serving: 'z-serving', line: 'z-line', staff: 'z-staff' }
 
 /** Dots of the tracked people over the clip, in the camera's view (no picture). */
-export function ClipReplay({ m }: { m: ClipMeasured }) {
+function ClipReplay({ m }: { m: ClipMeasured }) {
   const [t, setT] = useState(0)
   const [play, setPlay] = useState(true)
   useEffect(() => {

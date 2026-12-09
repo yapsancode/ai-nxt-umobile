@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTheme } from '../../theme'
-import { mmss } from '../../util'
+import { hhmm, mmss } from '../../util'
 import { LEVEL_WORD } from '../../util'
 import {
   LOS_BANDS,
@@ -147,7 +147,7 @@ export function FlowChart(props: FlowChartProps) {
       const step = [5, 10, 15, 30].find((k) => tMax / 60 / k <= 9) ?? 60
       const first = Math.ceil(clockBase / 60 / step) * step
       const out: { m: number; label: string }[] = []
-      for (let c = first; c * 60 <= clockBase + tMax + 1e-6; c += step) out.push({ m: c - clockBase / 60, label: `${String(Math.floor(c / 60) % 24).padStart(2, '0')}:${String(c % 60).padStart(2, '0')}` })
+      for (let c = first; c * 60 <= clockBase + tMax + 1e-6; c += step) out.push({ m: c - clockBase / 60, label: hhmm(c * 60) })
       return out
     }
     const k = minuteTicks(tMax)
@@ -438,7 +438,7 @@ export function FlowChart(props: FlowChartProps) {
         {hp && (
           <div className="fc-tip" style={{ left: x(hp.t) > w * 0.62 ? undefined : x(hp.t) + 14, right: x(hp.t) > w * 0.62 ? w - x(hp.t) + 14 : undefined, top: T + 4 }} role="status">
             <div className="fc-tip-h mono">
-              {hp.clock} · {xKind === 'clock' ? (nowAt !== undefined && hp.t > nowAt ? 'forecast' : 'measured') : xKind === 'ago' ? `${mmss(tMax - hp.t)} ago` : `minute ${Math.floor(hp.t / 60)}:${String(Math.round(hp.t % 60)).padStart(2, '0')}`}
+              {hp.clock} · {xKind === 'clock' ? (nowAt !== undefined && hp.t > nowAt ? 'forecast' : 'measured') : xKind === 'ago' ? `${mmss(tMax - hp.t)} ago` : `minute ${mmss(hp.t)}`}
             </div>
             <table>
               <thead>

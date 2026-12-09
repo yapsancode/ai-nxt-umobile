@@ -67,7 +67,7 @@
 .pane-floor { position: relative; flex: 1 1 0; min-height: 0; }
 .pane .strip, .pane .strip.pane-cap { position: static; border-radius: 0; border-width: 1px 0 0; background: var(--card); }
 .fkey.closed { order: 0; flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); color: var(--sub); font: 500 12px var(--sans); cursor: pointer; }
-.fkey.closed:hover { color: var(--text); border-color: var(--link); }
+.fkey.closed:hover, .fkey.closed.on { color: var(--text); border-color: var(--link); }
 .fk-ico { width: 10px; height: 10px; border-radius: 50%; background: var(--link); box-shadow: 8px 0 0 -2px var(--amber); margin-right: 6px; }
 .fkey.open { order: 2; flex: 1 0 100%; display: flex; gap: 10px; align-items: flex-start; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); font-size: 11px; line-height: 1.3; color: var(--sub); }
 .fk-head { all: unset; box-sizing: border-box; flex: none; display: flex; gap: 6px; cursor: pointer; color: var(--text); font: 600 12px var(--sans); }
@@ -166,10 +166,10 @@
 .fkey.net-toggle.on { color: var(--text); border-color: var(--link); }
 .fkey.net-toggle .fk-ico { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid currentColor; }
 .fkey.net-toggle.on .fk-ico { background: var(--link); border-color: var(--link); }
-.net-badge { all: unset; box-sizing: border-box; position: absolute; left: 8px; bottom: 8px; z-index: 3; max-width: calc(100% - 16px); min-height: 24px; display: inline-flex; align-items: center; gap: 8px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--sub); font: 500 11px/1.2 var(--mono); cursor: pointer; pointer-events: auto; }
+.net-badge { all: unset; box-sizing: border-box; position: absolute; left: 8px; bottom: 8px; z-index: 3; max-width: calc(100% - 16px); min-height: 24px; display: inline-flex; align-items: center; gap: 8px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--sub); font: 500 12px/1.2 var(--sans); cursor: pointer; pointer-events: auto; }
 .net-badge:focus-visible { outline: 2px solid var(--link); }
 .net-badge .nb-txt { min-width: 0; flex: 1 1 auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.net-badge .tag { flex: none; text-transform: uppercase; letter-spacing: 0.04em; }
+.net-badge .src-tag { flex: none; text-transform: uppercase; letter-spacing: 0.04em; }
 .net-pins { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 2; }
 .net-pin-pos { position: absolute; left: 0; top: 0; will-change: transform; pointer-events: none; }
 .net-pin { all: unset; box-sizing: border-box; position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 5px; min-width: 28px; min-height: 28px; justify-content: center; border-radius: 6px; cursor: pointer; pointer-events: auto; }

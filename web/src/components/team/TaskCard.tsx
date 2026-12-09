@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import type { Frame, Place, Space, Task, WhatIfId } from '../../api/types'
+import type { Place, Space, Task, TaskRouteCheck, WhatIfId } from '../../api/types'
 import { LevelChip } from '../Owner'
-import { levelOf, owner, taskLine } from '../../util'
+import { LEVEL_WORD, levelOf, owner, taskLine } from '../../util'
 import { venueText, venueWords } from '../../venueWords'
 import { MiniMap } from './MiniMap'
 import { cardState, taskPin } from './places'
@@ -23,15 +23,23 @@ const BEFORE_YOU_ACT: Partial<Record<WhatIfId, string>> = {
   close_checkout: 'Serve the last customers in this line first, then close. Point new customers to an open checkout.',
 }
 
-/** After Done: where to look next if the walkway or entrance is still not clear (adapted from team PR #9). */
-function nextCheck(frame: Frame): string | null {
-  const w = levelOf(frame.passage.los)
-  const e = levelOf(frame.entrance.los)
+/** After Done: where to look next if the recorded walkway or entrance was still not clear (adapted from team PR #9). */
+function nextCheck(check: TaskRouteCheck): string | null {
+  if (!check.passage || !check.entrance) return null
+  const w = levelOf(check.passage.los)
+  const e = levelOf(check.entrance.los)
   const bad = (l: string) => l === 'crowded' || l === 'blocked'
   if (bad(w) && bad(e)) return 'Both still crowded: check the walkway first, then the entrance.'
   if (bad(w)) return 'Walkway still crowded: check where the line ends.'
   if (bad(e)) return 'Entrance still crowded: check the doorway is not blocked.'
   return null
+}
+
+const reading = (g: TaskRouteCheck['passage']) => (g ? LEVEL_WORD[levelOf(g.los)] : 'no reading')
+
+/** One line for a recorded check (the supervisor's task rows use it too). */
+export function routeCheckLine(c: TaskRouteCheck): string {
+  return `Checked at ${c.checked_at.slice(0, 5)}: walkway ${reading(c.passage)} · entrance ${reading(c.entrance)}`
 }
 
 export type TaskAct = (id: number, act: 'ack' | 'done' | 'decline', reason?: string) => void
@@ -51,7 +59,7 @@ function Steps({ state }: { state: ReturnType<typeof cardState> }) {
 }
 
 /** One task as the person sees it: what to do, a small map with a pin, and Accept → Done / Can't (with a reason). */
-export function TaskCard({ t, space, me, frame, busy, onAct }: { t: Task; space: Space | null; me?: Place | null; frame: Frame | null; busy: boolean; onAct: TaskAct }) {
+export function TaskCard({ t, space, me, online = true, busy, onAct }: { t: Task; space: Space | null; me?: Place | null; online?: boolean; busy: boolean; onAct: TaskAct }) {
   const [cant, setCant] = useState(false)
   const st = cardState(t)
   const pin = taskPin(t)
@@ -115,17 +123,24 @@ export function TaskCard({ t, space, me, frame, busy, onAct }: { t: Task; space:
           </button>
         </div>
       )}
-      {st === 'done' && (
-        <div className="check ok">
-          Checked at {(t.done ?? '–').slice(0, 5)}:
-          {frame && (
-            <span className="check-levels">
-              walkway <LevelChip level={levelOf(frame.passage.los)} /> entrance <LevelChip level={levelOf(frame.entrance.los)} />
-            </span>
-          )}
+      {st === 'done' && !t.route_check && (
+        <div className="check amber" role="status">
+          {online ? 'Waiting for the one-minute check…' : 'Offline: no check received'}
         </div>
       )}
-      {st === 'done' && frame && nextCheck(frame) && <div className="check amber">{nextCheck(frame)}</div>}
+      {st === 'done' && t.route_check && (
+        <div className="check ok">
+          Checked at {t.route_check.checked_at.slice(0, 5)}:
+          <span className="check-levels">
+            walkway {t.route_check.passage ? <LevelChip level={levelOf(t.route_check.passage.los)} /> : 'no reading'} · entrance{' '}
+            {t.route_check.entrance ? <LevelChip level={levelOf(t.route_check.entrance.los)} /> : 'no reading'}
+          </span>
+        </div>
+      )}
+      {st === 'done' && t.route_check?.passage && t.route_check.entrance && !nextCheck(t.route_check) && (
+        <div className="muted small">Both were clear at this check.</div>
+      )}
+      {st === 'done' && t.route_check && nextCheck(t.route_check) && <div className="check amber">{nextCheck(t.route_check)}</div>}
       {st === 'cant' && <div className="check amber">Can't{t.cant_reason ? `: ${t.cant_reason}` : ''}. The supervisor has been told.</div>}
     </div>
   )

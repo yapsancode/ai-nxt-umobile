@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { api } from '../../api/client'
 import type { Space, TeamMember, TeamSuggest } from '../../api/types'
-import { bbox } from '../../util'
+import { zoneCentreXY } from '../../geometry'
 
 // One shared poll of GET /api/team for every component that wants the roster.
 // null = this server has no roster (old build, solo, or the caller is not a manager): features hide themselves.
@@ -54,8 +54,7 @@ export function taskPoint(space: Space | null): { x: number; y: number } | null 
   if (!space) return null
   const z = space.zones.find((q) => q.kind === 'queue') ?? space.zones.find((q) => q.kind === 'passage')
   if (!z) return null
-  const b = bbox(z.poly)
-  return { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }
+  return zoneCentreXY(z.poly)
 }
 
 /** The nearest free member for a point, refreshed with the roster. null = none or not available. */

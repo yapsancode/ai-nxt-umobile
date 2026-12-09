@@ -4,6 +4,7 @@ import type { PlanRequest } from '../api/types'
 import { useTheme } from '../theme'
 import { mmss, useApp } from '../util'
 import { venueWords } from '../venueWords'
+import { DataTag } from './DataTag'
 
 // Mirrors crates/sim/src/engine/space_use.rs
 interface ZoneUse {
@@ -68,7 +69,11 @@ export function SpaceUseCard() {
       .catch((e: Error) => id === reqId.current && setErr(e.message))
   }, [siteId])
 
-  const kicker = 'How the floor is used · lunch rush, 30 min · SIMULATED (seed 42)'
+  const kicker = (
+    <>
+      How the floor is used · lunch rush, 30 min · <DataTag kind="simulated" /> (seed 42)
+    </>
+  )
   if (err) return <div className="card"><div className="kicker">{kicker}</div><div className="err">{err}</div></div>
   if (!data || !space)
     return (

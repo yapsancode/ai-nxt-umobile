@@ -73,11 +73,10 @@ export interface Sel {
   kind: SelKind
   key: string
 }
-export const sameSel = (a: Sel | null, b: Sel | null): boolean => !!a && !!b && a.kind === b.kind && a.key === b.key
 
-export const WALL_T = 0.25
+const WALL_T = 0.25
 export const DOOR_W = 1.2
-export const CHECKOUTS_ID = 'checkouts'
+const CHECKOUTS_ID = 'checkouts'
 
 // ---------------------------------------------------------------------------------------------
 // Construction
@@ -110,7 +109,7 @@ export const laneKind = (l: Lane): CheckoutKind => l.kind ?? 'staffed'
 const LANE_KINDS: string[] = ['staffed', 'self_checkout', 'kiosk', 'registration', 'ticket_check', 'clinic_desk', 'food_stall']
 const DEFAULT_LABEL = /^(Checkout|Self-checkout) \d+$/
 
-export const defaultLaneLabel = (kind: CheckoutKind, n: number): string => `${kind === 'self_checkout' ? 'Self-checkout' : 'Checkout'} ${n}`
+const defaultLaneLabel = (kind: CheckoutKind, n: number): string => `${kind === 'self_checkout' ? 'Self-checkout' : 'Checkout'} ${n}`
 
 /** Number default-named checkouts in order (Checkout 1.., Self-checkout 1..); custom names stay. */
 export function relabelLanes(s: Space): Space {
@@ -207,7 +206,7 @@ export function moveOpening(s: Space, i: number, p: Pt, step = 0, width?: number
   return { ...s, walls: cut, openings }
 }
 
-export const openingCentre = (o: Opening): Pt => [(o.a[0] + o.b[0]) / 2, (o.a[1] + o.b[1]) / 2]
+const openingCentre = (o: Opening): Pt => [(o.a[0] + o.b[0]) / 2, (o.a[1] + o.b[1]) / 2]
 
 // ---------------------------------------------------------------------------------------------
 // Selection helpers
@@ -555,7 +554,7 @@ export function normaliseSpace(raw: unknown): { space: Space } | { error: string
 // History (undo / redo)
 // ---------------------------------------------------------------------------------------------
 
-export const HISTORY_LIMIT = 200
+const HISTORY_LIMIT = 200
 
 export interface History {
   past: Space[]

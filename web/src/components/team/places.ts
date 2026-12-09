@@ -1,11 +1,6 @@
 import { isSelfService, type Place, type Space, type Task } from '../../api/types'
-import { bbox } from '../../util'
+import { zoneCentreXY as centre } from '../../geometry'
 import { venueWords } from '../../venueWords'
-
-const centre = (poly: [number, number][]): { x: number; y: number } => {
-  const b = bbox(poly)
-  return { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }
-}
 
 /** The floor's named places for the "I'm at ..." picker: checkouts, entrance, walkway (metres). */
 export function namedPlaces(space: Space | null): Place[] {

@@ -3,7 +3,7 @@ import { ApiError, api } from '../api/client'
 import type { AskAnswer } from '../api/types'
 import { Icon } from './Icon'
 import { askToSimulate, toLoad } from './askInputs'
-import { useVenue } from '../util'
+import { aiLabel, useVenue } from '../util'
 
 const examples = (lanes: string) => ['I expect 500 people today', `How many ${lanes} at 12:30?`, 'When should we close the line tonight?']
 
@@ -26,7 +26,7 @@ function useElapsed(since: number | null): number {
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 /** "based on 4 past Wednesdays (synthetic)" from the server's inputs_used + intent. */
-export function basedOn(a: AskAnswer): string {
+function basedOn(a: AskAnswer): string {
   const d = a.inputs_used?.days_used
   const n = Array.isArray(d) ? d.length : typeof d === 'number' ? d : null
   const weekday = a.intent?.weekday ? cap(a.intent.weekday) : new Date().toLocaleDateString('en-GB', { weekday: 'long' })
@@ -135,7 +135,7 @@ export function AskBox({ onOpened }: { onOpened?: () => void }) {
       {open && (waiting || ans || err) && (
         <div className="ask-answer" role="dialog" aria-label="Answer from HY4" aria-live="polite">
           <div className="ask-head">
-            <span className="chip mono">{ans?.source === 'cli' ? 'HY4 (WorkBuddy CLI)' : 'HY4'}</span>
+            <span className="chip mono">{aiLabel(ans?.source ?? 'hy4')}</span>
             <span className="ask-q">{q}</span>
             <button type="button" className="x" aria-label="Close" onClick={() => setOpen(false)}>
               <Icon name="close" size={16} />

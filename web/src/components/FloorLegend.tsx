@@ -55,25 +55,26 @@ export function FloorLegend({ netScope }: { netScope?: NetScope }) {
       Network
     </button>
   )
+  // The two toggles keep their place; opening the key adds a row under them, it never moves them.
+  const keyBtn = (
+    <button type="button" className={`fkey closed ${open ? 'on' : ''}`} onClick={() => set(!open)} aria-expanded={open} title={open ? 'Hide the key' : 'Show what the colours and dots mean'}>
+      <i className="fk-ico" aria-hidden="true" />
+      Key
+    </button>
+  )
   if (!open) {
     return (
       <>
-      <button type="button" className="fkey closed" onClick={() => set(true)} aria-expanded={false} title="Show what the colours and dots mean">
-        <i className="fk-ico" aria-hidden="true" />
-        Key
-      </button>
-      {netBtn}
+        {keyBtn}
+        {netBtn}
       </>
     )
   }
   return (
     <>
+    {keyBtn}
     {netBtn}
     <div className="fkey open" role="group" aria-label="Key">
-      <button type="button" className="fk-head" onClick={() => set(false)} aria-expanded={true} title="Hide the key">
-        <span>Key</span>
-        <span aria-hidden="true">–</span>
-      </button>
       <div className="fk-rows">
         <div className="fk-row">
           <span className="fk-lbl">People</span>

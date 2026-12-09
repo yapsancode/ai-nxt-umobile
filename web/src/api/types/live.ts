@@ -25,6 +25,14 @@ export interface Forecast {
   passage_los_in_3min: Los
 }
 
+/** The walkway and entrance one minute after a task was done; a zone with no camera reading is null. */
+export interface TaskRouteCheck {
+  task_ids: number[]
+  checked_at: string
+  passage: Grade | null
+  entrance: Grade | null
+}
+
 export interface Task {
   id: number
   action: WhatIfId
@@ -34,6 +42,8 @@ export interface Task {
   created: string
   ack: string | null
   done: string | null
+  /** Recorded check of the walkway and entrance after Done; absent until it has run. */
+  route_check?: TaskRouteCheck
   /** Session name of whoever sent it (absent when the server is open, i.e. no room code). */
   sent_by?: string
   /** Who pressed Got it. */

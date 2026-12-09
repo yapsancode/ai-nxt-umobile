@@ -47,7 +47,7 @@ export function Team() {
           <div className="teamtasks-list">
             {tasks.length === 0 && <div className="muted small">{online ? 'No tasks yet. Send one from Live or Simulate.' : 'Server offline. Retrying'}</div>}
             {tasks.map((t) => (
-              <TaskCard key={t.id} t={t} space={null} frame={frame} busy={busy === t.id} onAct={act} />
+              <TaskCard key={t.id} t={t} space={null} online={online} busy={busy === t.id} onAct={act} />
             ))}
           </div>
         </section>

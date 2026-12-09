@@ -108,6 +108,15 @@ struct Agent {
     pref: Option<usize>,
 }
 
+#[derive(Clone)]
+struct ScheduledCheck {
+    at: f64,
+    action: String,
+    passage_before: Los,
+    entrance_before: Los,
+    task_ids: Vec<u32>,
+}
+
 #[derive(Clone, Debug)]
 struct Till {
     kind: LaneKind,
@@ -118,6 +127,8 @@ struct Till {
     /// Staffed and serving.
     open: bool,
     opens_at: Option<f64>,
+    /// Staff tasks waiting for this checkout to open; its first check is theirs.
+    opening_tasks: Vec<u32>,
     staff: Option<u32>,
     busy: Option<u32>,
     /// The customer who just paid and is still at the till point: the next one is not called until
@@ -189,7 +200,7 @@ pub struct Sim {
     heat_rows: usize,
     last_heat: f64,
     history: Vec<HistoryEvent>,
-    checks: Vec<(f64, String, Los, Los)>,
+    checks: Vec<ScheduledCheck>,
     /// Counters and state of the optional features (behaviour, hours, moves, space use).
     ext: Ext,
     /// How busy each checkout is, and the quiet-time advice (watch only).
@@ -275,6 +286,7 @@ impl Sim {
                     wanted: on,
                     open: on,
                     opens_at: None,
+                    opening_tasks: Vec::new(),
                     staff: None,
                     busy: None,
                     clearing: None,

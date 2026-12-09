@@ -78,9 +78,3 @@ export function placeLabels(reqs: LabelReq[], dots: Dot[], blocks: Rect[], bound
   }
   return out
 }
-
-/** Keep a box inside the bounds (used for the uplink label, which must never leave the stage). */
-export function clampInto(r: Rect, bounds: Rect): Rect {
-  const w = Math.min(r.w, bounds.w)
-  return { x: Math.min(Math.max(r.x, bounds.x), bounds.x + bounds.w - w), y: Math.min(Math.max(r.y, bounds.y), bounds.y + bounds.h - r.h), w, h: r.h }
-}

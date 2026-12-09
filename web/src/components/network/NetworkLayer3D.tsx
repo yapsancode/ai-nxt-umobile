@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import type { Pt } from '../../api/types'
 import { useTheme } from '../../theme'
 import { along, pieces } from './netGeometry'
-import { clampInto, placeLabels, type Dot, type LabelReq, type Rect } from './netLabels'
+import { placeLabels, type Dot, type LabelReq, type Rect } from './netLabels'
 import { toneColour, type NetDevice, type NetModel } from './netModel'
 import { selectDevice, useSelected, usePulse } from './netStore'
 
@@ -263,7 +263,17 @@ function HitProjector({ rootRef }: { rootRef: MutableRefObject<HTMLElement | nul
     }
     take(root.querySelector('.net-badge'))
     take(root.querySelector('.f3d-ui'))
-    root.querySelectorAll('.f3d-labels .lbl').forEach((l) => take(l.querySelector('.lbl-tag')))
+    // the notes the page lays over the stage ("Simulated camera feed", "Floor size assumed") sit outside this root
+    root.closest('.stage-view')?.querySelectorAll('.feedlabel, .assumed').forEach(take)
+    // the scene moves its own labels after this runs (and they can change width), so keep a margin around each one
+    root.querySelectorAll('.f3d-labels .lbl').forEach((l) => {
+      const n = blocks.length
+      take(l.querySelector('.lbl-tag'))
+      if (blocks.length > n) {
+        const b = blocks[n]
+        blocks[n] = { x: b.x - 8, y: b.y - 6, w: b.w + 16, h: b.h + 12 }
+      }
+    })
     const bounds: Rect = { x: 4, y: 4, w: w - 8, h: h - 8 }
 
     // the uplink label never leaves the stage
@@ -273,10 +283,16 @@ function HitProjector({ rootRef }: { rootRef: MutableRefObject<HTMLElement | nul
       const uw = u.el.offsetWidth
       const uh = u.el.offsetHeight
       // beside its arrow if that is free of the controls and floor labels, otherwise the nearest free spot; always inside the stage
-      const spot = placeLabels([{ id: '__uplink', prio: 0, w: uw, h: uh, cx: u.x, cy: u.y, r: 4, scan: true }], [], blocks, bounds, 3).get('__uplink')
-      const r = spot ?? clampInto({ x: u.x + 10, y: u.y - uh / 2, w: uw, h: uh }, bounds)
-      u.el.style.transform = `translate(${(r.x - u.x).toFixed(1)}px, ${(r.y - u.y).toFixed(1)}px)`
-      blocks.push(r)
+      // A phone-sized stage has no room for a sentence over the floor; the top bar already shows the link.
+      const roomy = w >= 520
+      const spot = roomy ? placeLabels([{ id: '__uplink', prio: 0, w: uw, h: uh, cx: u.x, cy: u.y, r: 4, scan: true }], [], blocks, bounds, 3).get('__uplink') : undefined
+      // No free spot (a phone-sized stage): leave the label out rather than draw it over other text.
+      // The same words are in the Network badge and on the router's card.
+      u.el.style.visibility = spot ? 'visible' : 'hidden'
+      if (spot) {
+        u.el.style.transform = `translate(${(spot.x - u.x).toFixed(1)}px, ${(spot.y - u.y).toFixed(1)}px)`
+        blocks.push(spot)
+      }
     }
 
     const dots: Dot[] = pins.map((p) => ({ id: p.id, x: p.x, y: p.y, r: 9 }))

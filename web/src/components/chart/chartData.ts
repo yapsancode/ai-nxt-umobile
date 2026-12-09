@@ -95,8 +95,6 @@ export const LOS_BANDS: { l: string; from: number; to: number }[] = [
   { l: 'F', from: 2.15, to: Infinity },
 ]
 
-export const LEVEL_PLAIN: Record<Level, string> = { clear: 'clear', busy: 'busy', crowded: 'crowded', blocked: 'blocked' }
-
 /** Contiguous [from,to] second ranges where the walkway is crowded or blocked. */
 export function blockedRanges(run: ChartRun): [number, number][] {
   const out: [number, number][] = []

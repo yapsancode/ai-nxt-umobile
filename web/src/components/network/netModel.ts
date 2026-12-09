@@ -5,7 +5,8 @@ import type { Frame, Pt, Space, TeamMember, Task } from '../../api/types'
 import { useApp } from '../../util'
 import { cardState } from '../team/places'
 import { useTeam } from '../team/useTeam'
-import { coverage, exitPoint, placeBackbone, wallRoute, wedgePoints, zoneCentre } from './netGeometry'
+import { zoneCentre } from '../../geometry'
+import { coverage, exitPoint, placeBackbone, wallRoute, wedgePoints } from './netGeometry'
 
 export type Tone = 'ok' | 'amber' | 'red' | 'idle'
 export type DevKind = 'camera' | 'edge' | 'router' | 'phone' | 'counter' | 'other'
@@ -104,7 +105,7 @@ const TONE_AMBER_TO_RED_S = 30
 /** Short tags for the small devices; kiosks and phones carry no text by default. */
 const OTHER_TAG: Record<string, string> = { switch_poe: 'PoE', ap_wifi: 'Wi-Fi' }
 
-export function buildNetModel(space: Space, frame: Frame, members: TeamMember[] | null): NetModel {
+function buildNetModel(space: Space, frame: Frame, members: TeamMember[] | null): NetModel {
   const spec = specOf(space)
   const W = space.width_m
   const D = space.depth_m
@@ -206,7 +207,7 @@ export function buildNetModel(space: Space, frame: Frame, members: TeamMember[] 
       ? `${base} · ${delay} (simulated) · 5G backup idle`
       : `${base} · ${delay} (simulated)`
   const uplinkShort = wifi ? `Crowded Wi-Fi · ${delay}` : uplink === 'wired+5g_backup' ? `Wired · ${delay} · 5G backup` : `${base} · ${delay}`
-  const summary = (spec?.summary ?? '5G uplink · staff phones on 5G · suggested layout').replace(/\s*\(simulated\)/gi, '')
+  const summary = (spec?.summary ?? '5G uplink · staff phones on 5G').replace(/\s*\(simulated\)/gi, '')
   const detail = spec?.detail ?? null
 
   const devices = [...cams.map((c) => c.dev), hub, ...(router ? [router] : []), ...others, ...phones.map((p) => p.dev), ...(counter ? [counter] : [])]

@@ -60,6 +60,9 @@ pub struct Task {
     pub created: String,
     pub ack: Option<String>,
     pub done: Option<String>,
+    /// The walkway and entrance one minute after the action (None until that check has run).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route_check: Option<sim::TaskRouteCheck>,
     /// Who sent it (session name); absent in open mode.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sent_by: Option<String>,
@@ -174,6 +177,13 @@ impl Inner {
     /// Move events the sim logged into the server history (newest last, capped).
     pub fn drain(&mut self) {
         let new = self.sim.take_history();
+        for check in new.iter().filter_map(|event| event.task_check.as_ref()) {
+            for task in &mut self.tasks {
+                if check.task_ids.contains(&task.id) {
+                    task.route_check = Some(check.clone());
+                }
+            }
+        }
         self.history.extend(new);
         if self.history.len() > HISTORY_CAP {
             let extra = self.history.len() - HISTORY_CAP;
@@ -190,6 +200,7 @@ impl Inner {
             text,
             passage_los: None,
             entrance_los: None,
+            task_check: None,
         });
         if self.history.len() > HISTORY_CAP {
             self.history.remove(0);

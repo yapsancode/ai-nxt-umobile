@@ -38,6 +38,16 @@
 .btn.primary { background: var(--blue); border-color: var(--blue); color: var(--on-blue); }
 .btn.primary:hover:not(:disabled) { border-color: var(--link); }
 .btn.big { height: 48px; font-size: 15px; flex: 1; }
+.btn.danger { border-color: var(--red-a50); color: var(--red); }
+.btn.danger:hover:not(:disabled) { border-color: var(--red); background: var(--red-a08); }
+
+/* in-app confirm dialog (components/ConfirmDialog.tsx) */
+.confirm-scrim { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, 0.55); }
+.confirm { width: min(420px, 100%); padding: 16px; display: grid; gap: 8px; }
+.confirm h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.confirm p { margin: 0; color: var(--sub); font-size: 13px; line-height: 1.45; }
+.confirm-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.confirm-btns .btn { height: 40px; min-width: 96px; }
 .input { height: 32px; background: var(--sunk); border: 1px solid var(--line); border-radius: 6px; color: var(--text); padding: 0 10px; font: 400 13px var(--sans); width: 100%; }
 .input:focus, .btn:focus-visible, .seg button:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
 .input.seed { width: 96px; font-family: var(--mono); }

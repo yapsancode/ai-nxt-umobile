@@ -10,6 +10,34 @@ impl Sim {
         }
     }
 
+    /// Apply the action of a completed staff task and tie the task to the first check of what it
+    /// starts. Opening a checkout is asynchronous: the task waits on the till until the cashier is
+    /// ready. Monitoring, closing, or an arrangement already in place is checked directly.
+    pub fn apply_task(&mut self, id: u32, action: WhatIfId) {
+        let pending_before: Vec<bool> = self.tills.iter().map(|t| t.wanted && !t.open).collect();
+        let first_new_check = self.checks.len();
+        self.apply_action(action);
+        if let Some(check) = self.checks.get_mut(first_new_check) {
+            check.task_ids.push(id);
+            return;
+        }
+        let waiting = (action == WhatIfId::OpenLane2)
+            .then(|| {
+                let pending = |i: &usize| self.tills[*i].wanted && !self.tills[*i].open;
+                let all = 0..self.tills.len();
+                all.clone()
+                    .find(|i| pending(i) && !pending_before.get(*i).copied().unwrap_or(false))
+                    .or_else(|| all.into_iter().find(pending))
+            })
+            .flatten();
+        if let Some(i) = waiting {
+            self.tills[i].opening_tasks.push(id);
+        } else {
+            let what = self.layout.reword(action.task_title());
+            self.schedule_checks(&what, vec![id]);
+        }
+    }
+
     /// `apply_action` that keeps the clock of the next arrivals, so the response is compared against
     /// exactly the same customers as the other futures (plan panel mode). Re-drawing arrivals at
     /// near-full load swings a 15-minute result by minutes on luck alone.
@@ -206,6 +234,7 @@ impl Sim {
         } else if !on && (self.tills[i].open || self.tills[i].opens_at.is_some() || self.tills[i].staff.is_some()) {
             self.tills[i].open = false;
             self.tills[i].opens_at = None;
+            self.tills[i].opening_tasks.clear();
             if i != self.anchor() && !self.controls.single_line {
                 // the line merges into the shortest line that stays open
                 let line = self.tills[i].line;

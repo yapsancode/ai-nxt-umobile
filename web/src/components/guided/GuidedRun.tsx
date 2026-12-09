@@ -150,7 +150,7 @@ export function GuidedRun() {
       title={running ? 'Stop the guided run (Esc)' : 'Play a 75 s scripted demo: watch, spot, test, send, verify, connect'}
     >
       <Icon name={running ? 'close' : 'play'} size={14} />
-      {running ? 'Stop' : 'Guided run'}
+      <span className="btn-txt">{running ? 'Stop' : 'Guided run'}</span>
     </button>
   )
 }

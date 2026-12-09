@@ -1,18 +1,11 @@
 // "Drafted from video" card in the editor's side panel: what was seen, what is assumed, what was measured.
 import { useState } from 'react'
 import type { VideoDraft } from '../../api/types/video'
+import { aiLabel } from '../../util'
 
 const SRC = { seen: 'seen', assumed: 'assumed', hy4: 'AI' } as const
 
-/** 'HY4 (WorkBuddy CLI)' for the CLI, 'HY4' for the TokenHub preset's models, otherwise 'AI (model)'. */
-const tag = (f: { source: keyof typeof SRC; model?: string }) =>
-  f.source !== 'hy4'
-    ? SRC[f.source]
-    : f.model?.includes('(WorkBuddy CLI)')
-      ? 'HY4 (WorkBuddy CLI)'
-      : !f.model || f.model.startsWith('hy4')
-        ? 'HY4'
-        : `AI (${f.model})`
+const tag = (f: { source: keyof typeof SRC; model?: string }) => (f.source !== 'hy4' ? SRC[f.source] : aiLabel('hy4', f.model))
 
 export function VideoDraftCard({ draft, onDismiss }: { draft: VideoDraft; onDismiss: () => void }) {
   const [open, setOpen] = useState(true)

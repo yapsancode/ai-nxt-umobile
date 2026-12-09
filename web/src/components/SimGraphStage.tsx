@@ -8,6 +8,7 @@ import { useInterp } from './replay'
 import { FlowChart, ChartModeToggle, useChartMode } from './chart/FlowChart'
 import { clearInfo, fromPlanRun, type ChartMarker } from './chart/chartData'
 import { LEVEL_TONE, LEVEL_WORD, mmss } from '../util'
+import { DataTag } from './DataTag'
 
 type Mode = 'mine' | 'nothing' | 'side'
 const SPEEDS = [1, 5, 20]
@@ -198,9 +199,7 @@ export function SimGraphStage({ res, space, markers, above, noDoNothing, preview
           {graphOpen && (
             <>
               <ChartModeToggle mode={cmode} onChange={setCmode} />
-              <span className="pill amber" title="This is a simulation, not the camera feed">
-                SIMULATED
-              </span>
+              <DataTag kind="simulated" title="This is a simulation, not the camera feed" />
             </>
           )}
         </div>

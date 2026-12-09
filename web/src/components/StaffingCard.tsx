@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import type { DayOutcome, StaffingPlan } from '../api/types'
-import { mmss, useVenue } from '../util'
+import { mmss, useStaffedVenue } from '../util'
 import { venueText, type VenueWords } from '../venueWords'
 
 const DAYS: { v: string; t: string }[] = [
@@ -77,7 +77,7 @@ function PlanChart({ p, vw }: { p: StaffingPlan['plan']; vw: VenueWords }) {
 /** Resource utilisation over a whole day: open just in time, close when demand drops, against
  *  staffing for the peak all day, both simulated on the same customers. */
 export function StaffingCard() {
-  const vw = useVenue()
+  const vw = useStaffedVenue()
   const [day, setDay] = useState('sat')
   const [target, setTarget] = useState(60)
   const [res, setRes] = useState<StaffingPlan | null>(null)

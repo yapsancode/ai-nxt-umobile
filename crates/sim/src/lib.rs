@@ -28,7 +28,7 @@ pub mod whatif;
 
 pub use engine::{
     CheckoutPatch, CheckoutState, Controls, DT, Heat, HistoryEvent, LaneInfo, LineMode, Link, Preset, QueueInfo,
-    ScenarioEvent, Sim, Snapshot, TrendPoint, clock_of,
+    ScenarioEvent, Sim, Snapshot, TaskRouteCheck, TrendPoint, clock_of,
 };
 pub use eval::{EvalPolicy, Evaluation, Policy, evaluate};
 pub use layout::{Barrier, check_space};

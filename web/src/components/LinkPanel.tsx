@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Frame } from '../api/types'
 import { Pill } from './Widgets'
+import { DataTag } from './DataTag'
 import { useLiveLink } from './team/useLiveLink'
 
 const HOPS: { name: string; real: boolean }[] = [
@@ -55,29 +56,29 @@ export function LinkPanel({ frame }: { frame: Frame }) {
             <span>
               {i + 1}. {h.name}
             </span>
-            <span className={`tag ${h.real ? 'real' : 'sim'}`}>{h.real ? 'REAL' : 'SIMULATED'}</span>
+            <DataTag kind={h.real ? 'real' : 'simulated'} />
           </li>
         ))}
       </ol>
       <dl className="link-nums">
         <dt>Round trip, this browser to the server (median of 3)</dt>
         <dd className="mono">{ms === null ? 'measuring…' : `${Math.round(ms)} ms`}</dd>
-        <dd><span className="tag real">REAL</span></dd>
+        <dd><DataTag kind="real" /></dd>
         <dt>Last update from the server</dt>
         <dd className="mono">{ageS} s ago</dd>
-        <dd><span className="tag real">REAL</span></dd>
+        <dd><DataTag kind="real" /></dd>
         <dt>Size of the last frame</dt>
         <dd className="mono">{(bytes / 1024).toFixed(1)} KB</dd>
-        <dd><span className="tag real">REAL</span></dd>
+        <dd><DataTag kind="real" /></dd>
         <dt>Camera link latency</dt>
         <dd className="mono">{l.latency_ms} ms</dd>
-        <dd><span className="tag sim">SIMULATED</span></dd>
+        <dd><DataTag kind="simulated" /></dd>
         <dt>Camera link dropped</dt>
         <dd className="mono">{l.dropped_pct.toFixed(1)} %</dd>
-        <dd><span className="tag sim">SIMULATED</span></dd>
+        <dd><DataTag kind="simulated" /></dd>
         <dt>Camera frame age</dt>
         <dd className="mono">{l.frame_age_s.toFixed(1)} s</dd>
-        <dd><span className="tag sim">SIMULATED</span></dd>
+        <dd><DataTag kind="simulated" /></dd>
       </dl>
       <h4>Why 5G</h4>
       <p className="why5g">

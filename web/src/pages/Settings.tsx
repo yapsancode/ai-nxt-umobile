@@ -208,7 +208,7 @@ export function Settings() {
           Admin PIN (only on a shared demo)
           <input className="input mono" type="password" inputMode="numeric" autoComplete="off" value={pin} placeholder="Only needed when the host set one" onChange={(e) => { setPin(e.target.value); adminPin.set(e.target.value.trim()) }} />
         </label>
-        <div className="seg" style={{ alignSelf: 'flex-start' }} role="radiogroup" aria-label="Where the AI comes from">
+        <div className="seg set-seg-start" role="radiogroup" aria-label="Where the AI comes from">
           {(
             [
               ['api', 'Own API key'],
@@ -402,13 +402,13 @@ function CliPanel(p: {
   const state = !cli ? 'Looking for the CLI…' : !cli.installed ? 'CLI not installed' : `CLI ${cli.version ?? ''} · ${cli.signed_in === 'yes' ? 'Signed in' : cli.signed_in === 'no' ? 'Not signed in' : 'Sign-in not checked'}`
   const via = cli?.signed_in === 'yes' && cli.how ? (cli.how === 'api_key' ? ' with your CodeBuddy API key' : ' with the account signed in on this computer') : ''
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div className="actions" style={{ flexWrap: 'wrap' }}>
+    <div className="set-col">
+      <div className="actions set-wrap">
         <Pill tone={tone}>{state.trim()}</Pill>
         {cli && cli.installed && via && <span className="muted small">{via.trim()}</span>}
         {cli && !cli.installed && (
           <span className="small">
-            Install it on this computer: <code className="mono" style={{ background: 'var(--sunk)', border: '1px solid var(--line)', borderRadius: 6, padding: '2px 6px', fontSize: 11.5 }}>{CLI_INSTALL}</code>
+            Install it on this computer: <code className="mono set-code">{CLI_INSTALL}</code>
           </span>
         )}
         {cli?.installed && cli.signed_in !== 'yes' && cli.detail && <span className="muted small">{cli.detail}</span>}
@@ -418,7 +418,7 @@ function CliPanel(p: {
           Model
           <input className="input mono" value={s.cli_model} placeholder="hy4-flash" onChange={(e) => p.onModel(e.target.value)} spellCheck={false} />
         </label>
-        <div className="actions" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}>
+        <div className="actions set-wrap set-end">
           <button type="button" className="btn" onClick={p.onSignIn} disabled={p.busy !== null || (cli !== null && !cli.installed)}>
             {p.busy === 'login' ? 'Opening…' : 'Sign in on this computer'}
           </button>
@@ -428,7 +428,7 @@ function CliPanel(p: {
         </div>
       </div>
       {p.opened && (
-        <ol className="small muted" style={{ margin: 0, paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <ol className="small muted set-steps">
           <li>A window opened on this computer. Type <code className="mono">/login</code> in it.</li>
           <li>Choose Google or GitHub and finish in the browser.</li>
           <li>Close that window, then press Check.</li>
@@ -436,9 +436,9 @@ function CliPanel(p: {
       )}
       {p.err && <div className="err">{p.err}</div>}
       <details open={s.cli_key_set || undefined}>
-        <summary className="small muted" style={{ cursor: 'pointer' }}>Or use a CodeBuddy API key</summary>
-        <div className="actions" style={{ margin: '8px 0 4px' }}>
-          <input className="input mono" style={{ flex: 1 }} type="password" autoComplete="new-password" value={p.cliKey} placeholder={s.cli_key_set ? 'Leave empty to keep the saved key' : 'Paste CodeBuddy API key'} onChange={(e) => p.setCliKey(e.target.value)} />
+        <summary className="small muted set-more">Or use a CodeBuddy API key</summary>
+        <div className="actions set-key">
+          <input className="input mono set-grow" type="password" autoComplete="new-password" value={p.cliKey} placeholder={s.cli_key_set ? 'Leave empty to keep the saved key' : 'Paste CodeBuddy API key'} onChange={(e) => p.setCliKey(e.target.value)} />
           <button type="button" className="btn" onClick={p.onRemoveKey} disabled={p.saving || !s.cli_key_set}>
             Remove
           </button>

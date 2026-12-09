@@ -255,12 +255,21 @@ export const api = {
   /** Staffing plan per 15 min for a typical day of the active floor (fixed vs adaptive, simulated). */
   staffing: (weekday: string, targetWaitS = 60) =>
     local ? needsServer('Staffing plan') : http<StaffingPlan>(`/api/staffing?${new URLSearchParams({ weekday, target_wait_s: String(targetWaitS) }).toString()}`),
-  /** Does this server have the endpoint? (a GET that answers 404 means no; 405/400/200 mean yes) */
+  /** One GET /api/health round trip in ms; rejects when the server does not answer ok (and in solo mode). */
+  ping: async (): Promise<number> => {
+    if (local) throw new ApiError(503, 'No server in solo mode')
+    const t0 = performance.now()
+    const r = await fetch('/api/health', { cache: 'no-store' })
+    if (!r.ok) throw new ApiError(r.status, `health ${r.status}`)
+    return performance.now() - t0
+  },
+  /** Does this server have the endpoint? A GET that answers 404/403, a 5xx or an HTML page means no; 405/400/401/200 mean yes (the route is there, it just wants another method or a login). */
   has: async (path: string): Promise<boolean> => {
     if (local) return false
     try {
       const r = await fetch(path, { credentials: 'same-origin' })
-      return r.status !== 404 && !(r.headers.get('content-type') ?? '').includes('text/html')
+      if (r.status === 404 || r.status === 403 || r.status >= 500) return false
+      return !(r.headers.get('content-type') ?? '').includes('text/html')
     } catch {
       return false
     }

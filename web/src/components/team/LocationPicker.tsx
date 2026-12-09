@@ -5,7 +5,7 @@ import { namedPlaces } from './places'
 
 const KEY = 'flowline.team.where'
 
-export const savedPlace = (): Place | null => {
+const savedPlace = (): Place | null => {
   try {
     const s = window.localStorage.getItem(KEY)
     return s ? (JSON.parse(s) as Place) : null

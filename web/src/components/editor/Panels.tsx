@@ -71,7 +71,7 @@ export function Toolbar({ tool, onTool, doorLabel, onDoorLabel }: { tool: Tool; 
 // ---------------------------------------------------------------------------------------------
 
 /** Number in metres: edit freely, applies on Enter or when you leave the field. */
-export function NumField({ label, value, onCommit, min = -1000, max = 1000, step = 0.1, unit = 'm' }: { label: string; value: number; onCommit: (v: number) => void; min?: number; max?: number; step?: number; unit?: string }) {
+function NumField({ label, value, onCommit, min = -1000, max = 1000, step = 0.1, unit = 'm' }: { label: string; value: number; onCommit: (v: number) => void; min?: number; max?: number; step?: number; unit?: string }) {
   const [txt, setTxt] = useState(String(r3(value)))
   useEffect(() => setTxt(String(r3(value))), [value])
   const commit = () => {

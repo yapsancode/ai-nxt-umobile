@@ -15,12 +15,12 @@ export const r3 = (v: number): number => {
 }
 export const rpt = (p: Pt): Pt => [r3(p[0]), r3(p[1])]
 
-export const snap = (v: number, step: number): number => (step > 0 ? r3(Math.round(v / step) * step) : r3(v))
+const snap = (v: number, step: number): number => (step > 0 ? r3(Math.round(v / step) * step) : r3(v))
 export const snapPt = (p: Pt, step: number): Pt => [snap(p[0], step), snap(p[1], step)]
 
 export const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
 export const dist = (a: Pt, b: Pt): number => Math.hypot(a[0] - b[0], a[1] - b[1])
-export const samePt = (a: Pt, b: Pt, eps = 1e-6): boolean => Math.abs(a[0] - b[0]) <= eps && Math.abs(a[1] - b[1]) <= eps
+const samePt = (a: Pt, b: Pt, eps = 1e-6): boolean => Math.abs(a[0] - b[0]) <= eps && Math.abs(a[1] - b[1]) <= eps
 
 export function polyBBox(poly: Pt[]): Rect {
   if (poly.length === 0) return { x: 0, y: 0, w: 0, h: 0 }
@@ -72,31 +72,7 @@ export function setBBox(poly: Pt[], to: Rect): Pt[] {
   ])
 }
 
-/**
- * Resize a rect by dragging one of its 8 handles. hx / hy are -1 (left/top edge), 0 (not moved) or 1 (right/bottom edge).
- * The opposite edge stays put; the rect never gets smaller than `min` and never flips.
- */
-export function resizeRect(r: Rect, hx: -1 | 0 | 1, hy: -1 | 0 | 1, p: Pt, min = 0.1): Rect {
-  let x0 = r.x
-  let x1 = r.x + r.w
-  let y0 = r.y
-  let y1 = r.y + r.h
-  if (hx < 0) x0 = Math.min(p[0], x1 - min)
-  if (hx > 0) x1 = Math.max(p[0], x0 + min)
-  if (hy < 0) y0 = Math.min(p[1], y1 - min)
-  if (hy > 0) y1 = Math.max(p[1], y0 + min)
-  return { x: r3(x0), y: r3(y0), w: r3(x1 - x0), h: r3(y1 - y0) }
-}
-
-export function pointInPoly(p: Pt, poly: Pt[]): boolean {
-  let inside = false
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [xi, yi] = poly[i]
-    const [xj, yj] = poly[j]
-    if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) inside = !inside
-  }
-  return inside
-}
+export { pointInPoly } from '../../geometry'
 
 export function polyArea(poly: Pt[]): number {
   let s = 0

@@ -14,7 +14,6 @@ const sub = (f: () => void) => {
   return () => void subs.delete(f)
 }
 
-export const getNetOn = (s: NetScope) => on[s]
 export function setNetOn(s: NetScope, v: boolean): void {
   if (on[s] === v) return
   on[s] = v

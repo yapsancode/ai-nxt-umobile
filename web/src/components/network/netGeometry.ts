@@ -1,20 +1,14 @@
 // Pure geometry for the Network layer: where the devices stand and which zones each camera sees.
 // Metres in plan coordinates (x right, y down the plan), same as Space.
 import type { Pt, Space } from '../../api/types'
-import { bbox } from '../../util'
+import { zoneCentre } from '../../geometry'
 
 export type Cam = Space['cameras'][number]
 
 const rad = (d: number) => (d * Math.PI) / 180
 
-/** Zone centre (bounding-box centre, same rule the labels use). */
-export function zoneCentre(poly: Pt[]): Pt {
-  const b = bbox(poly)
-  return [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2]
-}
-
 /** Is the point inside the camera's field-of-view wedge (angle within fov/2 of dir, distance within range)? */
-export function inWedge(cam: Cam, p: Pt): boolean {
+function inWedge(cam: Cam, p: Pt): boolean {
   const dx = p[0] - cam.pos[0]
   const dy = p[1] - cam.pos[1]
   const d = Math.hypot(dx, dy)

@@ -7,6 +7,7 @@ import type { SiteInfo, Space } from '../api/types'
 import type { VideoDraft } from '../api/types/video'
 import { VIDEO_STASH } from '../components/VideoUpload'
 import { VideoDraftCard } from '../components/editor/VideoDraftCard'
+import { type ConfirmOpts, askConfirm } from '../components/ConfirmDialog'
 import '../components/editor/editor.css'
 import { Canvas } from '../components/editor/Canvas'
 import { type Precheck, precheck } from '../components/editor/check'
@@ -35,6 +36,13 @@ const videoParam = (): string | null => {
   return m ? decodeURIComponent(m[1]) : null
 }
 
+const DISCARD: ConfirmOpts = {
+  title: 'Discard your unsaved changes?',
+  body: 'The plan you are editing has changes that are not saved.',
+  confirm: 'Discard',
+  cancel: 'Keep editing',
+  danger: true,
+}
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'floor-plan'
 
 export function FloorEditor() {
@@ -160,8 +168,10 @@ export function FloorEditor() {
       const id = editParam()
       const info = id ? sites?.find((x) => x.id === id) : undefined
       if (info && sites && (!started || savedId !== info.id)) {
-        if (dirty && !window.confirm('Discard your unsaved changes?')) return
-        void loadSite(info, false, sites)
+        void (async () => {
+          if (dirty && !(await askConfirm(DISCARD))) return
+          void loadSite(info, false, sites)
+        })()
       }
     }
     window.addEventListener('hashchange', f)
@@ -332,8 +342,8 @@ export function FloorEditor() {
     }
   }
 
-  const startOver = () => {
-    if (dirty && !window.confirm('Discard your unsaved changes?')) return
+  const startOver = async () => {
+    if (dirty && !(await askConfirm(DISCARD))) return
     setStarted(false)
     setSel(null)
     if (editParam()) window.location.hash = '#/floors/new'
@@ -375,7 +385,14 @@ export function FloorEditor() {
           className="btn small"
           href="#/floors"
           onClick={(e) => {
-            if (dirty && !window.confirm('Leave the editor? Your unsaved changes will be lost.')) e.preventDefault()
+            if (!dirty) return
+            // hold the link, ask in the app's own dialog, then follow it on "Leave"
+            e.preventDefault()
+            void askConfirm({ title: 'Leave the editor?', body: 'Your unsaved changes will be lost.', confirm: 'Leave', cancel: 'Keep editing', danger: true }).then(
+              (yes) => {
+                if (yes) window.location.hash = '#/floors'
+              },
+            )
           }}
           title="Back to all floor plans"
         >

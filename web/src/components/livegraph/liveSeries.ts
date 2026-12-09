@@ -2,14 +2,14 @@
 // forecast into the ChartRun the shared FlowChart draws. Nothing here talks to the network.
 import type { Frame, Level, Los, PlanResult, Task } from '../../api/types'
 import type { ChartMarker, ChartPoint, ChartRun } from '../chart/chartData'
-import { clockSecs, losOf, owner } from '../../util'
+import { clockSecs, hhmm, losOf, owner } from '../../util'
 
 /** Seconds of floor time between two stored samples (the frame's own `trend` is one per 10 s). */
-export const STEP_S = 10
+const STEP_S = 10
 /** How much measured history is kept. */
-export const KEEP_S = 3600
+const KEEP_S = 3600
 /** How far ahead the forecast reaches. */
-export const AHEAD_S = 900
+const AHEAD_S = 900
 
 export interface Sample {
   /** floor clock, seconds of the day */
@@ -26,7 +26,7 @@ export interface SeriesStore {
 export const emptyStore = (): SeriesStore => ({ site: '', samples: [] })
 
 /** Same mapping the 10-minute trend uses: A-B clear, C busy, D crowded, E-F blocked. */
-export function levelOfDensity(d: number): Level {
+function levelOfDensity(d: number): Level {
   const l = losOf(d)
   return l === 'A' || l === 'B' ? 'clear' : l === 'C' ? 'busy' : l === 'D' ? 'crowded' : 'blocked'
 }
@@ -84,8 +84,7 @@ function at(samples: Sample[], cs: number): Sample {
 }
 
 export const clockText = (cs: number): string => {
-  const t = Math.floor(cs) % 86400
-  return `${String(Math.floor(t / 3600)).padStart(2, '0')}:${String(Math.floor((t % 3600) / 60)).padStart(2, '0')}`
+  return hhmm(Math.floor(cs) % 86400)
 }
 
 /** One point of the forecast: floor clock, people in line, walkway density and level. */
@@ -171,7 +170,14 @@ export function buildRun(st: SeriesStore, fc: Forecast15 | null): LiveRun | null
     const f = fc.points
     const endCs = f[f.length - 1].cs
     let j = 0
-    for (let cs = nowCs + STEP_S; cs <= endCs + 0.01; cs += STEP_S) {
+    const now = points[points.length - 1]
+    for (let cs = nowCs + STEP_S, first = true; cs <= endCs + 0.01; cs += STEP_S) {
+      if (first) {
+        // the dashed line starts at what was measured at 'now' (the forecast's own first sample can differ); later samples are untouched
+        first = false
+        push(cs, now.queue, now.density, now.level, null)
+        continue
+      }
       while (j + 1 < f.length - 1 && f[j + 1].cs <= cs) j++
       const a = f[j]
       const b = f[Math.min(f.length - 1, j + 1)]

@@ -46,7 +46,6 @@ export const EVENT_AT_CHOICES: { v: number; t: string }[] = [
   { v: 480, t: '+8 min' },
 ]
 
-export const LINE_WORD: Record<LineMode, string> = { normal: 'Normal', folded: 'Folded', into_aisle: 'Into aisle', shared: 'Shared' }
 export const EVENT_WORD: Record<PlanEventKind, string> = {
   tour_group: 'Tour group',
   lunch_rush: 'Lunch rush',

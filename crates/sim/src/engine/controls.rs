@@ -143,7 +143,7 @@ impl Sim {
             };
             self.log("dispatch", what.to_string());
             if self.controls.single_line || self.controls.barrier == Barrier::Folded || self.controls.reroute {
-                self.schedule_checks(what);
+                self.schedule_checks(what, Vec::new());
             }
         }
         if resched || rates_changed {

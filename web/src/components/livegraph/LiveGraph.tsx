@@ -23,7 +23,9 @@ function useOpen(): [boolean, (v: boolean) => void] {
     } catch {
       /* private mode */
     }
-    return window.innerWidth >= 1000 && window.innerHeight >= 780
+    // two-column Live only (wider than 900 px): open when the floor keeps >= 360 px beside the 262 px strip
+    // (top bar 44 + padding 16 + Ask box ~90 + gaps 16 + strip 262 + floor status bar ~46 + floor 360 = 834)
+    return window.innerWidth > 900 && window.innerHeight >= 834
   })
   const set = useCallback((v: boolean) => {
     setOpen(v)
