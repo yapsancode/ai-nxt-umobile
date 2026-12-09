@@ -4,6 +4,7 @@
 
 mod ai;
 mod auth;
+mod floor_alerts;
 mod ids;
 mod link;
 mod routes;
