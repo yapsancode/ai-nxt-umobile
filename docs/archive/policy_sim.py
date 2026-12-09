@@ -1,7 +1,7 @@
 """Toy policy comparison: how should a shop handle a lunch-time checkout queue?
 
 Reproduces docs/ai-vs-traditional.html and docs/cost-comparison.html.
-Run:  python tools/policy_sim.py   (writes docs/policy-sim-results.json)
+Run:  python docs/archive/policy_sim.py   (writes docs/archive/policy-sim-results.json)
 
 Model (all assumptions, not measurements):
 - 11:00-14:00. Arrivals to checkout per minute: base 3, lunch rush 10.5 (min 50-75), tail 7.5 (75-95), bus burst 9 (130-140).
@@ -130,6 +130,6 @@ if __name__ == "__main__":
         rs = [run(mk(), s) for s in range(40)]
         out[name] = {k: round(st.mean(r[k] for r in rs), 3) for k in rs[0]}
         print(f"{name:36s}", out[name])
-    path = Path(__file__).resolve().parent.parent / "docs" / "policy-sim-results.json"
+    path = Path(__file__).resolve().parent / "policy-sim-results.json"
     path.write_text(json.dumps(out, indent=2))
     print("wrote", path)

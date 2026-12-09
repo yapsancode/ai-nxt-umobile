@@ -1,5 +1,7 @@
 # Flowline: build plan (7 Dec 2026)
 
+> **Status 9 Dec:** this is the original plan; what is built and what is not is in `docs/CHECKLIST.md` and `docs/challenge-coverage.md`. Not built: Postgres/Timescale store, MQTT edge link, MCP tools, live camera ingest (`scripts/vision` is an offline pipeline), real 5G measurement.
+
 **One line:** resource utilisation for shared spaces. Flowline reads how people move and matches checkouts and staff to demand: it opens capacity when a queue is about to block the through-passage, closes it and frees the cashier when the floor goes quiet, simulates each move before anyone acts, sends it to a named person, and checks the passage *and* the entrance afterwards. HY4 recommends; the supervisor decides.
 
 *(Reframed 9 Dec from "queue spillover management": the same engine, now adapting both ways. The brief's queue → passage → second-checkout walkthrough stays the demo spine.)*
@@ -20,7 +22,7 @@ The data model is generic: a space is walls and fixtures in metres; zones are ty
 
 **Positioning:** Xovis and V-Count already do queue length, predictive wait, path analytics and lane alerts. Flowline's difference is narrower and stronger: it models the queue's **effect on the shared passage**, simulates the response **before** acting, and verifies **both passage and entrance** afterwards.
 
-**The result we must prove:** less time with the passage blocked and a faster response than the usual "open a lane when it's long" rule. Toy model so far (`tools/policy_sim.py`, results in `docs/policy-sim-results.json`, 40 seeded runs, assumed arrival profile): about half the blocked time of that rule, and about the same blocked time as running two tills all lunch with ~28% less cashier time. **This is a target to reproduce in the Rust `sim`, not a measured result.**
+**The result we had to prove:** less time with the passage blocked and a faster response than the usual "open a lane when it's long" rule. Measured in the Rust `sim` (`cargo run --release -p sim -- --eval`, 20 seeded runs, concourse, **simulated**; `docs/specs/eval-baseline-w0.txt`): walkway blocked 892 s with no system, 258 s with the simple rule, 133 s with Flowline; average wait 181 / 65 / 51 s; walk-aways 31.2 / 11.8 / 7.4 %. It does not win everywhere: on the supermarket template the simple rule blocks the walkway less (38 s vs 55 s) while Flowline's waits are shorter. The early Python toy model (`docs/archive/policy_sim.py`) is archived and superseded.
 
 ## What it does (the loop)
 
@@ -39,9 +41,9 @@ Decided unless marked **pick**: a current choice that a benchmark spike can stil
 |---|---|
 | Core | Rust workspace, tokio, axum (REST + SSE), served on localhost |
 | Dashboard | Browser: React + Vite, three.js r187 (WebGPU + TSL), R3F v10 beta (fallback v9), 2D architectural floor plan |
-| Data | PostgreSQL + TimescaleDB + PostGIS via sqlx; counts and grids only, no video |
+| Data | **Status 9 Dec:** history is JSON day files in `data/history/` (28 days per site); PostgreSQL + TimescaleDB + PostGIS via sqlx is planned, not built. Counts and grids only, no video |
 | Simulator | Rust: collision-free speed model + checkouts as service stations; Erlang C sanity check; JuPedSim as reference |
-| AI | Tencent HY4 via TokenHub: **hy4-flash** direct API for fast text; **hy4 via CodeBuddy CLI headless + MCP tools** for the recommendation (direct API as fallback) |
+| AI | Switchable in Settings (9 Dec): own API key (presets, default Tencent HY4 Flash via TokenHub), the WorkBuddy/CodeBuddy CLI, or off; built-in text is always the fallback. Read-only MCP tools are planned, not built |
 | Edge link | **pick**: MQTT 5 (rumqttc + broker) vs Zenoh |
 | Detection | **pick**: RF-DETR S/M (Apache-2.0) on ort + jamtrack-rs; fallback YOLO; spike in Phase 0 |
 | Link | 5G slice (simulated and labelled in the demo) |
@@ -50,13 +52,13 @@ Decided unless marked **pick**: a current choice that a benchmark spike can stil
 ## Build order
 
 **Phase 0: foundations (before features)**
-- `docker-compose.yml`: Postgres + TimescaleDB + PostGIS, MQTT broker; seed script for the demo site.
+- *(Not built: `docker-compose.yml` with Postgres + TimescaleDB + PostGIS and an MQTT broker. Deferred; history is JSON day files.)*
 - `proto` crate with the record type from the brief, used by both `sim` and the detector.
 - **Detector spike (1 day)**: export RF-DETR S to ONNX, run it on `ort` on the organisers' queue image and a sample clip on this Windows machine; record speed and count. If it fails, switch to YOLO.
 - **CodeBuddy + hy4 spike**: one headless call with one MCP tool; record latency. Needs the TokenHub key.
 
 **Phase 1: core loop on simulated data (must work end to end)**
-1. Rust workspace: `proto` (record types), `space` (generic layout: walls, fixtures, typed zones, service points, in metres; JSON import/export), `sim` (Scenario Lab floor + presets, runs on any `space`), `cloud` (ingest, rules, LOS, alerts), `store` (Postgres schema + migrations).
+1. Rust workspace: `proto` (record types), `space` (generic layout: walls, fixtures, typed zones, service points, in metres; JSON import/export), `sim` (Scenario Lab floor + presets, runs on any `space`), `cloud` (ingest, rules, LOS, alerts), `store` (Postgres schema + migrations; **not built**, JSON day files instead).
 1b. Space setup screen: draw/edit a layout or upload a plan image with scale; templates (shop, concourse pop-up, event hall); HY4 zone proposal comes in Phase 2.
 2. Dashboard: 2D floor plan, alert card, three measures, queue/LOS trend, event history.
 3. Scenario Lab drawer: arrivals, to-checkout %, service time, lane 2, events, 5G vs Wi-Fi, seed; dispatch opens lane 2 in the simulated floor.
@@ -102,4 +104,4 @@ Cost calculator in the app, GPUI/native app, Bevy, POS integration, customer sig
 
 ## Reference docs
 
-`docs/decisions.md` · `docs/stack-research.md` · `docs/industry-research.md` · `docs/challenge-coverage.md` · `docs/ai-data-design.md` · `docs/scenario-lab.md` · `docs/architecture.html` · `docs/ai-vs-traditional.html` · `design/` (brief, floor plan, mockups)
+`docs/README.md` (index) · `docs/decisions.md` · `docs/stack-research.md` · `docs/industry-research.md` · `docs/challenge-coverage.md` · `docs/ai-data-design.md` · `docs/scenario-lab.md` · `docs/architecture.html` · `docs/ai-vs-traditional.html` · `design/` (brief, floor plan, mockups)

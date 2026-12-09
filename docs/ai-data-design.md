@@ -1,5 +1,7 @@
 # How HY4 reasons: data, not pictures
 
+> **Status 9 Dec:** this is the design. The PostgreSQL + TimescaleDB + PostGIS store drawn below is **not built**: history is JSON day files in `data/history/` and live state is in memory. The read-only MCP tools are not built either; the data goes in the prompt. The runtime AI is switchable (own key, WorkBuddy CLI, or off).
+
 Camera frames are used once, at the edge, to turn video into numbers. Everything the AI reasons over **continuously** comes from the database.
 
 **Privacy rule:** no raw video is stored or leaves the edge. The one exception is Snap & suggest: a staff-taken still, with faces blurred at the edge, is sent transiently to HY4 and discarded after the request (not stored, not logged); only the count, positions and suggestion are kept.

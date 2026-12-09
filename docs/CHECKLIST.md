@@ -31,7 +31,7 @@ evaluation (`cargo run --release -p sim -- --eval`) prints byte-identical output
 - [~] W0 Speed: measured: 15-min supermarket plan ~4.8 s, 1,000 live steps ~350 ms. Hotspot = distance-field (Dijkstra) recompute in `Nav::field` (~60%). No safe fix yet; retry on a quiet machine
 - [ ] Ongoing rule: no source file over ~600 lines; new features go in their own module (still over: `cloud/ai.rs` 673, `wasm/core.rs` 744)
 
-Verified W0 myself: fmt + clippy clean, 117 tests pass, seeded eval identical to the baseline, web typecheck OK.
+Verified W0 myself: fmt + clippy clean, 117 tests pass at the time (228 at `a423055`), seeded eval identical to the baseline, web typecheck OK.
 
 ## Already built (before this checklist)
 
@@ -74,7 +74,7 @@ Verified W0 myself: fmt + clippy clean, 117 tests pass, seeded eval identical to
 ## 4. Space utilisation
 
 - [x] W1 Per-zone metrics collected in the engine: occupancy over time vs capacity, dwell, dead areas, main routes, queue/route clashes  *(code + tests, checked in the app where it has UI)*
-- [ ] W2 Space-use view in the app
+- [x] W2 Space-use view in the app *(space-use card; 9 Dec)*
 - [ ] W2 Layout A vs B: same day, same customers, compare flow/waits/blocked/space used
 - [ ] W2 HY4 layout suggestions, each checked by simulation before shown
 
@@ -82,7 +82,7 @@ Verified W0 myself: fmt + clippy clean, 117 tests pass, seeded eval identical to
 
 - [x] W1 Service point types: checkout, self-service kiosk, registration/ticket check, clinic desk (appointments + walk-ins), food stall; owner word per type  *(code + tests, checked in the app where it has UI)*
 - [x] W1 Open-air plans (no walls needed; fences optional)  *(code + tests, checked in the app where it has UI)*
-- [~] W2 Templates per space type (clinic, event registration, kiosk field), sizes labelled assumed
+- [x] W2 Templates per space type: six built-in templates (concourse pop-up, supermarket, restaurant, clinic, kiosk hall, event entry), each with a sensor + network layout *(9 Dec)*
 - [x] W1 Opening hours per floor plan (open, last entry, close)  *(code + tests, checked in the app where it has UI)*
 - [x] W1 Closing: "close the line at 20:41 or after ~38 people" (live)  *(code + tests, checked in the app where it has UI)*
 - [~] W2 Simulate closing: arrivals stop at cut-off, line drains; turned away, overtime, trade-off
@@ -90,6 +90,13 @@ Verified W0 myself: fmt + clippy clean, 117 tests pass, seeded eval identical to
 - [ ] W2 Kiosk helper rule + plan kiosks/helpers for an expected crowd
 - [x] W1 Barriers optional (none by default); line options worded for shops without posts  *(code + tests, checked in the app where it has UI)*
 - [ ] W2 Visitor guidance as a simulated option (sign: "use the left entrance")
+
+## 5b. Added 9 Dec evening (built; see `docs/challenge-coverage.md`)
+
+- [x] Network layer on the floor (3D and 2D): cameras on Ethernet to an edge box, counts only; uplink wired / 5G / wired with 5G backup; staff phones on 5G. All simulated and labelled
+- [x] Guided demo run (Guided run button, includes a Connect step)
+- [x] Telegram alerts (optional), AI-worded when AI is on
+- [x] AI switchable in Settings: own API key with presets, WorkBuddy/CodeBuddy CLI, or off; built-in text always the fallback
 
 ## 6. AI grounded in data
 
@@ -148,7 +155,7 @@ Verified W0 myself: fmt + clippy clean, 117 tests pass, seeded eval identical to
 ## Session notes (9 Dec 2026)
 
 - Claude weekly quota exhausted during Wave 1 (resets 10 Dec 15:00, after the deadline); the remaining work was finished in this session without delegation.
-- Final checks: fmt + clippy clean, 159 tests pass, eval identical, web typecheck + build OK, wasm engine rebuilt, public site republished.
+- Final checks: fmt + clippy clean, 159 tests pass at the time (228 at `a423055`), eval identical, web typecheck + build OK, wasm engine rebuilt, public site republished.
 - :8080 runs the new binary from `D:/flowline-w1-verify/release/cloud.exe`; `web/dist` is the published build.
 - Unticked items are honest gaps, not hidden work. See `docs/challenge-coverage.md` for the judge-facing version.
 - 9 Dec, local-first pass (no hackathon-repo GitHub changes): 3D floor fixed (`689d384`), public site republished, demo video rendered, emulated iPad/touch check done across six pages at four sizes.

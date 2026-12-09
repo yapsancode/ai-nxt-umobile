@@ -105,6 +105,16 @@ Found while measuring: on long runs a called customer could shuffle 14 m from a 
 and freeze it at "busy 100%". A watchdog now frees the checkout after 2 min overdue (regression
 test `no_checkout_stays_frozen_on_a_wedged_customer`); the seeded evaluation is byte-identical.
 
+## Added 9 Dec evening (beyond the brief; status of each)
+
+| Feature | What it is | Status |
+|---|---|---|
+| Six built-in templates | Concourse pop-up, supermarket, restaurant, clinic, kiosk hall, event entry, each with a sensor + network layout; sizes are **assumed** | ✅ simulated spaces |
+| Network layer | Cameras on Ethernet to an edge box (counts only), uplink wired / 5G / wired with 5G backup, staff phones on 5G; drawn on the 3D and 2D floor | ⚠️ simulated and labelled; no real 5G measurement |
+| AI switch (Settings) | Own API key (presets, default Tencent HY4 Flash), WorkBuddy/CodeBuddy CLI, or off; built-in text is always the fallback; numbers never come from the model | ✅ |
+| Telegram alerts | Optional plain-language alert to a chat | ✅ optional; needs a bot token |
+| Guided demo run | Walks the three beats on the live floor | ✅ |
+
 ## What goes beyond the brief
 
 - **What-if before acting**: change checkouts, line layout, crowd level, events and behaviour presets, and see Before → After on the same customers.
@@ -113,16 +123,16 @@ test `no_checkout_stays_frozen_on_a_wedged_customer`); the seeded evaluation is 
 - **Ask HY4 grounded in data**: "I expect 500 people on Wednesday" → read-only history tools → seeded simulation → HY4 explains. Same question + same data = same numbers.
 - **Team**: QR join, roster, per-person assignment, location by tap, offline handling, and marker pins on the floor.
 - **3D digital twin**, in-browser solo engine, multiplayer session, and a published site at tuandev.app/flowline.
-- **Real footage**: clip → tracks → metre positions → zone records; CodeBuddy CLI confirmed to accept images (floor-plan drafting from a frame is planned, not built).
+- **Real footage**: clip → tracks → metre positions → zone records; CodeBuddy CLI confirmed to accept images (floor-plan drafting from one blurred frame is built: upload a clip under Floor plans; server only).
 
 ## What is still missing (be honest with judges)
 
 1. **No live camera on the stand.** All live demo numbers are simulated. The brief allows synthetic data.
 2. **Counting accuracy is a baseline, not a product claim** (MAE 10, MAPE 30.5%, worse in dense crowds).
 3. **5G is simulated**, described on an architecture slide; no real SIM or slice measurement.
-4. **The space-use view in the app** and layout A vs B comparison UI are not built (the engine collects the metrics).
+4. **Layout A vs B comparison UI is not built.** The space-use card is built (9 Dec).
 5. **Not tested on a real iPad / touch**, and public 3D on a real GPU is unverified.
-6. **The DB/store crate is not built**; history is JSON day files in `data/history/`.
-7. **HY4 floor-plan drafting from a video frame** is planned; the CLI accepts images but the editor integration is not built.
+6. **No database.** History is JSON day files in `data/history/`; Postgres/Timescale is planned. MCP tools are not built either.
+7. **HY4 floor-plan drafting** works through the server only (not on the public in-browser site); there is no live camera ingest at the edge.
 
 Keep the brief's three beats as the demo spine; the extras sit on top, never replace them.

@@ -13,3 +13,7 @@ docs/flowline-why-video/
 data/
 web/node_modules/
 web/dist/
+
+# logs and backups
+*.log
+*.bak

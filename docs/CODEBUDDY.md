@@ -71,6 +71,11 @@ for the moment the button was pressed.
   synthetic PNGs. Floor-plan drafting from a video frame is planned, not built; HY4 still needs a
   person to supply two measured distances and fix the draft in the editor. See `docs/vision.md`.
 
+## 9 Dec 2026 update
+
+- The runtime AI is now switchable in Settings: own API key (presets, default Tencent HY4 Flash via TokenHub), the WorkBuddy/CodeBuddy CLI, or off. The built-in text is always the fallback.
+- When a user uploads a video clip, HY4 reads **one blurred still frame** and names the place and objects from a closed word list; it gives no sizes or numbers. The clip is analysed on the server and deleted.
+
 ## Use during development
 
 CodeBuddy was **not** used to write Flowline's code. Code was written with Claude; CodeBuddy is used at

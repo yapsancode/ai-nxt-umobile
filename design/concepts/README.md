@@ -1,5 +1,7 @@
 # Flowline storyboard concept
 
+Current: `flowline-storyboard-v2.png`. The first version, `flowline-storyboard.png`, is superseded and lives in `design/archive/` (its anime-style direction was dropped).
+
 `flowline-storyboard.png` was generated with the built-in GPT image generation tool after reading `design/DESIGN-BRIEF.md`.
 
 ## Prompt used

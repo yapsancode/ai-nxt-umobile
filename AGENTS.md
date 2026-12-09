@@ -26,14 +26,14 @@ If code and these docs disagree, ask; don't silently change the plan.
 ## Stack (decided; don't swap without asking)
 
 - **Rust** (stable, edition 2024) workspace: tokio, axum (REST + SSE), serde, sqlx, thiserror.
-- **PostgreSQL + TimescaleDB + PostGIS**, migrations with `sqlx-cli`.
+- **Storage (status 9 Dec)**: history is JSON day files in `data/history/` (28 days per site). PostgreSQL + TimescaleDB + PostGIS with `sqlx-cli` migrations is planned, not built.
 - **Web**: React + TypeScript + Vite in `web/`; three.js **r187** (WebGPURenderer + TSL), @react-three/fiber **v10 beta** (fallback v9), drei. Pin exact versions.
 - **AI**: AI is switchable in Settings: own API key (BYOK, OpenAI-compatible presets) or the WorkBuddy/CodeBuddy CLI (signed-in account or CODEBUDDY_API_KEY); built-in text is always the fallback. One dispatcher (`ai::complete`, `ai::describe_image`) picks API (`ai::chat`) or CLI (`ai/cli.rs`). Default API preset **Tencent HY4 Flash** via TokenHub (`https://tokenhub.tencentmaas.com/v1`, `hy4-flash`, key in `.env` as `TOKENHUB_API_KEY` or pasted in Settings); other presets: Gemini 4 Hydrogen, OpenRouter, DeepSeek V4.1 Flash, OpenAI, or Custom (`GET /api/ai/providers`).
   - Used for: recommendation card, Ask, staff brief, Telegram alert wording, and the one blurred video still (as an `image_url` message). Numbers never come from the model; always keep the built-in (simulator) text as the fallback when AI is off, there is no key or the call fails.
-  - CodeBuddy is a **coding tool** we develop with (what it generated is logged in `docs/CODEBUDDY.md`), not part of the running app. Read-only MCP tools for the model are still planned, not built.
+  - CodeBuddy / WorkBuddy is used **at runtime** as one of the two AI engines (how, and what we measured, is in `docs/CODEBUDDY.md`). It did not write Flowline's code. Read-only MCP tools for the model are still planned, not built.
 - **Edge link**: MQTT 5 (rumqttc). Detection: RF-DETR on `ort` + jamtrack-rs (Phase 3). These two are current picks, not final.
 
-## Layout (target)
+## Layout
 
 ```
 crates/
@@ -41,11 +41,13 @@ crates/
   space/   generic layout: walls, fixtures, typed zones, service points (metres); JSON import/export
   sim/     simulated floor (Scenario Lab) + what-if engine; collision-free speed model; runs on any space
   cloud/   ingest, rules, LOS, alerts, forecast, axum API + SSE
-  store/   sqlx repository, migrations
-  mcp/     read-only MCP server for HY4/CodeBuddy tools
-  edge/    detector + tracker → records (Phase 3)
+  wasm/    the same engine compiled for the browser (solo mode, tuandev.app/flowline)
+  store/   (planned) sqlx repository, migrations
+  mcp/     (planned) read-only MCP server for HY4/CodeBuddy tools
+  edge/    (planned) live detector + tracker → records
 web/       dashboard (React + Vite + three.js)
-docs/  design/
+scripts/vision/  offline Python video pipeline (uv): count accuracy, clip → tracks → floor plan
+docs/  design/  (see docs/README.md)
 ```
 
 ## Domain rules (get these right)
@@ -84,13 +86,13 @@ Hermes Ultramarine: ground `#141412`, card `#1B1B19`, border `#2F2F2C`, text `#F
 ```
 # Rust (on Windows the build folder is set by CARGO_TARGET_DIR=D:/flowline-rust-target)
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                                  # 159 tests
+cargo test --workspace                                  # 228 tests
 cargo run --release -p cloud                            # API + SSE on http://localhost:8080
 PORT=8091 cargo run --release -p cloud                  # a second server on another port
 cargo run --release -p cloud -- gen-history --site demo-concourse --days 28 --seed 1
 cargo run --release -p sim -- --preset spot-a-queue --seed 42
 cargo run --release -p sim -- --eval                    # seeded evaluation table (docs/specs/eval-baseline-w0.txt)
-cargo run --release -p sim -- --site mall-supermarket --eval
+cargo run --release -p sim -- --site mall-supermarket --eval    # --site <id>: demo-concourse (default), mall-supermarket, restaurant-qsr, clinic-outpatient, kiosk-hall, event-entry
 cd web && npm install && npm run dev                    # dashboard (proxies /api to :8080)
 cd web && npm run typecheck && npm run build            # web/dist, served by cloud
 cd scripts/vision && uv sync                           # Python 3.12 vision pipeline

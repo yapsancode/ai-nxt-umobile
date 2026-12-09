@@ -1,5 +1,7 @@
 # Decision log
 
+> **Status 9 Dec:** rows from 7 Dec describe the original plan. The PostgreSQL + TimescaleDB + PostGIS store, the MQTT edge link and the MCP tools were **not built**; see the 9 Dec rows at the end.
+
 One line per decision. Newest last. **Status**: decided · pick (can be overturned by a spike) · dropped.
 
 | Date | Decision | Status | Why / evidence |
@@ -25,3 +27,6 @@ One line per decision. Newest last. **Status**: decided · pick (can be overturn
 | 7 Dec | Heat grid stored as one array row per site per 10 s | decided | Per-cell rows would be ~11k rows/s at 100 sites |
 | 7 Dec | Positioning: effect on the shared passage + simulate before acting + verify passage and entrance | decided | Xovis/V-Count already do predictive wait and lane alerts |
 | 7 Dec | Simulation result (~half the rule's blocked time, ~28% less cashier time) is a target | decided | Toy model only (tools/policy_sim.py); must be reproduced in the Rust sim |
+| 9 Dec | History is JSON day files in `data/history/`; database deferred | decided | Postgres/Timescale/PostGIS stays planned; not needed for the demo; history sits behind one interface so it can be swapped later |
+| 9 Dec | Runtime AI is switchable: own API key (presets) or WorkBuddy/CodeBuddy CLI, or off | decided | Users can bring their own model; built-in text is always the fallback |
+| 9 Dec | Evaluation averages 20 seeds | decided | One seed was too noisy; `docs/specs/eval-baseline-w0.txt` holds the table. Replaces the 7 Dec toy-model target above (archived in `docs/archive/`) |
