@@ -174,7 +174,7 @@ impl Nav {
 
     /// Is the straight segment from `a` to `b` free of obstacles (sampled every 0.2 m)?
     fn clear_line(&self, mode: Mode, a: Pt, b: Pt) -> bool {
-        let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let len = libm::hypot(b[0] - a[0], b[1] - a[1]);
         let n = (len / 0.2).ceil() as usize;
         (1..n).all(|k| {
             let f = k as f64 / n as f64;

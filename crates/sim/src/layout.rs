@@ -134,7 +134,7 @@ fn polyline(pts: &[Pt], step: f64) -> Vec<Pt> {
     let mut carry = 0.0;
     for w in pts.windows(2) {
         let (a, b) = (w[0], w[1]);
-        let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let len = libm::hypot(b[0] - a[0], b[1] - a[1]);
         if len < 1e-9 {
             continue;
         }
@@ -170,7 +170,7 @@ fn staff_post(space: &Space, stand: Pt, dir: Pt) -> Pt {
         .filter(|f| f.kind == FixtureKind::Counter && f.label.starts_with("Till"))
         .map(|f| bbox(&f.poly))
         .min_by(|a, b| {
-            let d = |c: &(f64, f64, f64, f64)| ((c.0 + c.2) / 2.0 - stand[0]).hypot((c.1 + c.3) / 2.0 - stand[1]);
+            let d = |c: &(f64, f64, f64, f64)| libm::hypot((c.0 + c.2) / 2.0 - stand[0], (c.1 + c.3) / 2.0 - stand[1]);
             d(a).total_cmp(&d(b))
         });
     match best {
