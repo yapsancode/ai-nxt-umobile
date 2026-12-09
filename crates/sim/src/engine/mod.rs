@@ -48,7 +48,9 @@ pub use behaviour::{Behaviour, BehaviourPreset, BehaviourPresetInfo, behaviour_p
 pub use hours::Cutoff;
 pub use moves::{LowCostMove, MoveInfo, MoveOutcome, action_staff_cost_min, move_catalog};
 pub use space_use::{SpaceUse, WalkGrid, ZoneUse};
-pub use staffing::{BUSY_TAU_S, CheckoutBusy, QUIET_MAX_LOAD, StaffingAdvice};
+pub use staffing::{
+    BUSY_TAU_S, CheckoutBusy, MIN_OPEN_S, QUIET_HOLD_S, QUIET_MAX_LOAD, StaffingAdvice, quiet_to_close,
+};
 pub use stats::{LaneServed, RunExtras, RunStats};
 pub use types::*;
 

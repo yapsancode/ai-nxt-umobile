@@ -48,6 +48,9 @@ export interface PlanRequest {
   /** Line layout in "Your change" from `line_at_s` (default 0). "Do nothing" keeps the copied layout. */
   line?: LineMode
   line_at_s?: number
+  /** Hold the line (people asked to come back when it is longer) and / or cut it off (no new joiners until the line is down to `cutoff_until`), from `line_rule_at_s`. "Do nothing" never has it. */
+  line_rule?: { hold?: number | null; cutoff_until?: number | null }
+  line_rule_at_s?: number
 
   // ---- Optional Wave 1 features (all off by default, so old numbers don't move) ----
   /** A named behaviour bundle: weekday_lunch, family_weekend, elderly_morning, event_burst. */
@@ -140,6 +143,9 @@ export interface PlanSummary {
   jockeyed?: number
   turned_away?: number
   overtime_s?: number
+  /** Cut-off runs: seconds the line stayed closed to new joiners, and when it reopened (seconds from the start; absent = still closed). */
+  line_closed_s?: number
+  line_reopened_at_s?: number
   /** Staff-minutes of the low-cost moves in this run. */
   staff_cost_min?: number
   space_use?: unknown

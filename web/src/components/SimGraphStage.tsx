@@ -70,7 +70,7 @@ function Pane({ title, run, space, pos, preview }: { title: string; run: PlanRun
  * collapsible strip: expanded it shows the simple/detailed chart, collapsed it keeps the floor
  * big and shows one line of numbers. `above` is rendered on top (the Ask box).
  */
-export function SimGraphStage({ res, space, markers, above, noDoNothing, previewPath, sideBySide, two }: { res: PlanResult; space: Space; markers: ChartMarker[]; above?: ReactNode; noDoNothing?: boolean; previewPath?: [number, number][] | null; sideBySide?: number; /** "Two situations": `res.baseline` is side A and `res.suggested` side B; headings and legend say A / B. */ two?: { a: string; b: string } }) {
+export function SimGraphStage({ res, space, markers, above, noDoNothing, previewPath, sideBySide, two, afterNote }: { res: PlanResult; afterNote?: string; space: Space; markers: ChartMarker[]; above?: ReactNode; noDoNothing?: boolean; previewPath?: [number, number][] | null; sideBySide?: number; /** "Two situations": `res.baseline` is side A and `res.suggested` side B; headings and legend say A / B. */ two?: { a: string; b: string } }) {
   const mine = res.suggested
   const nothing = res.baseline
   const n = Math.max(2, Math.min(mine.samples.length, nothing.samples.length))
@@ -198,6 +198,11 @@ export function SimGraphStage({ res, space, markers, above, noDoNothing, preview
             <b>Forecast replay · next {Math.round(((mine.samples.length - 1) * 2) / 60)} min</b>
             <span className="muted small">{graphOpen ? 'Collapse' : 'Expand'}</span>
           </button>
+          {afterNote && (
+            <span className="chip mono" role="note" title="Applies to the After side only">
+              After: {afterNote}
+            </span>
+          )}
           {!graphOpen && <span className="muted small cc-summary">{short}</span>}
           <span className="spacer" />
           {graphOpen && (

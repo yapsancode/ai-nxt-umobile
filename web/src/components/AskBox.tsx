@@ -225,6 +225,17 @@ export function AskBox({ onOpened }: { onOpened?: () => void }) {
                       </li>
                     ))}
                   </ul>
+                  {(ans.proposal.next?.length ?? 0) > 0 && (
+                    <div className="ask-next" aria-label="What to do next">
+                      <b>Next</b>
+                      {ans.proposal.next?.map((n) => (
+                        <span key={`${n.when}-${n.action}`}>
+                          {n.when ? `About ${n.when}, ` : ''}
+                          {n.when ? n.trigger : n.trigger.charAt(0).toUpperCase() + n.trigger.slice(1)}: {n.action}.
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <div className="ask-do">
                     <span className="ask-yesno">Do you want me to apply this?</span>
                     <button

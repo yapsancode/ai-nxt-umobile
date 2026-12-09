@@ -21,6 +21,10 @@ export interface PanelEdits {
   behaviourPreset: string | null
   /** Advice from the Ask box: keep each line to about this many people (the layout's own queue capacity). Guidance only; the simulation does not enforce it. */
   lineLimit?: number | null
+  /** From the Ask box's plan: hold the line at this many people (enforced in the After run: people who see a longer line are asked to come back). */
+  lineHold?: number | null
+  /** From the Ask box's plan: no new joiners until the line is down to this many, then it opens again. Simulate only. */
+  cutoffUntil?: number | null
 }
 export const NO_EDITS: PanelEdits = { customers: null, passers: null, checkouts: {}, line: null, lineAt: 0, events: [], behaviourPreset: null }
 
@@ -83,7 +87,7 @@ export function effectiveCheckout(edits: PanelEdits, c: CheckoutState): Checkout
   return { ...c, open: isSelfService(c.kind) ? true : (e?.open ?? c.open), service_s: e?.service_s ?? c.service_s, changed: e?.open !== undefined, at_s: e?.at_s ?? 0 }
 }
 
-export const editsActive = (e: PanelEdits) => Object.keys(e.checkouts).length > 0 || e.line !== null
+export const editsActive = (e: PanelEdits) => Object.keys(e.checkouts).length > 0 || e.line !== null || e.lineHold != null || e.cutoffUntil != null
 
 /** The `checkouts` of a plan request: the wanted state of each changed checkout. */
 export function planCheckouts(edits: PanelEdits, start: PanelStart): CheckoutPlan[] {
@@ -198,6 +202,9 @@ export function panelRequest(edits: PanelEdits, st: PanelStart | null, from: 'li
     checkouts: st ? planCheckouts(edits, st) : [],
     line: edits.line ?? st?.line ?? 'normal',
     line_at_s: edits.lineAt,
+    ...(edits.lineHold != null || edits.cutoffUntil != null
+      ? { line_rule: { ...(edits.lineHold != null ? { hold: edits.lineHold } : {}), ...(edits.cutoffUntil != null ? { cutoff_until: edits.cutoffUntil } : {}) }, line_rule_at_s: 0 }
+      : {}),
     ...(edits.behaviourPreset ? { behaviour_preset: edits.behaviourPreset } : {}),
     space_use: true,
     seed: 42,

@@ -22,7 +22,7 @@ mod run;
 mod situation;
 mod verdict;
 
-pub use advise::{Advice, AdvisedPlan, LaneChange, advise};
+pub use advise::{Advice, AdvisedPlan, ClosingNote, LaneChange, NextKind, NextStep, advise, clears};
 pub use capacity::{CAPACITY_MINUTES, Capacity, OneMore, capacity, capacity_run};
 pub use request::*;
 pub use run::try_plan;

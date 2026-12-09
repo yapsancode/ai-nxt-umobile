@@ -9,7 +9,7 @@ import { AskBox } from '../components/AskBox'
 import { CompareFixes } from '../components/CompareFixes'
 import { VideoStart } from '../components/VideoStart'
 import { ASK_EVENT, takeAskLoad, type AskLoad } from '../components/askInputs'
-import type { AskProposal } from '../api/types'
+import type { AskNext, AskProposal } from '../api/types'
 import { SendTo, type Assignee } from '../components/team/SendTo'
 import { markersFromEdits } from '../components/chart/markers'
 import {
@@ -63,7 +63,21 @@ const blockedWords = (m: number) => (m < 0.05 ? '0 s' : m < 1 ? `${Math.round(m 
 
 /** The AI's plan as short words for the banner: "Open Counter 2, folded line, about 6 people per line". */
 const planWords = (p: AskProposal) =>
-  p.changes.map((c) => (c.control === 'lanes' ? c.label : c.control === 'line' ? c.to : `${c.to} per line`)).join(', ')
+  p.changes
+    .map((c) => (c.control === 'lanes' ? c.label : c.control === 'line' || c.control === 'line_hold' || c.control === 'cutoff' ? c.to : `${c.to} per line`))
+    .join(', ')
+
+/** "About 12:25, when the line is back to about 3 people: close Checkout 2 and free the cashier." */
+const nextWords = (n: AskNext) => `${n.when ? `about ${n.when}, ` : ''}${n.trigger}: ${n.action}`
+
+/** The note on the After side when the plan holds or cuts off the line: "Line held at 5 · Line closed until the line is down to 3". */
+export const lineRuleNote = (e: { lineHold?: number | null; cutoffUntil?: number | null }, closedUntil?: string | null) =>
+  [
+    e.cutoffUntil != null ? (closedUntil ? `Line closed until ${closedUntil}` : `Line closed until it is down to ${e.cutoffUntil}`) : null,
+    e.lineHold != null ? `Line held at ${e.lineHold}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
 /** A plan from the Ask box that is applied to the After side (the question, who worded it, the plan). */
 interface Applied {
@@ -198,14 +212,18 @@ export function Simulate() {
     const checkouts: PanelEdits['checkouts'] = {}
     let line: LineMode | null = null
     let lineLimit: number | null = null
+    let lineHold: number | null = null
+    let cutoffUntil: number | null = null
     for (const c of l.proposal.changes) {
       if (c.control === 'lanes' && c.lane) checkouts[c.lane] = { open: c.value === 'open', at_s: 0 }
       else if (c.control === 'line') line = c.value as LineMode
       else if (c.control === 'line_limit') lineLimit = Number(c.value)
+      else if (c.control === 'line_hold') lineHold = Number(c.value)
+      else if (c.control === 'cutoff') cutoffUntil = Number(c.value)
     }
     setPendingPlan(null)
     immediate.current = true
-    setEdits({ ...NO_EDITS, checkouts, line, lineAt: 0, lineLimit })
+    setEdits({ ...NO_EDITS, checkouts, line, lineAt: 0, lineLimit, lineHold, cutoffUntil })
     setNonce((n) => n + 1)
     setApplied({ question: l.question, source: l.source ?? null, plan: l.proposal })
     setLiveDone(false)
@@ -410,19 +428,37 @@ export function Simulate() {
   const closeId = start ? Object.keys(edits.checkouts).find((id) => edits.checkouts[id].open === false) : undefined
   const closeName = start?.checkouts.find((c) => c.id === closeId)?.label ?? `a ${vw.lane}`
   const canSend = from === 'live' && !sendPlan.later && sendPlan.actions.length > 0
+  // a hold or cut-off has no stock response to send: the team's tasks are open / close a lane and the line layout
+  const ruleNote =
+    edits.lineHold != null || edits.cutoffUntil != null
+      ? 'Holding or cutting off the line cannot be sent as a task yet: tell the team directly.'
+      : ''
+  // people asked to come back in the After run (the Before run never has the hold or the cut-off)
+  const askedBack = res ? Math.max(0, (res.suggested.summary.balked ?? 0) - (res.baseline.summary.balked ?? 0)) : 0
+  // when a cut-off reopens, as a clock time on the After run's own samples
+  const reopenAt = res?.suggested.summary.line_reopened_at_s
+  const reopenClock = reopenAt === undefined ? null : (res?.suggested.samples.find((s) => s.t >= reopenAt)?.clock.slice(0, 5) ?? null)
 
   /** Set the Ask AI plan on the live floor's own controls (lanes open or closed, line layout), then show Live. */
   const applyLive = () => {
     if (!applied) return
     const checkouts = applied.plan.changes.filter((c) => c.control === 'lanes' && c.lane).map((c) => ({ id: c.lane as string, open: c.value === 'open' }))
     const line = applied.plan.changes.find((c) => c.control === 'line')?.value as LineMode | undefined
+    const hold = applied.plan.changes.find((c) => c.control === 'line_hold')
+    const cutoff = applied.plan.changes.some((c) => c.control === 'cutoff')
     setLiveBusy(true)
     setLiveErr(null)
     api
-      .setScenario({ ...(checkouts.length ? { checkouts } : {}), ...(line ? { line } : {}) })
+      .setScenario({
+        ...(checkouts.length ? { checkouts } : {}),
+        ...(line ? { line } : {}),
+        // the hold is the floor's own rule: a customer who sees more than N in the shortest line is asked to come back
+        ...(hold ? { behaviour: { ...(snap?.c?.behaviour ?? {}), balk_at: Number(hold.value) } } : {}),
+      })
       .then(() => {
         setLiveDone(true)
-        window.location.hash = '#/live'
+        // a cut-off cannot be set on the live floor: stay here so the note about it stays in view
+        if (!cutoff) window.location.hash = '#/live'
       })
       .catch((e) => setLiveErr(e instanceof Error ? e.message : 'Could not change the live floor'))
       .finally(() => setLiveBusy(false))
@@ -444,6 +480,13 @@ export function Simulate() {
                     : `Walkway blocked ${blockedWords(res.suggested.summary.blocked_min)} instead of ${blockedWords(res.baseline.summary.blocked_min)}`}
                 </b>
                 {` · average wait ${mmss(res.suggested.summary.avg_wait_s)} instead of ${mmss(res.baseline.summary.avg_wait_s)}`}
+                {askedBack > 0 && ` · ${askedBack} ${askedBack === 1 ? 'person' : 'people'} asked to come back later`}
+              </>
+            )}
+            {(applied.plan.next?.length ?? 0) > 0 && (
+              <>
+                {' · '}
+                <b>Next:</b> {applied.plan.next?.map(nextWords).join('. Then ')}
               </>
             )}
           </span>
@@ -455,6 +498,11 @@ export function Simulate() {
             </button>
           )}
           {liveErr && <span className="err small">{liveErr}</span>}
+          {applied.plan.changes.some((c) => c.control === 'cutoff') && (
+            <span className="muted small" role="note">
+              Cut-off is shown in Simulate only; send it to the team as a task
+            </span>
+          )}
           <button type="button" className="linkbtn small" onClick={() => setApplied(null)}>
             Hide
           </button>
@@ -482,7 +530,7 @@ export function Simulate() {
   return (
     <div className="ctl">
       {space && stageRes ? (
-        <SimGraphStage key={cmp} res={stageRes} space={space} markers={two ? [] : markersFromEdits(edits, start, stageRes.suggested, hasBarriers(space))} previewPath={previewPath} noDoNothing={!two && doNothing} above={above} sideBySide={appliedCount} two={two ? { a: sideText('A'), b: sideText('B') } : undefined} />
+        <SimGraphStage key={cmp} res={stageRes} space={space} markers={two ? [] : markersFromEdits(edits, start, stageRes.suggested, hasBarriers(space))} previewPath={previewPath} noDoNothing={!two && doNothing} above={above} sideBySide={appliedCount} afterNote={two ? undefined : lineRuleNote(edits, reopenClock)} two={two ? { a: sideText('A'), b: sideText('B') } : undefined} />
       ) : (
         <div className="simleft">
           {above}
@@ -702,10 +750,13 @@ export function Simulate() {
                   {sent ? 'Sent to the team' : sending ? 'Sending…' : sendPlan.actions.length > 1 ? `Send ${sendPlan.actions.length} tasks to the team` : sendPlan.actions[0] === 'close_checkout' ? `Send to team: close ${closeName}` : 'Send to the team'}
                 </button>
                 {sendErr && <span className="err-s">{sendErr}</span>}
+                {ruleNote && <span className="muted small">{ruleNote}</span>}
               </>
             ) : (
               <span className="muted small">
-                {sendPlan.later ? 'Choose "now" for each change to send it to the team.' : `Changing how fast a ${vw.lane} serves is not a task for the team.`}
+                {sendPlan.later
+                  ? 'Choose "now" for each change to send it to the team.'
+                  : ruleNote || `Changing how fast a ${vw.lane} serves is not a task for the team.`}
               </span>
             )}
           </footer>

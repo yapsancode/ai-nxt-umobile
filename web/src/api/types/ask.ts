@@ -53,13 +53,13 @@ export interface AskCapacity {
 
 /** One setting of a control plan, as `from` -> `to`. */
 export interface AskChange {
-  control: 'lanes' | 'line' | 'line_limit'
+  control: 'lanes' | 'line' | 'line_limit' | 'line_hold' | 'cutoff'
   label: string
   from: string
   to: string
   /** lanes: the lane id to open or close */
   lane?: string
-  /** lanes: 'open' | 'closed'; line: 'normal' | 'folded' | 'into_aisle' | 'shared'; line_limit: people */
+  /** lanes: 'open' / 'closed'; line: 'normal' / 'folded' / 'into_aisle' / 'shared'; line_limit and line_hold: people; cutoff: the line size it reopens at */
   value: 'open' | 'closed' | 'normal' | 'folded' | 'into_aisle' | 'shared' | number
 }
 
@@ -69,6 +69,18 @@ export interface AskMetrics {
   peak_queue: number
   /** staffed lanes open */
   staff: number
+  /** People asked to come back later (a line hold or cut-off), counted by the run */
+  asked_back?: number
+  /** Clock (HH:MM) when the walkway is clear and stays clear; null when it does not clear */
+  clears_at?: string | null
+}
+
+/** What to do once the line has cleared (read off the same After run). */
+export interface AskNext {
+  /** HH:MM, or null when it does not happen inside the window */
+  when: string | null
+  trigger: string
+  action: string
 }
 
 /** What the Ask box offers on an `advise` question: nothing is applied by asking. All numbers come from the simulator. */
@@ -78,4 +90,12 @@ export interface AskProposal {
   after: AskMetrics
   minutes: number
   seed: number
+  /** 1 lanes and layout, 2 every lane, 3 hold the line, 4 cut the line off: the lightest that clears the walkway */
+  tier?: number
+  /** How many plans the simulator tried */
+  tried?: number
+  /** The walkway clears and stays clear inside the window (false: the closest plan found) */
+  clears?: boolean
+  /** At most two things to do after it clears */
+  next?: AskNext[]
 }

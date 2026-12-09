@@ -23,7 +23,9 @@
 .ask-plan { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 8px; display: grid; gap: 8px; }
 .ask-changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .ask-changes li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 13px; padding: 4px 8px; border: 1px solid var(--line-blue); border-radius: 6px; background: var(--blue-tint2); }
-.ask-changes li > span { color: var(--sub); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ask-changes li > span { color: var(--sub); font-variant-numeric: tabular-nums; text-align: right; }
+.ask-next { display: grid; gap: 2px; margin-top: 6px; padding: 6px 8px; border: 1px solid var(--line-blue); border-radius: 6px; font-size: 13px; }
+.ask-next b { font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--sub); }
 .ask-changes li i { font-style: normal; color: var(--link); }
 .ask-do { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .ask-yesno { flex: 1 1 auto; font-weight: 600; font-size: 13px; }

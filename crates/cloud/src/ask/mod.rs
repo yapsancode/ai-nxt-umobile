@@ -893,6 +893,172 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    // ------------------------------------------------------------ advise: escalate until it finds a way
+
+    /// A floor left to fill at a rate the lanes cannot carry (seed fixed): a big backlog.
+    fn heavy_floor(id: &str) -> Sim {
+        let space = Space::by_id(id).unwrap();
+        let c = Controls {
+            checkout_per_min: 27.0,
+            seed: 5,
+            ..Controls::for_space(&space)
+        };
+        let mut s = Sim::new(space, c);
+        s.heat_enabled = false;
+        for _ in 0..(1800.0 / DT) as usize {
+            s.step(DT);
+        }
+        s
+    }
+
+    #[tokio::test]
+    async fn a_jammed_floor_gets_a_way_out_and_a_next_step() {
+        let live = heavy_floor("demo-concourse");
+        let sp = live.space.clone();
+        let a = ask(None, advice_input("how do i clear up the crowd", &sp, &live))
+            .await
+            .unwrap();
+        assert_eq!(a.intent.kind, intent::Kind::Advise);
+        let p = a.proposal.as_ref().expect("a jammed floor always gets a plan");
+        assert!(!a.answer.starts_with("Nothing to change"), "{}", a.answer);
+        assert!(
+            p.clears && p.after.clears_at.is_some() && p.after.blocked_s < p.before.blocked_s,
+            "{p:?}"
+        );
+        assert!((3..=4).contains(&p.tier) && p.tried >= 8, "{p:?}");
+        // the hold is in the plan as a row, the people asked back come from the run
+        let hold = p.changes.iter().find(|c| c.control == "line_hold").expect("a hold row");
+        assert!(hold.to.starts_with("hold at about "), "{hold:?}");
+        assert!(
+            p.changes.iter().all(|c| c.control != "line_limit"),
+            "the hold replaces the guidance row"
+        );
+        assert!(p.after.asked_back > 0 && p.before.asked_back == 0, "{p:?}");
+        assert_eq!(a.result["hold"]["asked_back"], p.after.asked_back);
+        // what comes next: at most two steps, in plain words
+        assert!(!p.next.is_empty() && p.next.len() <= 2, "{:?}", p.next);
+        assert!(p.next.iter().all(|n| !n.trigger.is_empty() && !n.action.is_empty()));
+        assert!(a.answer.contains("Next: "), "{}", a.answer);
+        assert!(a.answer.contains("would be asked to come back later"), "{}", a.answer);
+        assert!(!a.answer.to_lowercase().contains("balk"), "{}", a.answer);
+        // every number in the sentence is in the result
+        assert!(answer::is_grounded(&a.answer, &a.result), "{}", a.answer);
+        // the same floor, the same plan
+        let b = ask(None, advice_input("how do i clear up the crowd", &sp, &live))
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&a.proposal).unwrap(),
+            serde_json::to_value(&b.proposal).unwrap()
+        );
+        assert_eq!(a.answer, b.answer);
+        let v = serde_json::to_value(&a).unwrap();
+        assert!(v["proposal"]["next"].is_array() && v["proposal"]["after"].get("clears_at").is_some());
+    }
+
+    #[tokio::test]
+    async fn the_next_step_closes_the_extra_lane_when_one_was_opened() {
+        let live = floor_of("demo-concourse", Some(Preset::Spot), 150.0);
+        let sp = live.space.clone();
+        let a = ask(None, advice_input(BUSY_Q, &sp, &live)).await.unwrap();
+        let p = a.proposal.as_ref().unwrap();
+        assert!(
+            p.changes.iter().any(|c| c.control == "lanes" && c.value == "open"),
+            "{p:?}"
+        );
+        let n = p
+            .next
+            .iter()
+            .find(|n| n.action.starts_with("close Checkout 2"))
+            .expect("close it again");
+        assert!(n.trigger.starts_with("when the line is back to about"), "{n:?}");
+        assert!(n.action.ends_with("free the cashier"), "{n:?}");
+        assert!(
+            a.answer.contains("Next: ") && a.answer.contains("close Checkout 2"),
+            "{}",
+            a.answer
+        );
+        assert!(answer::is_grounded(&a.answer, &a.result), "{}", a.answer);
+    }
+
+    #[tokio::test]
+    async fn closing_time_is_mentioned_only_when_it_is_near() {
+        let mut live = floor_of("demo-concourse", Some(Preset::Spot), 150.0);
+        let sp = live.space.clone();
+        let plain = ask(None, advice_input(BUSY_Q, &sp, &live)).await.unwrap();
+        assert!(!plain.answer.contains("To finish by"), "{}", plain.answer);
+        let now = space::parse_clock(&sim::clock_of(live.t())).unwrap();
+        let at = |m: f64| {
+            format!(
+                "{:02}:{:02}",
+                ((now + m * 60.0) / 3600.0) as u32,
+                ((now + m * 60.0) / 60.0) as u32 % 60
+            )
+        };
+        live.set_hours(Some(space::Hours::new("09:00", None, &at(45.0))));
+        let near = ask(None, advice_input(BUSY_Q, &sp, &live)).await.unwrap();
+        assert!(
+            near.answer.contains(&format!(
+                "To finish by {}, stop new customers joining at about ",
+                at(45.0)
+            )),
+            "{}",
+            near.answer
+        );
+        assert!(answer::is_grounded(&near.answer, &near.result), "{}", near.answer);
+        live.set_hours(Some(space::Hours::new("09:00", None, &at(240.0))));
+        let far = ask(None, advice_input(BUSY_Q, &sp, &live)).await.unwrap();
+        assert!(!far.answer.contains("To finish by"), "{}", far.answer);
+    }
+
+    #[tokio::test]
+    async fn another_venue_gets_its_own_words_in_the_way_out_and_the_next_step() {
+        let live = heavy_floor("event-entry");
+        let sp = live.space.clone();
+        let a = ask(None, advice_input("how do i clear up the crowd", &sp, &live))
+            .await
+            .unwrap();
+        let text = a.answer.to_lowercase();
+        assert!(a.proposal.is_some(), "{}", a.answer);
+        assert!(
+            !text.contains("checkout") && !text.contains("cashier") && !text.contains("balk"),
+            "{}",
+            a.answer
+        );
+        assert!(
+            !a.answer.contains("customers"),
+            "a gate talks about people: {}",
+            a.answer
+        );
+        if let Some(c) = a.proposal.unwrap().changes.iter().find(|c| c.control == "lanes") {
+            assert!(c.label.contains("Gate"), "{c:?}");
+        }
+        assert!(answer::is_grounded(&a.answer, &a.result), "{}", a.answer);
+    }
+
+    #[test]
+    fn a_plan_that_does_not_clear_says_it_gets_closest() {
+        let r = serde_json::json!({
+            "kind": "advise", "supported": true, "minutes": 30, "decision": "change", "clears": false, "clears_at": null,
+            "move": "Open Checkout 2 and hold the line at about 5 people", "line_limit": null,
+            "hold": { "people": 5, "asked_back": 41 }, "cutoff": null,
+            "walkway": { "before_s": 1800.0, "after_s": 1500.0, "after_min": 25 },
+            "wait": { "before_s": 100.0, "after_s": 100.0 },
+            "words": { "walkway_before": "30 min", "walkway_after": "25 min", "wait_before": "2 min", "wait_after": "2 min" },
+            "staff": { "before": 1, "after": 2, "extra": 1, "freed": 0 },
+            "next": [], "closing": null,
+        });
+        let t = advise::template(&r);
+        assert!(t.contains("This gets closest: Over the next 30 minutes the walkway would still be blocked for about 25 of the next 30 minutes"), "{t}");
+        assert!(t.contains("About 41 people would be asked to come back later."), "{t}");
+        assert!(!t.contains("Next:") && answer::is_grounded(&t, &r), "{t}");
+        // a jammed floor where no plan beats waiting does not say "nothing to change"
+        let r = serde_json::json!({ "kind": "advise", "supported": true, "minutes": 15, "decision": "wait",
+            "note": "None of the 40 plans tried clears the walkway sooner than waiting, so keep watching the line.",
+            "words": { "walkway_before": "15 min" }, "next": [], "closing": null });
+        assert!(!advise::template(&r).starts_with("Nothing to change"));
+    }
+
     #[tokio::test]
     async fn with_no_live_floor_the_answer_says_so() {
         let (st, dir) = store("nolive");

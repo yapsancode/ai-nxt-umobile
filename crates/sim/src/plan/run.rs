@@ -51,6 +51,8 @@ pub(super) struct Timed {
     pub(super) patches: Vec<CheckoutPatch>,
     pub(super) line: Option<LineMode>,
     pub(super) moves: Vec<LowCostMove>,
+    /// Hold the line / cut it off (see `LineRule`).
+    pub(super) rule: Option<LineRule>,
 }
 
 impl Spec {
@@ -101,6 +103,10 @@ pub(super) fn simulate_with(
     let mut next_event = 0;
     let mut next_timed = 0;
     let mut next_fault = 0;
+    // a timed cut-off: (reopen when the line is down to this many, since when); then how long it was closed
+    let mut cut: Option<(u32, f64)> = None;
+    let mut closed_s: Option<f64> = None;
+    let mut reopened_at: Option<f64> = None;
     while t <= horizon + 1e-9 {
         // demand follows the situation (or the panel's numbers and events)
         let m = t / 60.0;
@@ -165,6 +171,17 @@ pub(super) fn simulate_with(
             {
                 s.set_controls_keep_arrivals(c);
             }
+            if let Some(r) = ch.rule {
+                if let Some(h) = r.hold {
+                    let mut c = s.controls().clone();
+                    c.behaviour.balk_at = Some(h);
+                    s.set_controls_keep_arrivals(c);
+                }
+                if let Some(n) = r.cutoff_until {
+                    s.set_queue_closed(true);
+                    cut = Some((n, t));
+                }
+            }
             next_timed += 1;
         }
         if t >= next_sample - 1e-9 {
@@ -184,6 +201,14 @@ pub(super) fn simulate_with(
         }
         s.step(step);
         t += step;
+        if let Some((reopen_at, since)) = cut
+            && s.queue_len() as u32 <= reopen_at
+        {
+            s.set_queue_closed(false);
+            closed_s = Some(t - since);
+            reopened_at = Some(t);
+            cut = None;
+        }
         let p = s.passage_grade().los;
         if p >= Los::D {
             if first_block.is_none() {
@@ -212,6 +237,12 @@ pub(super) fn simulate_with(
         Some(b) if t - b >= 30.0 => Some(((b + step) * 10.0).round() / 10.0),
         Some(_) => None,
     };
+    if let Some((_, since)) = cut {
+        closed_s = Some(t - since); // still closed when the run ended
+    }
+    let mut extra = s.run_extras(spec.with_space_use);
+    extra.line_closed_s = closed_s.map(|v| (v * 10.0).round() / 10.0);
+    extra.line_reopened_at_s = reopened_at.map(|v| (v * 10.0).round() / 10.0);
     let label = label.unwrap_or_else(|| match (action, action_at) {
         (WhatIfId::DoNothing, _) | (_, None) => "If you do nothing".to_string(),
         (a, Some(at)) => format!("{} at {}", start.layout.reword(a.label()), &clock_of(t0 + at)[..5]),
@@ -231,7 +262,7 @@ pub(super) fn simulate_with(
             gave_up: s.abandoned() - ab0,
             walkway_clear_from_s: clear_from,
             walkway_clear_clock: clear_from.map(|c| clock_of(t0 + c)),
-            extra: s.run_extras(spec.with_space_use),
+            extra,
         },
     };
     (run, trigger)

@@ -120,9 +120,28 @@ pub struct PlanRequest {
     /// Add the space-use metrics (occupancy, dwell, clashes, walking map) to every summary.
     #[serde(default)]
     pub space_use: bool,
+    /// Hold the line or cut it off from `line_rule_at_s` (the owner's change; the do-nothing future
+    /// never has it).
+    #[serde(default)]
+    pub line_rule: Option<LineRule>,
+    #[serde(default)]
+    pub line_rule_at_s: Option<f64>,
     /// Random seed of a fresh start (default 42).
     #[serde(default)]
     pub seed: Option<u64>,
+}
+
+/// What the owner asks of the line itself (all off by default).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineRule {
+    /// Hold the line: a customer who sees more than this many people in the shortest line does not
+    /// join and is asked to come back later (the engine's `balk_at`).
+    #[serde(default)]
+    pub hold: Option<u32>,
+    /// Cut the line off: nobody joins at all until the line is down to this many people in all; then
+    /// the line opens again (with the hold, if there is one).
+    #[serde(default)]
+    pub cutoff_until: Option<u32>,
 }
 
 /// A low-cost move at a time (seconds from the start).
@@ -189,6 +208,8 @@ impl Default for PlanRequest {
             moves: vec![],
             kiosk_faults: vec![],
             space_use: false,
+            line_rule: None,
+            line_rule_at_s: None,
             seed: None,
         }
     }
@@ -198,7 +219,7 @@ impl PlanRequest {
     /// Panel mode: the owner changes checkouts and/or the line (or makes low-cost moves) instead of
     /// picking a stock response.
     pub fn is_panel(&self) -> bool {
-        self.checkouts.is_some() || self.line.is_some() || !self.moves.is_empty()
+        self.checkouts.is_some() || self.line.is_some() || !self.moves.is_empty() || self.line_rule.is_some()
     }
 }
 
@@ -231,6 +252,17 @@ pub fn validate_panel(start: &Sim, req: &PlanRequest) -> Result<(), String> {
     }
     if let Some(v) = req.line_at_s {
         secs(v, "The time of the line change")?;
+    }
+    if let Some(v) = req.line_rule_at_s {
+        secs(v, "The time of the line hold")?;
+    }
+    if let Some(r) = &req.line_rule {
+        if r.hold.is_some_and(|h| !(1..=200).contains(&h)) {
+            return Err("A line hold must be between 1 and 200 people.".into());
+        }
+        if r.cutoff_until.is_some_and(|n| n > 200) {
+            return Err("A line cut-off must reopen at 200 people or fewer.".into());
+        }
     }
     if let Some(LineMode::Shared) = req.line {
         start.controls_with_line(LineMode::Shared)?;
@@ -297,6 +329,7 @@ pub(super) fn timed_changes(req: &PlanRequest) -> Vec<Timed> {
                     patches: vec![],
                     line: None,
                     moves: vec![],
+                    rule: None,
                 });
                 out.len() - 1
             }
@@ -314,6 +347,10 @@ pub(super) fn timed_changes(req: &PlanRequest) -> Vec<Timed> {
     if let Some(mode) = req.line {
         let i = slot(&mut out, req.line_at_s.unwrap_or(0.0));
         out[i].line = Some(mode);
+    }
+    if let Some(r) = req.line_rule.filter(|r| r.hold.is_some() || r.cutoff_until.is_some()) {
+        let i = slot(&mut out, req.line_rule_at_s.unwrap_or(0.0));
+        out[i].rule = Some(r);
     }
     for m in &req.moves {
         let i = slot(&mut out, m.at_s);

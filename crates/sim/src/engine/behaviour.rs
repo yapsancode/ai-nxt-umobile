@@ -446,6 +446,12 @@ impl Sim {
 
     /// A buyer who is ready to pay sees a long line and leaves (`balk_at`).
     pub(super) fn balks(&mut self, idx: usize) -> bool {
+        // a timed cut-off in a plan run: nobody joins (they are asked to come back later)
+        if self.ext.queue_closed {
+            self.ext.balked += 1;
+            self.agents[idx].goal = Goal::Exit(self.layout.entrance_out);
+            return true;
+        }
         let Some(n) = self.controls.behaviour.balk_at else {
             return false;
         };

@@ -237,7 +237,21 @@ export function ControlPanel(p: ControlPanelProps) {
           </div>
           {plan && lineChanged && <AtSelect value={edits.lineAt} label="Line change: when" onChange={(v) => p.onLineAt?.(v)} />}
         </div>
-        {plan && edits.lineLimit != null && (
+        {plan && edits.lineHold != null && (
+          <div className="cp-limit" role="status" title="A customer who sees a longer line than this does not join and is asked to come back later">
+            <span>Line held at</span>
+            <b>about {edits.lineHold} people</b>
+            <small className="muted">From the AI's plan: enforced in the After run. People who see a longer line are asked to come back.</small>
+          </div>
+        )}
+        {plan && edits.cutoffUntil != null && (
+          <div className="cp-limit" role="status" title="Nobody joins the line until it is down to this size, then it opens again">
+            <span>Line closed until</span>
+            <b>the line is down to about {edits.cutoffUntil}</b>
+            <small className="muted">From the AI's plan: shown in Simulate only. The After run turns people away until then.</small>
+          </div>
+        )}
+        {plan && edits.lineLimit != null && edits.lineHold == null && (
           <div className="cp-limit" role="status" title="How many people fit in one line before it reaches the walkway">
             <span>Line limit</span>
             <b>about {edits.lineLimit} people per line</b>

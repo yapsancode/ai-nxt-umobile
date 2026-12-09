@@ -56,6 +56,17 @@ impl Sim {
         self.ext.entry_cutoff = at_s;
     }
 
+    /// Close (or reopen) the lines to new joiners. Used by plan runs for a timed cut-off; people
+    /// who would have joined are counted as `balked` ("asked to come back"). Off by default.
+    pub fn set_queue_closed(&mut self, closed: bool) {
+        self.ext.queue_closed = closed;
+    }
+
+    /// Is the line closed to new joiners right now?
+    pub fn queue_closed(&self) -> bool {
+        self.ext.queue_closed
+    }
+
     /// Hours as sim seconds: (open, last entry, close).
     fn hours_t(&self) -> Option<(f64, f64, f64)> {
         let (o, l, c) = self.hours()?.secs()?;
