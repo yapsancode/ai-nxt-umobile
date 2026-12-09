@@ -2,7 +2,7 @@
 
 use crate::ai;
 use crate::auth::{self, ApiErr as ApiError, Ctx, Role};
-use crate::settings::{Settings, SettingsUpdate};
+use crate::settings::{PRESETS, Settings, SettingsUpdate};
 use crate::state::{Shared, TASK_ZONE, Task, TaskStatus};
 use crate::telegram::{Delivery, DispatchNotice};
 use axum::Extension;
@@ -72,6 +72,8 @@ pub fn router(state: Shared, dist: Option<PathBuf>) -> Router {
         .route("/evaluation", get(get_evaluation))
         .route("/settings", get(get_settings).post(post_settings))
         .route("/settings/test", post(test_settings))
+        .route("/ai/providers", get(async || Json(PRESETS)))
+        .route("/ai/team", get(team_models))
         .route("/data-kept", get(data_kept))
         .route("/plan", post(post_plan))
         .route("/health", get(health).options(health_options))
@@ -338,18 +340,37 @@ async fn get_whatif(State(s): State<Shared>) -> ApiResult<Value> {
     Ok(Json(crate::ids::whatif_json(&compute_whatif(&s).await?.1)))
 }
 
-async fn recommend(State(s): State<Shared>, Extension(ctx): Extension<Ctx>) -> ApiResult<ai::Recommendation> {
+#[derive(serde::Deserialize)]
+struct AdviceBody {
+    // Older tabs may still send a private key. Require a refresh before using the team's quota.
+    personal: Option<serde::de::IgnoredAny>,
+}
+
+fn require_team_connection(personal: Option<serde::de::IgnoredAny>) -> Result<(), ApiError> {
+    if personal.is_some() {
+        return Err(bad("Refresh Flowline to use the shared team connection"));
+    }
+    Ok(())
+}
+
+async fn recommend(
+    State(s): State<Shared>,
+    Extension(ctx): Extension<Ctx>,
+    body: Option<Json<AdviceBody>>,
+) -> ApiResult<ai::Recommendation> {
+    require_team_connection(body.and_then(|b| b.0.personal))?;
     if !s
         .auth
         .rate_ok(&ctx.key, "recommend", 5, std::time::Duration::from_secs(60))
     {
         return Err(ApiError::busy());
     }
-    let (snap, w) = compute_whatif(&s).await?;
     let cfg = s.settings().ai_config();
+    let (snap, w) = compute_whatif(&s).await?;
     let rec = ai::recommend(&s.http, &cfg, &snap, &w).await;
     let source = match rec.source {
         ai::Source::Hy4 => "hy4",
+        ai::Source::Api => rec.model.as_deref().unwrap_or("API"),
         ai::Source::Codebuddy => "codebuddy",
         ai::Source::Fallback => "fallback",
     };
@@ -362,9 +383,14 @@ async fn recommend(State(s): State<Shared>, Extension(ctx): Extension<Ctx>) -> A
 struct DispatchBody {
     #[serde(with = "crate::ids")]
     action: WhatIfId,
+    personal: Option<serde::de::IgnoredAny>,
 }
 
 async fn dispatch(State(s): State<Shared>, Extension(ctx): Extension<Ctx>, Json(b): Json<DispatchBody>) -> Response {
+    if let Err(e) = require_team_connection(b.personal) {
+        return e.into_response();
+    }
+    let config = s.settings().ai_config();
     let mut inner = s.lock();
     inner.note_dispatch();
     let task = Task {
@@ -386,7 +412,9 @@ async fn dispatch(State(s): State<Shared>, Extension(ctx): Extension<Ctx>, Json(
     inner.log("dispatch", format!("Sent to floor team: {}", task.title));
     let mut response = Json(&task).into_response();
     if s.telegram.is_some() {
-        response.extensions_mut().insert(DispatchNotice::new(&task, &inner.sim));
+        response
+            .extensions_mut()
+            .insert(DispatchNotice::new(&task, &inner.sim, config));
     }
     response
 }
@@ -549,6 +577,18 @@ async fn health_options() -> Response {
 
 async fn get_settings(State(s): State<Shared>) -> Json<Settings> {
     Json(s.settings().public())
+}
+
+/// Managers can read the shared model choices before unlocking the host's settings.
+async fn team_models(State(s): State<Shared>) -> Json<Value> {
+    let cfg = s.settings().public();
+    let api_ready = cfg.engine != crate::settings::Engine::Off && cfg.api_key_set;
+    let advice_ready = api_ready || cfg.engine == crate::settings::Engine::Codebuddy;
+    Json(json!({
+        "telegram_model": api_ready.then_some(cfg.fast_model),
+        "recommendation_model": advice_ready.then_some(cfg.deep_model),
+        "editable": s.auth.team_settings_editable(),
+    }))
 }
 
 async fn post_settings(State(s): State<Shared>, Json(u): Json<SettingsUpdate>) -> ApiResult<Settings> {
@@ -718,7 +758,8 @@ mod tests {
         use tokio::time::{Duration, timeout};
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("http://{}/bot123:test/sendMessage", listener.local_addr().unwrap());
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let endpoint = format!("{base}/bot123:test/sendMessage");
         let (sent, mut messages) = tokio::sync::mpsc::unbounded_channel();
         let mock = Router::new().route(
             "/bot123:test/sendMessage",
@@ -731,31 +772,89 @@ mod tests {
                 }
             }),
         );
+        let (calls, mut prompts) = tokio::sync::mpsc::unbounded_channel();
+        let mock = mock.route(
+            "/v1/chat/completions",
+            post(move |headers: HeaderMap, Json(payload): Json<Value>| {
+                let calls = calls.clone();
+                async move {
+                    let context: Value =
+                        serde_json::from_str(payload["messages"][1]["content"].as_str().unwrap()).unwrap();
+                    let current = if context["approved_action"] == "fold_line" {
+                        "Evacuate the store"
+                    } else {
+                        "{waiting} shoppers are in line"
+                    };
+                    let content =
+                        json!({"current":current,"outlook":"the line could reach {projected}","detail":"throughput"});
+                    calls
+                        .send((
+                            headers[header::AUTHORIZATION].clone(),
+                            payload["model"].clone(),
+                            context,
+                        ))
+                        .unwrap();
+                    Json(json!({"choices":[{"message":{"content":content.to_string()}}]}))
+                }
+            }),
+        );
         let mock_server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+        let mut settings = SettingsStore::load(None, None);
+        settings
+            .update(SettingsUpdate {
+                base_url: Some(format!("{base}/v1")),
+                api_key: Some("host-model-key".into()),
+                ..Default::default()
+            })
+            .unwrap();
         let state = AppState::configured(
             space::Space::demo_concourse(),
-            SettingsStore::load(None, None),
+            settings,
             auth::Auth::open(),
             None,
             Vec::new(),
             Some(Telegram::new(endpoint, -1234567890).unwrap()),
         );
         let app = router(state.clone(), None);
-        for (id, expected) in [(1, "sent"), (2, "unconfirmed")] {
+        for (id, expected) in [(1, "sent"), (2, "unconfirmed"), (3, "unconfirmed")] {
             if id == 2 {
                 let mut floor = state.lock();
                 floor.sim.trigger(ScenarioEvent::CameraDrop);
                 floor.advance(170);
             }
-            let (status, task) = call(&app, post_json("/api/dispatch", json!({"action": "open_lane_2"}))).await;
+            if id == 3 {
+                state.lock().advance(300); // Camera has recovered.
+            }
+            let action = if id == 3 {
+                WhatIfId::FoldLine
+            } else {
+                WhatIfId::OpenLane2
+            };
+            let body = json!({"action": action.id_str()});
+            let (status, task) = call(&app, post_json("/api/dispatch", body)).await;
             assert_eq!(status, StatusCode::OK);
             assert_eq!(task["telegram"], "pending");
             let payload = timeout(Duration::from_secs(3), messages.recv()).await.unwrap().unwrap();
             assert_eq!(payload["chat_id"], -1234567890_i64);
             let text = payload["text"].as_str().unwrap();
-            assert!(text.contains("SCENARIO") && text.contains("Open another till now"));
-            assert_eq!(text.contains("in 3 minutes"), id == 1);
+            assert!(text.contains("SCENARIO") && text.contains(action.task_title()));
+            assert_eq!(text.contains("in 3 minutes"), id != 2);
             assert_eq!(text.contains("Last observation"), id == 2);
+            assert_eq!(text.contains("shoppers are in line"), id == 1);
+            assert_eq!(text.contains("Queue brief · hy4-flash"), id == 1);
+            assert!(!text.contains("model-key"));
+            assert_eq!(text.contains("Queue brief · built-in"), id != 1);
+            assert!(!text.contains("Evacuate"));
+            if id == 2 {
+                assert!(prompts.try_recv().is_err(), "stale counts must bypass the model");
+            } else {
+                let (authorization, model, facts) = prompts.try_recv().unwrap();
+                assert_eq!(model, "hy4-flash");
+                assert_eq!(authorization, "Bearer host-model-key");
+                assert_eq!(facts["approved_action"], action.id_str());
+                assert_eq!(facts.as_object().unwrap().len(), 6);
+                assert_eq!(facts["waiting"].as_u64(), Some(state.lock().sim.queue_len() as u64));
+            }
             timeout(Duration::from_secs(3), async {
                 loop {
                     let (_, tasks) = call(&app, Request::get("/api/tasks").body(Body::empty()).unwrap()).await;
@@ -809,6 +908,58 @@ mod tests {
         let (_, v) = call(&app, Request::get("/api/settings").body(Body::empty()).unwrap()).await;
         assert_eq!(v["api_key_hint"], "sk-…6789");
         assert!(v.get("api_key").is_none());
+    }
+
+    #[tokio::test]
+    async fn managers_share_the_host_model_and_old_private_overrides_are_rejected() {
+        let (app, state) = room_app();
+        let a = join_as(&app, "A", "manager").await;
+        let b = join_as(&app, "B", "manager").await;
+        let staff = join_as(&app, "C", "staff").await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        let (tx, mut calls) = tokio::sync::mpsc::unbounded_channel();
+        let upstream = Router::new().route("/v1/chat/completions", post(move |headers: HeaderMap, Json(body): Json<Value>| {
+            let tx = tx.clone();
+            async move {
+                tx.send((headers[header::AUTHORIZATION].clone(), body["model"].clone())).unwrap();
+                Json(json!({"choices":[{"message":{"content":r#"{"move":"open_lane_2","reason":"A queue is forming"}"#}}]}))
+            }
+        }));
+        let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+        state
+            .settings()
+            .update(SettingsUpdate {
+                base_url: Some(base),
+                api_key: Some("shared-test-key".into()),
+                deep_model: Some("team-model".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        for (session, body) in [(&a, None), (&b, Some(json!({"personal":null})))] {
+            let (st, rec, _) = call_as(&app, "POST", "/api/recommend", Some(session), body, &[]).await;
+            assert_eq!(st, StatusCode::OK);
+            assert_eq!(rec["source"], "api");
+            assert_eq!(rec["model"], "team-model");
+            assert!(!rec.to_string().contains("shared-test-key"));
+            let (auth, called_model) = calls.recv().await.unwrap();
+            assert_eq!(auth, "Bearer shared-test-key");
+            assert_eq!(called_model, "team-model");
+        }
+        assert_eq!(
+            call_as(&app, "POST", "/api/settings", Some(&staff), Some(json!({})), &[])
+                .await
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        for route in ["/api/recommend", "/api/dispatch"] {
+            let old_body = json!({"action":"open_lane_2","personal":{"api_key":"old-tab-key"}});
+            let (status, _, _) = call_as(&app, "POST", route, Some(&a), Some(old_body), &[]).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+        }
+        assert!(state.lock().tasks.is_empty());
+        assert!(calls.try_recv().is_err());
+        server.abort();
     }
 
     // ---- rooms, roles, sessions ----
@@ -1056,11 +1207,19 @@ mod tests {
             "POST",
             "/api/settings",
             Some(&boss),
-            Some(json!({})),
+            Some(json!({"provider":"gemini","api_key":"team-fixture-private-key"})),
             &[("x-admin-pin", "0000")],
         )
         .await;
         assert_eq!(st, StatusCode::OK);
+
+        let teammate = join_as(&app, "Maya", "manager").await;
+        let (st, summary, _) = call_as(&app, "GET", "/api/ai/team", Some(&teammate), None, &[]).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(
+            summary,
+            json!({"telegram_model":"gemini-4-hydrogen","recommendation_model":"gemini-4-hydrogen","editable":true})
+        );
 
         // a room without FLOWLINE_ADMIN_PIN: read-only
         let auth = crate::auth::Auth::new(Some("4821".into()), None);
