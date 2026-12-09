@@ -3,7 +3,7 @@
 use crate::ai;
 use crate::auth::{self, ApiErr as ApiError, Ctx, Role};
 use crate::settings::{PRESETS, Settings, SettingsUpdate};
-use crate::state::{Shared, TASK_ZONE, Task, TaskStatus};
+use crate::state::{Shared, Task, TaskStatus};
 use crate::telegram::{Delivery, DispatchNotice};
 use axum::Extension;
 use axum::extract::{Path, State};
@@ -397,7 +397,7 @@ async fn dispatch(State(s): State<Shared>, Extension(ctx): Extension<Ctx>, Json(
         id: inner.next_task_id,
         action: b.action,
         title: b.action.task_title().to_string(),
-        zone: TASK_ZONE.to_string(),
+        zone: inner.sim.layout.queue_zone_id.clone(),
         status: TaskStatus::Sent,
         telegram: s.telegram.as_ref().map(|_| Delivery::Pending),
         created: inner.sim.clock(),
@@ -412,9 +412,12 @@ async fn dispatch(State(s): State<Shared>, Extension(ctx): Extension<Ctx>, Json(
     inner.log("dispatch", format!("Sent to floor team: {}", task.title));
     let mut response = Json(&task).into_response();
     if s.telegram.is_some() {
+        let brief = inner
+            .floor_alerts
+            .queue_brief(task.action, inner.sim.t(), std::time::Instant::now());
         response
             .extensions_mut()
-            .insert(DispatchNotice::new(&task, &inner.sim, config));
+            .insert(DispatchNotice::new(&task, &inner.sim, brief, config));
     }
     response
 }
@@ -753,7 +756,158 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn telegram_only_notifies_for_dispatch_and_tracks_bot_confirmation() {
+    async fn automatic_telegram_alerts_follow_the_shared_floor_without_dispatch() {
+        use crate::telegram::Telegram;
+        use std::time::Duration;
+        use tokio::time::timeout;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let endpoint = format!("{base}/sendMessage");
+        let (sent, mut messages) = tokio::sync::mpsc::unbounded_channel();
+        let release = std::sync::Arc::new(tokio::sync::Notify::new());
+        let gate = release.clone();
+        let mock = Router::new().route(
+            "/sendMessage",
+            post(move |Json(payload): Json<Value>| {
+                let gate = gate.clone();
+                let sent = sent.clone();
+                async move {
+                    assert_eq!(payload["chat_id"], -42);
+                    let text = payload["text"].as_str().unwrap().to_owned();
+                    let slow = text.contains("Could someone watch");
+                    sent.send(text).unwrap();
+                    if slow {
+                        gate.notified().await;
+                    }
+                    Json(json!({"ok":true}))
+                }
+            }),
+        );
+        let mock = mock.route(
+            "/v1/chat/completions",
+            post(|Json(request): Json<Value>| async move {
+                assert_eq!(request["model"], "staff-test-model");
+                let facts: Value = serde_json::from_str(request["messages"][1]["content"].as_str().unwrap()).unwrap();
+                let lead = match facts["event"].as_str().unwrap() {
+                    "forecast" => "Could someone watch {area}?",
+                    "check" => "Please check {area} in person.",
+                    "clear" => "People can get through {area} again.",
+                    // An unapproved intervention must fall back to the verified blockage notice.
+                    _ => "Open another till at {area}.",
+                };
+                let message = json!({"message":format!("{lead}\n{{details}}")}).to_string();
+                Json(json!({"choices":[{"message":{"content":message}}]}))
+            }),
+        );
+        let mut team = SettingsStore::load(None, None);
+        team.update(SettingsUpdate {
+            base_url: Some(format!("{base}/v1")),
+            api_key: Some("mock-key".into()),
+            fast_model: Some("staff-test-model".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        let bot = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+        let state = AppState::configured(
+            space::Space::demo_concourse(),
+            team,
+            auth::Auth::open(),
+            None,
+            vec![],
+            Some(Telegram::new(endpoint, -42).unwrap()),
+        );
+        let app = router(state.clone(), None);
+        let settings = json!({"preset":"spot","paused":true,"seed":42});
+        assert_eq!(call(&app, post_json("/api/scenario", settings)).await.0, StatusCode::OK);
+        {
+            let mut floor = state.lock();
+            floor.sim.heat_enabled = false;
+            while !floor.sim.forecast().spill_in_s.is_some_and(|s| s > 0.0 && s < 180.0) {
+                assert!(floor.sim.t() < 180.0);
+                floor.advance(5);
+            }
+        }
+        let run = tokio::spawn(crate::state::run_sim_loop(state.clone()));
+        let limit = Duration::from_secs(5);
+        // The bot receives the forecast without anyone connected to SSE.
+        let first = timeout(limit, messages.recv()).await.unwrap().unwrap();
+        assert!(first.starts_with("SCENARIO · Could someone watch the line at Checkout A?"));
+        assert!(first.contains("could reach the walkway") && first.contains("Wording by staff-test-model"));
+        let mut frames = state.tx.subscribe();
+        let mut wait_for_frame = async |target: f64| {
+            timeout(limit, async {
+                loop {
+                    let json = frames.recv().await.unwrap();
+                    let f: Value = serde_json::from_str(&json).unwrap();
+                    if f["t"].as_f64().unwrap() >= target - 0.001 {
+                        break;
+                    }
+                }
+            })
+            .await
+            .unwrap();
+        };
+        let blocked_at = {
+            let mut floor = state.lock();
+            while floor.sim.alert_level() < proto::AlertLevel::Alert {
+                assert!(floor.sim.t() < 360.0);
+                floor.advance(5);
+            }
+            floor.sim.t()
+        };
+        // The first bot API call is still in flight; the dashboard can already see the blockage.
+        wait_for_frame(blocked_at).await;
+        release.notify_one();
+        let blocked = timeout(limit, messages.recv()).await.unwrap().unwrap();
+        assert!(blocked.contains("The queue is blocking the walkway") && blocked.ends_with("Built-in wording"));
+        assert!(!blocked.contains("Open another till"));
+        assert_eq!(
+            call(&app, post_json("/api/scenario", json!({"event":"camera_drop"})))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        state.lock().advance(170);
+        let check = timeout(limit, messages.recv()).await.unwrap().unwrap();
+        assert!(
+            check.contains("Please check the affected areas in person") && check.contains("last update 17 seconds ago")
+        );
+        assert_eq!(
+            call(&app, post_json("/api/scenario", json!({"preset":"respond"})))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        let clear_at = {
+            let mut floor = state.lock();
+            // Let the camera recover and both routes clear, then observe a continuous clear interval.
+            floor.advance(4000);
+            assert!(floor.sim.passage_grade().los < proto::Los::D && floor.sim.entrance_grade().los < proto::Los::D);
+            floor.sim.t()
+        };
+        wait_for_frame(clear_at).await;
+        for _ in 0..3 {
+            let t = {
+                let mut floor = state.lock();
+                floor.advance(50);
+                floor.sim.t()
+            };
+            wait_for_frame(t).await;
+        }
+        let cleared = timeout(limit, messages.recv()).await.unwrap().unwrap();
+        assert!(
+            cleared.contains("People can get through the walkway and entrance again.")
+                && cleared.contains("walkway and entrance have both been clear")
+        );
+        assert!(messages.try_recv().is_err());
+        assert!(state.lock().tasks.is_empty());
+        run.abort();
+        bot.abort();
+    }
+
+    #[tokio::test]
+    async fn telegram_dispatch_tracks_bot_confirmation_and_ack_done_are_silent() {
         use crate::telegram::Telegram;
         use tokio::time::{Duration, timeout};
 
@@ -831,6 +985,8 @@ mod tests {
                 WhatIfId::OpenLane2
             };
             let body = json!({"action": action.id_str()});
+            // Publish the latest observation as the shared sim loop would before a dispatch.
+            state.lock().receive_frame(true, std::time::Instant::now());
             let (status, task) = call(&app, post_json("/api/dispatch", body)).await;
             assert_eq!(status, StatusCode::OK);
             assert_eq!(task["telegram"], "pending");
@@ -839,7 +995,7 @@ mod tests {
             let text = payload["text"].as_str().unwrap();
             assert!(text.contains("SCENARIO") && text.contains(action.task_title()));
             assert_eq!(text.contains("in 3 minutes"), id != 2);
-            assert_eq!(text.contains("Last observation"), id == 2);
+            assert_eq!(text.contains("Last update was"), id == 2);
             assert_eq!(text.contains("shoppers are in line"), id == 1);
             assert_eq!(text.contains("Queue brief · hy4-flash"), id == 1);
             assert!(!text.contains("model-key"));
