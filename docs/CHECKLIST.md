@@ -64,7 +64,10 @@ Verified W0 myself: fmt + clippy clean, 117 tests pass, seeded eval identical to
 
 - [x] W2 Target ("nobody waits > 3 min, walkway clear") -> cheapest move that meets it, scored by staff-minutes  *(code + tests, checked in the app where it has UI)*
 - [x] W1 Low-cost moves in the engine: bagging helper, line-buster, send to self-checkout + 1 helper, express lane, borrow a shelf-stacker for 10 min (shared line and move line into aisle already exist)  *(code + tests, checked in the app where it has UI)*
-- [ ] W2 Staffing plan per 15 min: open just in time, close as soon as the line drains
+- [x] W2 Staffing plan per 15 min: open just in time, close as soon as the line drains *(9 Dec: Erlang C per 15 min from history, holds through dips <= 30 min, fixed vs adaptive simulated on the same seeded customers; Results card + `GET /api/staffing`; numbers in challenge-coverage.md from real runs)*
+- [x] W2 Quiet-time advice on Live: busy % per checkout, "Quiet: close Checkout N" (Send to Team / Check first in Simulate, verdict "frees a cashier"); refuses when only one is open *(9 Dec, browser-checked at 1180x820)*
+- [x] Engine fix: a wedged customer could freeze a checkout at busy 100% on long runs; watchdog + regression test, eval byte-identical *(9 Dec)*
+- [ ] Video → sim: stage 1 done (Auckland checkout clip, 39 tracks, boxes only); stage 2 `clip_to_sim.py` (metres + measured settings) and track replay still to build
 - [x] W2 Cost vs benefit table (staff-min vs wait vs walk-aways vs walkway blocked), cheapest that meets the target highlighted  *(code + tests, checked in the app where it has UI)*
 
 ## 4. Space utilisation
