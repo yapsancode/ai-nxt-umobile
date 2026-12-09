@@ -188,12 +188,25 @@ pub fn advise(live: &Sim, minutes: f64) -> Result<Advice, String> {
                 .then(a.staff_after.cmp(&b.staff_after))
                 .then(a.changes.cmp(&b.changes))
         });
-    let plan = best.and_then(|(c, s)| {
-        let clearer = baseline.blocked_min - s.blocked_min >= 0.05;
-        let saves_staff = c.staff_after < staff_before;
-        if !(clearer || saves_staff) {
+    let best = best.filter(|(c, s)| baseline.blocked_min - s.blocked_min >= 0.05 || c.staff_after < staff_before);
+    // A floor too full to clear in this time: no plan clears the walkway sooner, so take the one that
+    // shortens the wait most (if it shortens it by a quarter of a minute or more).
+    let best = best.or_else(|| {
+        if baseline.blocked_min < 0.05 {
             return None;
         }
+        cands
+            .iter()
+            .zip(&results)
+            .filter(|(_, s)| eligible(s) && baseline.avg_wait_s - s.avg_wait_s >= 15.0)
+            .min_by(|(a, sa), (b, sb)| {
+                sa.avg_wait_s
+                    .total_cmp(&sb.avg_wait_s)
+                    .then(a.staff_after.cmp(&b.staff_after))
+                    .then(a.changes.cmp(&b.changes))
+            })
+    });
+    let plan = best.map(|(c, s)| {
         let mut open_count = staff_before;
         let mut lanes = vec![];
         let mut checkouts = vec![];
@@ -214,7 +227,7 @@ pub fn advise(live: &Sim, minutes: f64) -> Result<Advice, String> {
                 at_s: Some(0.0),
             });
         }
-        Some(AdvisedPlan {
+        AdvisedPlan {
             lanes,
             line_from: line_now,
             line: c.line,
@@ -222,7 +235,7 @@ pub fn advise(live: &Sim, minutes: f64) -> Result<Advice, String> {
             summary: s.clone(),
             staff_after: c.staff_after,
             checkouts,
-        })
+        }
     });
     Ok(Advice {
         minutes,
@@ -307,6 +320,31 @@ mod tests {
         // same floor, same answer
         let b = advise(&live, 15.0).unwrap();
         assert_eq!(b.plan.unwrap().summary.blocked_min, p.summary.blocked_min);
+    }
+
+    /// A floor left to fill for a long time: nothing clears the walkway within 15 minutes. The advice
+    /// is then either "nothing", or a plan that shortens the wait without blocking the walkway more.
+    #[test]
+    fn an_overfull_floor_gets_a_wait_shortening_plan_or_nothing() {
+        let mut s = busy_floor();
+        for _ in 0..(1500.0 / DT) as usize {
+            s.step(DT);
+        }
+        let a = advise(&s, 15.0).unwrap();
+        if let Some(p) = &a.plan {
+            assert!(p.summary.blocked_min <= a.baseline.blocked_min + 1e-9);
+            let clearer = a.baseline.blocked_min - p.summary.blocked_min >= 0.05;
+            let shorter = a.baseline.avg_wait_s - p.summary.avg_wait_s >= 15.0;
+            assert!(
+                clearer || shorter,
+                "a plan must clear the walkway sooner or shorten the wait"
+            );
+            assert!(p.summary.gave_up <= a.baseline.gave_up);
+        }
+        // deterministic: the same floor gives the same advice
+        let b = advise(&s, 15.0).unwrap();
+        assert_eq!(a.plan.is_some(), b.plan.is_some());
+        assert_eq!(a.baseline.avg_wait_s, b.baseline.avg_wait_s);
     }
 
     #[test]

@@ -154,7 +154,7 @@ pub fn build(a: &Advice, seed: u64) -> Advised {
             )
         } else {
             format!(
-                "None of the {} options tried clears the walkway better than leaving things as they are.",
+                "The line is too long for one change to fix in this time: none of the {} options tried clears the walkway sooner or shortens the wait by much.",
                 a.tried
             )
         });
@@ -290,6 +290,11 @@ pub fn template(r: &Value) -> String {
     } else if wa < 1.0 {
         Some(format!(
             "the walkway would stay clear instead of being blocked for about {}",
+            s(&w["walkway_before"])
+        ))
+    } else if s(&w["walkway_after"]) == s(&w["walkway_before"]) {
+        Some(format!(
+            "the walkway would still be blocked for about {}",
             s(&w["walkway_before"])
         ))
     } else {
