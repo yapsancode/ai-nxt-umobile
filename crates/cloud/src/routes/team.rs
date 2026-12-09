@@ -51,12 +51,34 @@ pub(super) async fn dispatch(
             }
         }
     };
+    // closing: name the checkout the quiet-time advice picked, and put the pin on it
+    let closing = (b.action == WhatIfId::CloseLane)
+        .then(|| inner.sim.quietest_open())
+        .flatten()
+        .map(|i| (inner.sim.layout.lane_label(i), inner.sim.layout.lanes[i]));
+    if b.action == WhatIfId::CloseLane && closing.is_none() {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "Only one checkout is open (or the others just opened), so there is none to close.".into(),
+        ));
+    }
     inner.note_dispatch();
-    let pin = pin_for(&inner.sim.space, b.action);
+    let pin = match &closing {
+        Some((label, pos)) => crate::team::Place {
+            label: label.clone(),
+            x: (pos[0] * 10.0).round() / 10.0,
+            y: (pos[1] * 10.0).round() / 10.0,
+        },
+        None => pin_for(&inner.sim.space, b.action),
+    };
+    let title = match &closing {
+        Some((label, _)) => format!("Close {label} after the last customer, then restock or help on the floor"),
+        None => b.action.task_title().to_string(),
+    };
     let task = Task {
         id: inner.next_task_id,
         action: b.action,
-        title: b.action.task_title().to_string(),
+        title,
         zone: TASK_ZONE.to_string(),
         status: TaskStatus::Sent,
         state: TaskState::Sent,

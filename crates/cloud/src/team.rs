@@ -302,7 +302,8 @@ pub fn pin_for(space: &Space, action: proto::WhatIfId) -> Place {
         })
     };
     let found = match action {
-        OpenLane2 => at_checkout(1),
+        // the dispatch replaces this with the checkout the quiet-time advice names
+        OpenLane2 | CloseLane => at_checkout(1),
         FoldLine | SingleLine | DoNothing => at_checkout(0),
         Reroute => walkway().or_else(|| at_checkout(0)),
     };

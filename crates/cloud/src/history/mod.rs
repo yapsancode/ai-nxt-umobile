@@ -6,7 +6,7 @@
 //! Reads are plain files, so the store needs no lock and survives a restart.
 
 mod recorder;
-mod synth;
+pub(crate) mod synth;
 
 pub use recorder::Recorder;
 pub use synth::run_cli;

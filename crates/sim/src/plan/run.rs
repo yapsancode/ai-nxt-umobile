@@ -83,6 +83,8 @@ pub(super) fn simulate_with(
     let ab0 = s.abandoned();
     s.blocked_s = 0.0;
     s.peak_queue = s.queue_len() as u32;
+    // busy % per checkout counts this run only, not the live floor before the copy
+    s.reset_busy_totals();
     let horizon = spec.minutes * 60.0;
     let step = DT * 2.0;
     let mut t = 0.0;

@@ -107,6 +107,7 @@ export const ACTION_LABEL: Record<string, string> = {
   fold_line: 'Fold the line inside the barriers',
   reroute: 'Send the line into the shop aisle',
   single_line: 'One shared line for all checkouts',
+  close_checkout: 'Close the quiet checkout',
 }
 
 /** Short owner labels for buttons. */
@@ -116,6 +117,7 @@ export const SHORT_LABEL: Record<string, string> = {
   fold_line: 'Fold the line',
   reroute: 'Line into aisle',
   single_line: 'One shared line',
+  close_checkout: 'Close a checkout',
 }
 
 export const ACTION_DONE: Record<string, string> = {
@@ -124,6 +126,7 @@ export const ACTION_DONE: Record<string, string> = {
   fold_line: 'Line folded inside the barriers',
   reroute: 'Line sent into the shop aisle',
   single_line: 'One shared line started',
+  close_checkout: 'Quiet checkout closed; cashier freed',
 }
 
 /** Owner words for server text: lane -> checkout, passage -> walkway, queue -> line (and an older server's "till" -> checkout). */

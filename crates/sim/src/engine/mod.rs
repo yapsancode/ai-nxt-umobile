@@ -29,6 +29,7 @@ mod query;
 mod service;
 mod snapshot;
 mod space_use;
+mod staffing;
 mod stats;
 mod types;
 
@@ -47,6 +48,7 @@ pub use behaviour::{Behaviour, BehaviourPreset, BehaviourPresetInfo, behaviour_p
 pub use hours::Cutoff;
 pub use moves::{LowCostMove, MoveInfo, MoveOutcome, action_staff_cost_min, move_catalog};
 pub use space_use::{SpaceUse, WalkGrid, ZoneUse};
+pub use staffing::{BUSY_TAU_S, CheckoutBusy, QUIET_MAX_LOAD, StaffingAdvice};
 pub use stats::{LaneServed, RunExtras, RunStats};
 pub use types::*;
 
@@ -190,6 +192,8 @@ pub struct Sim {
     checks: Vec<(f64, String, Los, Los)>,
     /// Counters and state of the optional features (behaviour, hours, moves, space use).
     ext: Ext,
+    /// How busy each checkout is, and the quiet-time advice (watch only).
+    staff: staffing::StaffWatch,
 }
 
 fn dist(a: Pt, b: Pt) -> f64 {
@@ -286,6 +290,7 @@ impl Sim {
         let ext = Ext::new(&layout, &space);
         let mut sim = Sim {
             ext,
+            staff: Default::default(),
             rng: Rng::new(controls.seed),
             win_ema: vec![0.0; win_x.len()],
             win_x,
@@ -388,10 +393,12 @@ impl Sim {
         self.move_agents(dt);
         self.measure(dt);
         self.sample_space_use();
+        self.staffing_tick(dt);
         if self.t - self.last_eval >= 0.5 {
             self.last_eval = self.t;
             self.update_forecast();
             self.update_alert();
+            self.update_staffing();
             self.run_checks();
         }
         if self.t - self.last_trend >= 10.0 {

@@ -138,6 +138,7 @@ pub fn whatif(base: &Sim, horizon: f64, seeds: &[u64]) -> WhatIf {
                     WhatIfId::SingleLine => "; one shared line, the next free checkout calls the head",
                     WhatIfId::FoldLine => "; wait unchanged, line held inside the barriers",
                     WhatIfId::Reroute => "; line moves into the shop aisle, slows browsing",
+                    WhatIfId::CloseLane => "; one cashier freed for other work",
                 };
                 let entr = if e >= Los::C {
                     format!("; entrance reaches LOS {}", e.letter())

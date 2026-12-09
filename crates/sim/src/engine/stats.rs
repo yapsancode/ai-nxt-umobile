@@ -99,6 +99,9 @@ pub struct RunExtras {
     pub staff_cost_min: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub space_use: Option<SpaceUse>,
+    /// How busy each checkout that was open during the run was (resource utilisation).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub checkout_busy: Vec<super::CheckoutBusy>,
 }
 
 impl Sim {
@@ -141,6 +144,7 @@ impl Sim {
             overtime_s: (s.overtime_s * 10.0).round() / 10.0,
             staff_cost_min: (s.staff_cost_min * 10.0).round() / 10.0,
             space_use: if with_space_use { self.space_use() } else { None },
+            checkout_busy: self.checkout_busy(),
         }
     }
 

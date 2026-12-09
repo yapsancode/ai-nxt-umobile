@@ -141,6 +141,8 @@ export interface PlanSummary {
   /** Staff-minutes of the low-cost moves in this run. */
   staff_cost_min?: number
   space_use?: unknown
+  /** How busy each checkout that was open in this run was (resource utilisation). */
+  checkout_busy?: { id: string; label: string; open_min: number; busy_pct: number }[]
 }
 
 export interface PlanRun {

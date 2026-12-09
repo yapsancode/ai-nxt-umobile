@@ -239,6 +239,11 @@ export function Now() {
   else if (f.spill_in_s !== null) fc = f.spill_in_s < 5 ? 'Line is reaching the walkway now' : `Line reaches walkway in ~${mmss(f.spill_in_s)}`
   else fc = 'Steady: checkouts keep up'
 
+  // resource use: how busy each open staffed checkout is (an older server sends no busy_pct)
+  const staffedOpen = frame.lanes.filter((l) => l.kind === 'staffed' && l.serving && l.busy_pct !== undefined)
+  const busyText = staffedOpen.length > 0 ? staffedOpen.map((l) => `${Math.round(l.busy_pct ?? 0)}%`).join(' / ') : null
+  const quiet = !needsAction ? (frame.staffing ?? null) : null
+
   const active = (id: string) => frame.tasks.some((t) => t.action === id && (t.status === 'sent' || t.status === 'acknowledged'))
   const tasks = [...frame.tasks].sort((x, y) => y.id - x.id)
   const nowS = secs(frame.clock)
@@ -283,6 +288,7 @@ export function Now() {
           <h4>Zones</h4>
           <ZoneRow icon="till" name={`Line · ${checkouts}`} chip={lineLevel} extra={<Spark trend={frame.trend} />}>
             {q.length} waiting · ~{mmss(q.est_wait_s)}
+            {busyText && <span className="muted" title="How busy each open staffed checkout was over the last 5 minutes"> · busy {busyText}</span>}
           </ZoneRow>
           <ZoneRow icon="arrows" name="Walkway" chip={pl}>
             {frame.passage.density.toFixed(2)} p/m² · {standing} standing
@@ -300,7 +306,25 @@ export function Now() {
 
         <section className="sec rec">
           <h4>Recommended</h4>
-          {!needsAction && <div className="muted noact"><Icon name="check" size={14} /> No action needed</div>}
+          {!needsAction && !quiet && <div className="muted noact"><Icon name="check" size={14} /> No action needed</div>}
+          {quiet && (
+            <>
+              <div className="rec-title">Quiet: close {quiet.label}</div>
+              <div className="muted small">
+                {quiet.label} busy {Math.round(quiet.busy_pct)}% · {Math.round(quiet.customers_per_min)}/min arriving, the rest serve {Math.round(quiet.capacity_after_per_min)}/min. Free the cashier to restock or help on the floor.
+              </div>
+              <div className="rec-btns">
+                <button type="button" className="btn primary" disabled={busy !== null || active('close_checkout')} onClick={() => dispatch('close_checkout')}>
+                  <Icon name="send" size={16} />
+                  {active('close_checkout') ? 'Sent' : busy === 'close_checkout' ? 'Sending…' : 'Send'}
+                </button>
+                <a className="btn" href={`#/simulate?close=${encodeURIComponent(quiet.lane_id)}`} title="Before: keep it open · After: close it, on the same customers">
+                  Check first
+                </a>
+              </div>
+              <SendTo value={assignee} onChange={setAssignee} />
+            </>
+          )}
           {needsAction && !best && !wErr && <div className="muted">Working out the best move…</div>}
           {needsAction && best && (
             <>

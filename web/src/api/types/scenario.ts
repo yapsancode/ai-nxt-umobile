@@ -54,4 +54,5 @@ export interface LinePreview {
 export type Preset = 'observe' | 'spot' | 'respond'
 export type ScenarioEvent = 'rush' | 'stationary_group' | 'camera_drop' | 'staff_break'
 
-export type WhatIfId = 'do_nothing' | 'open_lane_2' | 'fold_line' | 'reroute' | 'single_line'
+/** close_checkout: quiet time, close the least busy open checkout (from the quiet-time advice; never a what-if option). */
+export type WhatIfId = 'do_nothing' | 'open_lane_2' | 'fold_line' | 'reroute' | 'single_line' | 'close_checkout'

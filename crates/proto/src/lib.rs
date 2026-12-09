@@ -133,6 +133,10 @@ pub enum WhatIfId {
     Reroute,
     /// Sites with 3+ checkouts: one shared snake line feeding every open checkout.
     SingleLine,
+    /// Quiet time: close the least-busy open checkout and free its cashier for other work. Never
+    /// part of the what-if forks (`ALL`); it comes from the quiet-time advice and the Team.
+    #[serde(rename = "close_checkout")]
+    CloseLane,
 }
 
 impl WhatIfId {
@@ -144,12 +148,13 @@ impl WhatIfId {
         WhatIfId::Reroute,
     ];
     /// Every id that can appear on the wire (for parsing).
-    pub const EVERY: [WhatIfId; 5] = [
+    pub const EVERY: [WhatIfId; 6] = [
         WhatIfId::DoNothing,
         WhatIfId::OpenLane2,
         WhatIfId::FoldLine,
         WhatIfId::Reroute,
         WhatIfId::SingleLine,
+        WhatIfId::CloseLane,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -158,6 +163,7 @@ impl WhatIfId {
             WhatIfId::FoldLine => "Fold the line",
             WhatIfId::Reroute => "Redirect queue into store",
             WhatIfId::SingleLine => "One shared line",
+            WhatIfId::CloseLane => "Close the quietest checkout",
         }
     }
     pub fn task_title(self) -> &'static str {
@@ -167,6 +173,9 @@ impl WhatIfId {
             WhatIfId::FoldLine => "Fold the queue into the barriers",
             WhatIfId::Reroute => "Guide the queue back into the store",
             WhatIfId::SingleLine => "Switch to one shared line for all checkouts",
+            WhatIfId::CloseLane => {
+                "Close the quiet checkout after the last customer, then restock or help on the floor"
+            }
         }
     }
     pub fn id_str(self) -> &'static str {
@@ -176,6 +185,7 @@ impl WhatIfId {
             WhatIfId::FoldLine => "fold_line",
             WhatIfId::Reroute => "reroute",
             WhatIfId::SingleLine => "single_line",
+            WhatIfId::CloseLane => "close_checkout",
         }
     }
 }

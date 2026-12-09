@@ -30,6 +30,7 @@ import type {
   AskAnswer,
   HistoryDay,
   HistoryProfile,
+  StaffingPlan,
 } from './types'
 import { loadEngine, type LocalEngine } from '../engine/local'
 
@@ -218,6 +219,9 @@ export const api = {
       r === null ? null : Array.isArray(r) ? r : (r.days ?? []),
     ),
   historyProfile: (q: { site?: string; weekday?: string }) => optional(() => http<HistoryProfile>(`/api/history/profile?${new URLSearchParams(q as Record<string, string>).toString()}`)),
+  /** Staffing plan per 15 min for a typical day of the active floor (fixed vs adaptive, simulated). */
+  staffing: (weekday: string, targetWaitS = 60) =>
+    local ? needsServer('Staffing plan') : http<StaffingPlan>(`/api/staffing?${new URLSearchParams({ weekday, target_wait_s: String(targetWaitS) }).toString()}`),
   /** Does this server have the endpoint? (a GET that answers 404 means no; 405/400/200 mean yes) */
   has: async (path: string): Promise<boolean> => {
     if (local) return false

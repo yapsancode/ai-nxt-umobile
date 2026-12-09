@@ -10,6 +10,7 @@ mod plan;
 mod roster;
 mod settings;
 mod sites;
+mod staffing;
 mod team;
 #[cfg(test)]
 mod testkit;
@@ -49,6 +50,7 @@ pub fn router(state: Shared, dist: Option<PathBuf>) -> Router {
         .route("/join-qr", get(roster::join_qr))
         .route("/ask", post(ask::post_ask))
         .route("/history/profile", get(history::get_profile))
+        .route("/staffing", get(staffing::get_staffing))
         .route("/tasks/{id}/ack", post(team::ack))
         .route("/tasks/{id}/done", post(team::done))
         .route("/tasks/{id}/decline", post(team::decline))

@@ -40,6 +40,14 @@ const ROWS: { label: string; f: (s: PlanSummary) => string }[] = [
   { label: 'Longest line (people)', f: (s) => String(s.peak_queue) },
   { label: 'Gave up (people)', f: (s) => String(s.gave_up) },
   { label: 'Extra staff (min)', f: (s) => num(s.extra_staff_min) },
+  {
+    // resource use: share of their open time the staffed checkouts spent serving
+    label: 'Checkouts busy',
+    f: (s) => {
+      const b = (s.checkout_busy ?? []).filter((c) => !c.label.startsWith('Self'))
+      return b.length === 0 ? '—' : b.map((c) => `${Math.round(c.busy_pct)}%`).join(' / ')
+    },
+  },
 ]
 
 export function Simulate() {
@@ -108,6 +116,17 @@ export function Simulate() {
   }, [res, resFrom, from, snap])
   const startRef = useRef<PanelStart | null>(null)
   startRef.current = start
+
+  // "Check first" from the quiet-time advice on Live (#/simulate?close=<id>): Before keeps that
+  // checkout open, After closes it right away, on the same customers.
+  const closeAsked = useRef<string | null>(new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('close'))
+  useEffect(() => {
+    const id = closeAsked.current
+    if (!id || !start || from !== 'live') return
+    closeAsked.current = null
+    setEdits((e) => editCheckout(e, start, id, { open: false, at_s: 0 }))
+    window.history.replaceState(null, '', '#/simulate')
+  }, [start, from])
 
   // re-run about 400 ms after any change; answers that arrive late are ignored
   useEffect(() => {

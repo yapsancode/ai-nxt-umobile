@@ -1,6 +1,8 @@
 # Flowline: build plan (7 Dec 2026)
 
-**One line:** queue spillover management for shared spaces. Flowline spots when a checkout queue starts blocking the through-passage, forecasts it before it happens, tests responses, and gets staff acting in time; then checks the passage *and* the entrance actually cleared.
+**One line:** resource utilisation for shared spaces. Flowline reads how people move and matches checkouts and staff to demand: it opens capacity when a queue is about to block the through-passage, closes it and frees the cashier when the floor goes quiet, simulates each move before anyone acts, sends it to a named person, and checks the passage *and* the entrance afterwards. HY4 recommends; the supervisor decides.
+
+*(Reframed 9 Dec from "queue spillover management": the same engine, now adapting both ways. The brief's queue → passage → second-checkout walkthrough stays the demo spine.)*
 
 **Any space, set up by its owner.** Flowline is not tied to one shop. The owner or operator brings their own floor plan or event space, and everything (zones, grid, rules, simulator, 3D twin) is generated from it:
 

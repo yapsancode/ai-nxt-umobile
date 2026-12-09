@@ -21,7 +21,7 @@ pub fn serialize<S: Serializer>(id: &WhatIfId, s: S) -> Result<S::Ok, S::Error> 
 pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<WhatIfId, D::Error> {
     let s = String::deserialize(d)?;
     parse(&s).ok_or_else(|| {
-        serde::de::Error::custom("unknown action (do_nothing|open_lane_2|fold_line|reroute|single_line)")
+        serde::de::Error::custom("unknown action (do_nothing|open_lane_2|fold_line|reroute|single_line|close_checkout)")
     })
 }
 

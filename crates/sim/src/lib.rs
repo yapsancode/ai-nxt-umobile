@@ -22,6 +22,7 @@ pub mod plan;
 pub mod qtheory;
 pub mod rng;
 pub mod score;
+pub mod staffing_day;
 pub mod whatif;
 
 pub use engine::{

@@ -73,3 +73,13 @@ input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border-radius
 .acc-grid > div { display: flex; flex-direction: column; gap: 2px; padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); }
 .acc-grid b { font: 600 20px var(--sans); font-variant-numeric: tabular-nums; }
 .acc-grid span { font-size: 11px; color: var(--sub); line-height: 1.3; }
+/* Staffing plan (Results): checkouts open per 15 min, fixed vs adaptive */
+.staffing .fr { margin: 8px 0; align-items: center; }
+.staffing .headline { margin: 6px 0 4px; }
+.staff-chart { width: 100%; height: auto; max-height: 170px; display: block; margin: 4px 0; }
+.staff-chart .grid { stroke: var(--line); stroke-width: 1; }
+.staff-chart .axis { fill: var(--sub); font: 10px var(--mono); }
+.staff-chart .bar { fill: var(--blue-tint); stroke: var(--link-a55); stroke-width: 0.5; }
+.staff-chart .rate { stroke: var(--link); stroke-width: 1.5; }
+.staffing .tbl.compact td, .staffing .tbl.compact th { padding: 4px 8px; }
+.staffing .changes { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 2px; }

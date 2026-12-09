@@ -27,6 +27,19 @@ impl Sim {
             WhatIfId::FoldLine => c.barrier = Barrier::Folded,
             WhatIfId::Reroute => c.reroute = true,
             WhatIfId::SingleLine => c.single_line = self.layout.single_line,
+            WhatIfId::CloseLane => {
+                // the least busy open checkout; never the last one open
+                let i = self.quietest_open().or_else(|| {
+                    let open: Vec<usize> = (0..self.layout.n_staffed).filter(|&i| self.tills[i].wanted).collect();
+                    (open.len() >= 2).then(|| open[open.len() - 1])
+                })?;
+                let n = self.layout.n_staffed;
+                if c.staffed_open.len() != n {
+                    c.staffed_open = Sim::with_open_count(vec![true; n], c.tills);
+                }
+                c.staffed_open[i] = false;
+                Sim::normalise_open(&mut c);
+            }
         }
         Some(c)
     }

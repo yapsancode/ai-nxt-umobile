@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import type { EvalPolicy, Evaluation as Ev } from '../api/types'
 import { useTheme, type Palette } from '../theme'
+import { StaffingCard } from '../components/StaffingCard'
 
 type Key = 'blocked_s' | 'obstruction_to_alert_s' | 'missed_alerts' | 'false_alerts' | 'avg_wait_s' | 'abandoned' | 'staff_min'
 const METRICS: { k: Key; t: string; tech: string; u: string }[] = [
@@ -125,6 +126,8 @@ export function Evaluation() {
               })}
             </div>
           </div>
+
+          <StaffingCard />
 
           <div className="card">
             <div className="kicker">How fast the supervisor decided</div>

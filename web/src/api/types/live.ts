@@ -76,6 +76,19 @@ export interface Health {
   devices: number
 }
 
+/** The quiet-time advice: the floor has been calm for 2+ min and one open checkout can close. */
+export interface StaffingAdvice {
+  kind: 'close'
+  lane_id: string
+  label: string
+  busy_pct: number
+  customers_per_min: number
+  capacity_after_per_min: number
+  since: string
+  title: string
+  reason: string
+}
+
 export interface Frame {
   t: number // sim seconds since start
   clock: string // "12:06:14"
@@ -86,7 +99,10 @@ export interface Frame {
   site_id: string // which built-in site is running
   lanes_open: number
   /** One entry per checkout (staffed or self-checkout); the count is not always 2. */
-  lanes: { id: string; label: string; kind: CheckoutKind; open: boolean; queue: number; serving: boolean; busy: boolean; service_s: number }[]
+  /** busy_pct: how busy over about the last 5 min it was open, 0-100 (missing on an older server). */
+  lanes: { id: string; label: string; kind: CheckoutKind; open: boolean; queue: number; serving: boolean; busy: boolean; service_s: number; busy_pct?: number }[]
+  /** Quiet time: a checkout that could close. Absent when there is none (and on an older server). */
+  staffing?: StaffingAdvice
   barrier: 'straight' | 'folded'
   reroute: boolean
   records: ZoneRecord[]

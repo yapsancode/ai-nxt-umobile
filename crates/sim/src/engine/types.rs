@@ -174,6 +174,9 @@ pub struct LaneInfo {
     pub queue: u32,
     /// Average seconds per customer here.
     pub service_s: f64,
+    /// How busy it was over about the last 5 minutes it was open, 0-100 (0 when closed).
+    #[serde(default)]
+    pub busy_pct: f64,
 }
 
 /// One checkout as the owner controls it (contract `CheckoutState`).
@@ -239,4 +242,7 @@ pub struct Snapshot {
     pub queue: QueueInfo,
     pub trend: Vec<TrendPoint>,
     pub heat: Heat,
+    /// Quiet time: a checkout that could close (absent when there is none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staffing: Option<super::StaffingAdvice>,
 }

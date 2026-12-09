@@ -36,6 +36,11 @@ impl Sim {
                 busy: t.busy.is_some(),
                 queue: self.lines[t.line].len() as u32,
                 service_s: (self.till_service_s(i) * 10.0).round() / 10.0,
+                busy_pct: if self.till_serving(t) {
+                    self.busy_pct(i).round()
+                } else {
+                    0.0
+                },
             })
             .collect();
         Snapshot {
@@ -64,6 +69,7 @@ impl Sim {
                 rows: self.heat_rows,
                 values: self.heat.iter().map(|v| (v * 100.0).round() / 100.0).collect(),
             },
+            staffing: self.staffing_advice().cloned(),
         }
     }
 

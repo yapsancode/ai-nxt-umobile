@@ -4,7 +4,7 @@ Instructions for coding agents (Codex, CodeBuddy, Claude Code, Hermes) working i
 
 ## What this is
 
-**Flowline**: queue spillover management for shared spaces. AI NXT 2026 hackathon, Challenge 01 "Intelligent Visitor Flow and Space Utilisation" (https://krackeddevs.com/ainxt/challenges/visitor-flow). Submission: **Thu 10 Dec 2026, 12:00**.
+**Flowline**: resource utilisation for shared spaces (checkouts and staff matched to demand, both ways; reframed 9 Dec from "queue spillover management"). AI NXT 2026 hackathon, Challenge 01 "Intelligent Visitor Flow and Space Utilisation" (https://krackeddevs.com/ainxt/challenges/visitor-flow). Submission: **Thu 10 Dec 2026, 12:00**.
 
 It spots when a service queue starts blocking a through-passage, forecasts it before it happens, simulates responses (open lane 2, split line, reroute), recommends one with Tencent HY4, dispatches it to floor staff, and verifies the passage and entrance cleared. Users: a property operations supervisor (decides) and the floor team (acts). Any space: the owner sets up their own floor plan or event space.
 
