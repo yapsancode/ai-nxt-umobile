@@ -1,7 +1,7 @@
-// Ask HY4 (spec w1 B3): a question in plain words -> grounded answer from seeded simulation runs.
+// Ask AI (spec w1 B3): a question in plain words -> grounded answer from seeded simulation runs.
 
 export interface AskIntent {
-  kind?: 'expected_crowd' | 'staffing' | 'closing' | 'kiosks' | 'layout' | 'other' | string
+  kind?: 'expected_crowd' | 'staffing' | 'closing' | 'kiosks' | 'layout' | 'advise' | 'other' | string
   expected_people?: number | null
   date?: string | null
   weekday?: string | null
@@ -25,4 +25,35 @@ export interface AskAnswer {
   result?: Record<string, unknown>
   answer: string
   source?: 'hy4' | 'template' | string
+  /** A control plan for the live floor (advise questions), when the simulator found a better way than doing nothing. */
+  proposal?: AskProposal | null
+}
+
+/** One setting of a control plan, as `from` -> `to`. */
+export interface AskChange {
+  control: 'lanes' | 'line' | 'line_limit'
+  label: string
+  from: string
+  to: string
+  /** lanes: the lane id to open or close */
+  lane?: string
+  /** lanes: 'open' | 'closed'; line: 'normal' | 'folded' | 'into_aisle' | 'shared'; line_limit: people */
+  value: 'open' | 'closed' | 'normal' | 'folded' | 'into_aisle' | 'shared' | number
+}
+
+export interface AskMetrics {
+  blocked_s: number
+  avg_wait_s: number
+  peak_queue: number
+  /** staffed lanes open */
+  staff: number
+}
+
+/** What the Ask box offers on an `advise` question: nothing is applied by asking. All numbers come from the simulator. */
+export interface AskProposal {
+  changes: AskChange[]
+  before: AskMetrics
+  after: AskMetrics
+  minutes: number
+  seed: number
 }

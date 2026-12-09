@@ -29,6 +29,8 @@ export interface PlanRequest {
   action_at_s?: number
   /** from 'live': take a new frozen copy of the live floor (otherwise reuse the last copy) */
   recopy?: boolean
+  /** One-off look at the live floor that leaves this person's frozen copy alone (the Live graph). */
+  peek?: boolean
 
   // ---- Control panel mode. When `checkouts` or `line` is present the request is in panel mode:
   // ---- `situation`, `crowd_pct`, `lanes` and `action` are ignored, and two futures run with the

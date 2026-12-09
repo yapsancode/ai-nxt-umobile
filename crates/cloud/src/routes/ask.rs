@@ -37,6 +37,9 @@ pub(super) async fn post_ask(
     };
     let space = s.space();
     let store = s.history_store();
+    // "what should I do now?" runs on this person's own frozen copy of the live floor, freshly
+    // taken: Simulate then opens on that same copy, so the numbers on screen match the answer
+    let live = Some(s.snapshot_for(&ctx.key, true));
     let r = crate::ask::ask(
         model,
         AskInput {
@@ -44,6 +47,7 @@ pub(super) async fn post_ask(
             space: &space,
             store: store.as_ref(),
             today: &crate::history::today(),
+            live: live.as_ref(),
         },
     )
     .await
@@ -171,6 +175,39 @@ mod tests {
             "About 240 people are expected. The figures come from simulation."
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn advise_proposes_a_control_plan_for_the_live_floor_and_changes_nothing() {
+        let (app, state) = app();
+        engine_off(&state);
+        {
+            let mut inner = state.lock();
+            inner.sim.apply_preset(sim::Preset::Spot);
+            inner.advance(1500); // 150 s of simulated time
+        }
+        let before = state.lock().sim.snapshot().queue.length;
+        let q = json!({"question": "How do we reduce the crowd?"});
+        let (st, v) = call(&app, post_json("/api/ask", q.clone())).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["intent"]["kind"], "advise");
+        assert_eq!(v["source"], "template");
+        let p = &v["proposal"];
+        assert!(
+            p["after"]["blocked_s"].as_f64() < p["before"]["blocked_s"].as_f64(),
+            "{v}"
+        );
+        assert_eq!(p["minutes"], 15.0);
+        assert!(
+            p["changes"].as_array().unwrap().iter().any(|c| c["control"] == "lanes"),
+            "{v}"
+        );
+        // asking changes nothing on the live floor, and the same floor gives the same plan
+        assert_eq!(state.lock().sim.snapshot().queue.length, before);
+        assert_eq!(state.lock().sim.lanes_open(), 1);
+        let (_, w) = call(&app, post_json("/api/ask", q)).await;
+        assert_eq!(v["proposal"], w["proposal"]);
+        assert_eq!(v["answer"], w["answer"]);
     }
 
     #[tokio::test]

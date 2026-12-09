@@ -9,6 +9,7 @@ import { AskBox } from '../components/AskBox'
 import { CompareFixes } from '../components/CompareFixes'
 import { VideoStart } from '../components/VideoStart'
 import { ASK_EVENT, takeAskLoad, type AskLoad } from '../components/askInputs'
+import type { AskProposal } from '../api/types'
 import { SendTo, type Assignee } from '../components/team/SendTo'
 import { markersFromEdits } from '../components/chart/markers'
 import {
@@ -54,6 +55,20 @@ const ROWS: { label: string; f: (s: PlanSummary) => string }[] = [
   },
 ]
 
+/** `40 s` / `4 min`, as the server words a walkway time. */
+const blockedWords = (m: number) => (m < 0.05 ? '0 s' : m < 1 ? `${Math.round(m * 60)} s` : `${Math.round(m)} min`)
+
+/** The AI's plan as short words for the banner: "Open Counter 2, folded line, about 6 people per line". */
+const planWords = (p: AskProposal) =>
+  p.changes.map((c) => (c.control === 'lanes' ? c.label : c.control === 'line' ? c.to : `${c.to} per line`)).join(', ')
+
+/** A plan from the Ask box that is applied to the After side (the question, who worded it, the plan). */
+interface Applied {
+  question: string
+  source: string | null
+  plan: AskProposal
+}
+
 export function Simulate() {
   const { frame, space, online } = useApp()
   const vw = venueWords(space)
@@ -77,9 +92,24 @@ export function Simulate() {
 
   // "Open in Simulate" from the Ask box: use the inputs the answer was based on
   const [askLoad, setAskLoad] = useState<AskLoad | null>(null)
+  // "Yes, apply it": the AI's control plan, waiting for the starting point to be known, then applied to the After side
+  const [pendingPlan, setPendingPlan] = useState<AskLoad | null>(null)
+  const [applied, setApplied] = useState<Applied | null>(null)
+  const [showResult, setShowResult] = useState(false)
+  const [appliedCount, setAppliedCount] = useState(0)
   useEffect(() => {
     const apply = (l: AskLoad | null) => {
       if (!l) return
+      if (l.proposal) {
+        // run on the very copy of the live floor the answer was made from, so the numbers match it
+        recopy.current = false
+        immediate.current = true
+        setFrom('live')
+        setViaVideo(false)
+        setAskLoad(null)
+        setPendingPlan(l)
+        return
+      }
       setAskLoad(l)
       if (l.peak_per_min !== null) setEdits((e) => ({ ...e, customers: Math.max(0, Math.min(30, Math.round(l.peak_per_min!))) }))
     }
@@ -134,6 +164,32 @@ export function Simulate() {
     setEdits((e) => editCheckout(e, start, id, { open: false, at_s: 0 }))
     window.history.replaceState(null, '', '#/simulate')
   }, [start, from])
+
+  useEffect(() => {
+    const l = pendingPlan
+    if (!l?.proposal || !start || from !== 'live') return
+    const checkouts: PanelEdits['checkouts'] = {}
+    let line: LineMode | null = null
+    let lineLimit: number | null = null
+    for (const c of l.proposal.changes) {
+      if (c.control === 'lanes' && c.lane) checkouts[c.lane] = { open: c.value === 'open', at_s: 0 }
+      else if (c.control === 'line') line = c.value as LineMode
+      else if (c.control === 'line_limit') lineLimit = Number(c.value)
+    }
+    setPendingPlan(null)
+    immediate.current = true
+    setEdits({ ...NO_EDITS, checkouts, line, lineAt: 0, lineLimit })
+    setNonce((n) => n + 1)
+    setApplied({ question: l.question, source: l.source ?? null, plan: l.proposal })
+    setShowResult(false)
+    setAppliedCount((n) => n + 1)
+  }, [pendingPlan, start, from])
+  // the result line appears after about 20 s of watching the two runs
+  useEffect(() => {
+    if (!applied) return
+    const t = window.setTimeout(() => setShowResult(true), 20000)
+    return () => window.clearTimeout(t)
+  }, [applied])
 
   // re-run about 400 ms after any change; answers that arrive late are ignored
   useEffect(() => {
@@ -288,6 +344,27 @@ export function Simulate() {
   const above = (
     <>
       <AskBox />
+      {applied && (
+        <div className="askload ask-applied" role="status">
+          <span>
+            <b>Applied from Ask AI:</b> {planWords(applied.plan)} · both sides run on the same customers
+            {showResult && res && editsActive(edits) && (
+              <>
+                {' · '}
+                <b>
+                  {res.suggested.summary.blocked_min < 0.05
+                    ? `Walkway stays clear instead of blocked ${blockedWords(res.baseline.summary.blocked_min)}`
+                    : `Walkway blocked ${blockedWords(res.suggested.summary.blocked_min)} instead of ${blockedWords(res.baseline.summary.blocked_min)}`}
+                </b>
+                {` · average wait ${mmss(res.suggested.summary.avg_wait_s)} instead of ${mmss(res.baseline.summary.avg_wait_s)}`}
+              </>
+            )}
+          </span>
+          <button type="button" className="linkbtn small" onClick={() => setApplied(null)}>
+            Hide
+          </button>
+        </div>
+      )}
       {askLoad && (
         <div className="askload" role="status">
           <span>
@@ -306,7 +383,7 @@ export function Simulate() {
   return (
     <div className="ctl">
       {space && res ? (
-        <SimGraphStage res={res} space={space} markers={markersFromEdits(edits, start, res.suggested, hasBarriers(space))} previewPath={previewPath} noDoNothing={doNothing} above={above} />
+        <SimGraphStage res={res} space={space} markers={markersFromEdits(edits, start, res.suggested, hasBarriers(space))} previewPath={previewPath} noDoNothing={doNothing} above={above} sideBySide={appliedCount} />
       ) : (
         <div className="simleft">
           {above}

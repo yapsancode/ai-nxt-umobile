@@ -1,4 +1,4 @@
-import type { AskAnswer } from '../api/types'
+import type { AskAnswer, AskProposal } from '../api/types'
 
 /** What "Open in Simulate" hands over: the question and the inputs the server used. */
 export interface AskLoad {
@@ -9,6 +9,10 @@ export interface AskLoad {
   synthetic: boolean
   expected_people: number | null
   weekday: string | null
+  /** A control plan to apply to the AFTER side of Simulate and run at once ("Yes, apply it"). Nothing reaches the live floor. */
+  proposal?: AskProposal | null
+  /** Who worded the answer ('hy4', 'cli', 'template'...), for the banner's label. */
+  source?: string | null
 }
 
 const KEY = 'flowline.ask.inputs'
@@ -37,6 +41,19 @@ export function toLoad(question: string, a: AskAnswer): AskLoad {
 /** Hand the answer's inputs to Simulate and go there (Simulate reads them on open or on the event). */
 export function askToSimulate(question: string, a: AskAnswer) {
   const load = toLoad(question, a)
+  try {
+    window.sessionStorage.setItem(KEY, JSON.stringify(load))
+  } catch {
+    /* private mode: the event below still reaches an open Simulate */
+  }
+  if (window.location.hash.startsWith('#/simulate')) window.dispatchEvent(new CustomEvent(ASK_EVENT, { detail: load }))
+  else window.location.hash = '#/simulate'
+}
+
+/** "Yes, apply it": hand the plan to Simulate (open or already open) to apply to the After side and run. */
+export function proposalToSimulate(question: string, a: AskAnswer) {
+  if (!a.proposal) return
+  const load: AskLoad = { ...toLoad(question, a), peak_per_min: null, proposal: a.proposal, source: a.source ?? null }
   try {
     window.sessionStorage.setItem(KEY, JSON.stringify(load))
   } catch {

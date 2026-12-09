@@ -4,22 +4,27 @@ import type { Frame } from '../../api/types'
 import { useApp } from '../../util'
 import { Icon } from '../Icon'
 import { setNetOn } from '../network/netStore'
+import { cancelAutoAsk, getAutoAsk, requestAutoAsk } from '../askAuto'
 import { getGuided, setGuided, useGuided } from './guidedStore'
 
 const go = (hash: string) => {
   if (window.location.hash !== hash) window.location.hash = hash
 }
 
-/** Fixed script. Same preset sequence, speeds and timings every time (about 70-90 s). The floor is
+/** Fixed script. Same preset sequence, speeds and timings every time (about 90-100 s with the AI step). The floor is
  *  restarted from 12:00 with the same seed first, so the simulated customers are the same each run. */
-const WATCH_S = 12
+const WATCH_S = 8
 const SPOT_MIN_S = 10
 const SPOT_MAX_S = 24
-const TEST_S = 16
+/** Test: the Ask box asks the question itself, shows the suggestion, presses "Yes, apply it" after ~2 s; then Before/After play. */
+const TEST_QUESTION = 'How do we reduce the crowd?'
+const TEST_ASK_MAX_S = 14
+const TEST_PLAY_S = 18
+const TEST_FALLBACK_S = 8
 const SEND_ACK_S = 4
 const SEND_DONE_S = 9
 const SEND_END_S = 12
-const VERIFY_S = 14
+const VERIFY_S = 10
 const CONNECT_5G_S = 3
 const CONNECT_WIFI_S = 9
 const CONNECT_END_S = 2
@@ -38,6 +43,7 @@ export function GuidedRun() {
       a.wake?.()
     }
     abort.current = null
+    cancelAutoAsk()
     // never leave the floor frozen if we stopped during the paused Test step
     if (!finished) void api.setScenario({ paused: false, speed: 1, link: '5g' }).catch(() => undefined)
     setGuided({ running: false, finished })
@@ -81,7 +87,17 @@ export function GuidedRun() {
         step(2)
         await api.setScenario({ paused: true })
         go('#/simulate')
-        await wait(TEST_S)
+        await wait(1)
+        if (run.stop) return
+        // the AI path, visibly: question typed into the Ask box -> suggestion -> "Yes, apply it" -> Before / After run.
+        // The server answers within its own deadline (built-in sentence if the model is slow); if nothing comes
+        // back in time the run carries on rather than waiting for the AI.
+        requestAutoAsk(TEST_QUESTION)
+        await wait(TEST_ASK_MAX_S, () => ['applied', 'nothing'].includes(getAutoAsk().status))
+        if (run.stop) return
+        const applied = getAutoAsk().status === 'applied'
+        cancelAutoAsk()
+        await wait(applied ? TEST_PLAY_S : TEST_FALLBACK_S)
         if (run.stop) return
         // 4 Send: back on Live, the supervisor sends Open Checkout 2; the team's replies are scripted
         step(3)
@@ -147,7 +163,7 @@ export function GuidedRun() {
       type="button"
       className={`btn small guided-btn ${running ? 'on' : ''}`}
       onClick={() => (running ? stop() : start())}
-      title={running ? 'Stop the guided run (Esc)' : 'Play a 75 s scripted demo: watch, spot, test, send, verify, connect'}
+      title={running ? 'Stop the guided run (Esc)' : 'Play a 95 s scripted demo: watch, spot, test, send, verify, connect'}
     >
       <Icon name={running ? 'close' : 'play'} size={14} />
       <span className="btn-txt">{running ? 'Stop' : 'Guided run'}</span>

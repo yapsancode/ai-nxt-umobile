@@ -210,6 +210,30 @@ impl Sim {
         }
     }
 
+    /// People one line holds in its own queue zone before it reaches the walkway, for a line layout
+    /// and the staffed checkouts (by index) that are open: the number of queue slots the layout
+    /// builds for that line before the first slot inside the passage (the smallest of the open
+    /// lines; the one shared line has its own snake). Always at least 1. Not a control of the
+    /// engine: it is the capacity the staff would keep each line to.
+    pub fn line_limit(&self, mode: LineMode, open_lines: &[usize]) -> u32 {
+        let Ok(c) = self.apply_line(self.controls.clone(), mode) else {
+            return 1;
+        };
+        let l = &self.layout;
+        let before = |slots: Vec<_>| l.slots_before_passage(&slots);
+        let n = if c.single_line {
+            before(l.lane_slots(0, c.barrier, c.reroute, true))
+        } else {
+            open_lines
+                .iter()
+                .filter(|&&i| i < l.n_staffed)
+                .map(|&i| before(l.slots(i, c.barrier, c.reroute)))
+                .min()
+                .unwrap_or(0)
+        };
+        n.max(1) as u32
+    }
+
     /// Does the plan have queue barriers (posts)? Without them, "fold the line" is staff guiding it.
     pub fn has_barriers(&self) -> bool {
         self.layout.has_barriers

@@ -461,6 +461,11 @@ impl AppState {
     }
 
     /// This visitor's frozen copy of the live floor; takes a fresh one when asked or when none exists.
+    /// A copy of the live floor as it is now, kept nowhere: no one's frozen Simulate copy changes.
+    pub fn live_copy(&self) -> Sim {
+        self.lock().sim.clone()
+    }
+
     pub fn snapshot_for(&self, key: &str, recopy: bool) -> Sim {
         let mut snaps = self.snapshots.lock().unwrap_or_else(|e| e.into_inner());
         let pos = snaps.iter().position(|(k, _)| k == key);

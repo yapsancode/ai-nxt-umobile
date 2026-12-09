@@ -358,7 +358,7 @@ export function Now() {
                   <Icon name="send" size={16} />
                   {active(best.id) ? 'Sent' : busy === best.id ? 'Sending…' : 'Send'}
                 </button>
-                <button type="button" className="btn icon" onClick={askHy4} title="Ask HY4" aria-label="Ask HY4" aria-expanded={pop}>
+                <button type="button" className="btn icon" onClick={askHy4} title="Ask AI" aria-label="Ask AI" aria-expanded={pop}>
                   <Icon name="spark" size={16} />
                 </button>
               </div>
@@ -379,9 +379,9 @@ export function Now() {
           )}
           {wErr && <div className="err">{wErr}</div>}
           {pop && (
-            <div className="popover" role="dialog" aria-label="HY4 advice">
+            <div className="popover" role="dialog" aria-label="AI advice">
               <div className="pop-head">
-                <span className="chip">{rec ? (rec.source === 'fallback' ? 'Built-in advice' : aiLabel(rec.source, rec.model)) : 'HY4'}</span>
+                <span className="chip">{rec ? (rec.source === 'fallback' ? 'Built-in advice' : aiLabel(rec.source, rec.model)) : 'AI'}</span>
                 <button type="button" className="x" aria-label="Close" onClick={() => setPop(false)}>
                   <Icon name="close" size={16} />
                 </button>
@@ -399,7 +399,7 @@ export function Now() {
                   )}
                   {rec.source === 'fallback' && rec.error && (
                     <div className="muted small">
-                      HY4 unavailable ({rec.error.slice(0, 120)}).{' '}
+                      AI unavailable ({rec.error.slice(0, 120)}).{' '}
                       <button type="button" className="linkbtn" onClick={askHy4}>
                         Try again
                       </button>

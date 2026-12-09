@@ -74,14 +74,14 @@ export const hhmm = (secs: number): string => {
 }
 
 /**
- * The name of whatever wrote an AI text: 'HY4 (WorkBuddy CLI)' for the CLI, 'HY4' for the API with an hy4* model
- * (or none named), the model name for any other API model, 'built-in' when AI is off or the call failed.
+ * The name of whatever wrote an AI text: 'AI (WorkBuddy CLI)' for the CLI, the model name for the API
+ * (or 'AI' when none is named), 'built-in' when AI is off or the call failed.
  * `source` is what the server sends: 'hy4' (API), 'cli', 'fallback' / 'template' (built-in text).
  */
 export function aiLabel(source: string | null | undefined, model?: string | null): string {
-  if (source === 'cli' || model?.includes('(WorkBuddy CLI)')) return 'HY4 (WorkBuddy CLI)'
+  if (source === 'cli' || model?.includes('(WorkBuddy CLI)')) return 'AI (WorkBuddy CLI)'
   if (source !== 'hy4') return 'built-in'
-  return !model || model.toLowerCase().startsWith('hy4') ? 'HY4' : model
+  return model || 'AI'
 }
 
 /** Middle value (upper middle for an even count); null for an empty list. */

@@ -60,7 +60,7 @@ function usePlanForecast(frame: Frame | null, online: boolean): Forecast15 | nul
     if (nowCs === null) return
     busy.current = true
     lastAt.current = Date.now()
-    const req: PlanRequest = { from: 'live', situation: 'as_now', crowd_pct: 0, lanes: Math.max(1, f.lanes_open), minutes: 15, action: 'do_nothing', action_at_s: 0, recopy: true, seed: 42 }
+    const req: PlanRequest = { from: 'live', situation: 'as_now', crowd_pct: 0, lanes: Math.max(1, f.lanes_open), minutes: 15, action: 'do_nothing', action_at_s: 0, peek: true, seed: 42 }
     api
       .plan(req)
       .then((r) => alive.current && setFc(forecastFromPlan(r, nowCs)))

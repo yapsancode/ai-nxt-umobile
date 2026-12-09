@@ -2,10 +2,16 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError, api } from '../api/client'
 import type { AskAnswer } from '../api/types'
 import { Icon } from './Icon'
-import { askToSimulate, toLoad } from './askInputs'
-import { aiLabel, useVenue } from '../util'
+import { venueText, venueWords } from '../venueWords'
+import { askToSimulate, proposalToSimulate, toLoad } from './askInputs'
+import { getAutoAsk, setAutoStatus, useAutoAsk } from './askAuto'
+import { aiLabel, useApp, useVenue } from '../util'
 
-const examples = (lanes: string) => ['I expect 500 people today', `How many ${lanes} at 12:30?`, 'When should we close the line tonight?']
+const examples = (lanes: string) => ['I expect 500 people today', `How many ${lanes} at 12:30?`]
+const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms))
+
+/** The first suggestion follows the floor: a busy walkway or line asks how to reduce the crowd; a calm floor asks what it can do. */
+export const adviseQuestion = (busy: boolean) => (busy ? 'How do we reduce the crowd?' : 'We are quiet. What can we do?')
 
 // does this server have /api/ask? asked once per page load
 let probe: Promise<boolean> | null = null
@@ -54,9 +60,14 @@ function facts(result: Record<string, unknown> | undefined): { k: string; v: str
   return out
 }
 
-/** Ask HY4 a question in plain words. Hides itself when the server has no /api/ask. */
+/** Ask AI: a question in plain words. Hides itself when the server has no /api/ask. */
 export function AskBox({ onOpened }: { onOpened?: () => void }) {
   const venue = useVenue()
+  const { frame, space } = useApp()
+  const vw = venueWords(space)
+  const busy = !!frame && (frame.alert.level !== 'ok' || frame.queue.length >= 4 || frame.passage.los >= 'C')
+  const auto = useAutoAsk()
+  const handledAuto = useRef(0)
   const [ok, setOk] = useState<boolean | null>(null)
   const [q, setQ] = useState('')
   const [since, setSince] = useState<number | null>(null)
@@ -74,29 +85,68 @@ export function AskBox({ onOpened }: { onOpened?: () => void }) {
     }
   }, [])
 
+  // the guided run asks through this box: type the question in, ask, show the suggestion, press Yes after ~2 s
+  useEffect(() => {
+    if (!ok || auto.status !== 'typing' || !auto.question || handledAuto.current === auto.run) return
+    handledAuto.current = auto.run
+    const mine = auto.run
+    const question = auto.question
+    const alive = () => getAutoAsk().run === mine
+    void (async () => {
+      setOpen(false)
+      setAns(null)
+      for (let i = 1; i <= question.length; i++) {
+        if (!alive()) return
+        setQ(question.slice(0, i))
+        await sleep(35)
+      }
+      await sleep(300)
+      if (!alive()) return
+      setAutoStatus('asking')
+      const a = await askNow(question)
+      if (!alive()) return
+      if (!a?.proposal) {
+        setAutoStatus('nothing')
+        return
+      }
+      setAutoStatus('suggested')
+      await sleep(2000)
+      if (!alive()) return
+      proposalToSimulate(question, a)
+      setOpen(false)
+      onOpened?.()
+      setAutoStatus('applied')
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ok, auto.status, auto.run, auto.question])
+
   if (!ok) return null
 
-  const ask = (text: string) => {
+  const ask = (text: string) => void askNow(text)
+
+  const askNow = (text: string): Promise<AskAnswer | null> => {
     const question = text.trim()
-    if (!question || since !== null) return
+    if (!question || since !== null) return Promise.resolve(null)
     const id = ++run.current
     setQ(question)
     setSince(Date.now())
     setAns(null)
     setErr(null)
     setOpen(true)
-    api
+    return api
       .ask(question)
       .then((a) => {
-        if (id !== run.current) return
+        if (id !== run.current) return null
         if (!a) setErr('Ask is not available on this server.')
         else setAns(a)
+        return a
       })
       .catch((e: unknown) => {
-        if (id !== run.current) return
+        if (id !== run.current) return null
         if (e instanceof ApiError && e.status === 404) setErr('Ask is not available on this server.')
         else if (e instanceof ApiError && e.status === 429) setErr('Busy, try again in a moment.')
         else setErr(e instanceof Error ? e.message : 'Could not get an answer.')
+        return null
       })
       .finally(() => id === run.current && setSince(null))
   }
@@ -107,7 +157,7 @@ export function AskBox({ onOpened }: { onOpened?: () => void }) {
   }
 
   const waiting = since !== null
-  const f = facts(ans?.result)
+  const f = ans?.intent?.kind === 'advise' ? [] : facts(ans?.result)
 
   return (
     <div className="askbox">
@@ -118,22 +168,22 @@ export function AskBox({ onOpened }: { onOpened?: () => void }) {
           value={q}
           maxLength={200}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Ask HY4: how many people do you expect, or when to close the line?"
-          aria-label="Ask HY4 a question"
+          placeholder="Ask AI: how many people do you expect, or when to close the line?"
+          aria-label="Ask AI a question"
         />
         <button type="submit" className="btn small primary" disabled={waiting || !q.trim()}>
           {waiting ? `${elapsed} s` : 'Ask'}
         </button>
       </form>
       <div className="ask-chips" role="group" aria-label="Example questions">
-        {examples(venue.lanes).map((x) => (
+        {[adviseQuestion(busy), ...examples(venue.lanes)].map((x) => (
           <button key={x} type="button" className="ask-chip" disabled={waiting} onClick={() => ask(x)}>
             {x}
           </button>
         ))}
       </div>
       {open && (waiting || ans || err) && (
-        <div className="ask-answer" role="dialog" aria-label="Answer from HY4" aria-live="polite">
+        <div className="ask-answer" role="dialog" aria-label="Answer from Ask AI" aria-live="polite">
           <div className="ask-head">
             <span className="chip mono">{aiLabel(ans?.source ?? 'hy4')}</span>
             <span className="ask-q">{q}</span>
@@ -150,6 +200,42 @@ export function AskBox({ onOpened }: { onOpened?: () => void }) {
           {ans && !waiting && (
             <>
               <p className="ask-text">{ans.answer}</p>
+              {ans.proposal && (
+                <div className="ask-plan">
+                  <ul className="ask-changes" aria-label="What would change">
+                    {ans.proposal.changes.map((c) => (
+                      <li key={`${c.control}-${c.lane ?? c.label}`}>
+                        <b>{venueText(c.label, vw)}</b>
+                        <span>
+                          {c.from} <i aria-hidden>→</i> {c.to}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="ask-do">
+                    <span className="ask-yesno">Do you want me to apply this?</span>
+                    <button
+                      type="button"
+                      className="btn small primary"
+                      title="Opens Simulate with these settings on the After side and runs both on the same customers. Nothing changes on the floor."
+                      onClick={() => {
+                        proposalToSimulate(q, ans)
+                        setOpen(false)
+                        onOpened?.()
+                      }}
+                    >
+                      <Icon name="play" size={14} />
+                      Yes, apply it
+                    </button>
+                    <button type="button" className="btn small" onClick={() => setOpen(false)}>
+                      No thanks
+                    </button>
+                  </div>
+                  <div className="muted small">
+                    Numbers from the simulator · nothing changes on the floor until you send it to the team
+                  </div>
+                </div>
+              )}
               {f.length > 0 && (
                 <div className="ask-facts">
                   {f.map((x) => (
@@ -161,7 +247,7 @@ export function AskBox({ onOpened }: { onOpened?: () => void }) {
               )}
               <div className="ask-foot">
                 <span className="muted small">
-                  {basedOn(ans)}
+                  {ans.intent?.kind === 'advise' ? 'from the live floor now' : basedOn(ans)}
                   {ans.source === 'template' ? ' · built-in wording' : ''}
                 </span>
                 {canTry(ans) && (

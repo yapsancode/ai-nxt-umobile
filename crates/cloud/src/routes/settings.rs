@@ -86,7 +86,7 @@ pub(super) async fn data_kept(State(s): State<Shared>) -> Json<DataKept> {
             "Zone counts and heat grids in the database: 30 days, then deleted",
             "Events in the database: kept until the file is deleted; Reset starts a fresh list but does not delete them",
             "Daily summaries: kept for reports",
-            "Snap & suggest photos: face-blurred on the device, sent once to HY4, discarded after the answer",
+            "Snap & suggest photos: face-blurred on the device, sent once to the AI set in Settings, discarded after the answer",
         ],
     })
 }

@@ -38,6 +38,7 @@ pub(super) async fn post_plan(
     // one plan at a time per visitor, 20 a minute; released when this handler returns
     let _slot = auth::plan_slot(&s, &ctx.key)?;
     let recopy = body.get("recopy").and_then(Value::as_bool).unwrap_or(false);
+    let peeked = body.get("peek").and_then(Value::as_bool).unwrap_or(false);
     let req: sim::plan::PlanRequest =
         serde_json::from_value(body).map_err(|e| bad(format!("bad plan request: {e}")))?;
     if !(5.0..=30.0).contains(&req.minutes) {
@@ -48,7 +49,14 @@ pub(super) async fn post_plan(
     if !req.is_panel() && (req.lanes < 1 || req.lanes > max_tills) {
         return Err(bad(format!("lanes must be between 1 and {max_tills} for this site")));
     }
-    let live = s.snapshot_for(&ctx.key, recopy);
+    // `peek`: a one-off look at the live floor (the Live graph's forecast). It must not replace this
+    // person's frozen copy, or an Ask answer and the Simulate run that follows it would disagree.
+
+    let live = if peeked {
+        s.live_copy()
+    } else {
+        s.snapshot_for(&ctx.key, recopy)
+    };
     let copied_at = live.clock();
     let r = tokio::task::spawn_blocking(move || sim::plan::try_plan(&space, Some(&live), &req))
         .await

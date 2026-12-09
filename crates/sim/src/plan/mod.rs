@@ -14,12 +14,14 @@ use space::Space;
 const RESPONSE_S: f64 = 60.0;
 const SAMPLE_S: f64 = 2.0;
 
+mod advise;
 mod panel;
 mod request;
 mod run;
 mod situation;
 mod verdict;
 
+pub use advise::{Advice, AdvisedPlan, LaneChange, advise};
 pub use request::*;
 pub use run::try_plan;
 pub use situation::*;

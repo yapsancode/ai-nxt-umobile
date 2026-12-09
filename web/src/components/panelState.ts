@@ -19,6 +19,8 @@ export interface PanelEdits {
   events: PlanEvent[]
   /** A named behaviour bundle from the engine (weekday_lunch ...). null = today's behaviour. */
   behaviourPreset: string | null
+  /** Advice from the Ask box: keep each line to about this many people (the layout's own queue capacity). Guidance only; the simulation does not enforce it. */
+  lineLimit?: number | null
 }
 export const NO_EDITS: PanelEdits = { customers: null, passers: null, checkouts: {}, line: null, lineAt: 0, events: [], behaviourPreset: null }
 

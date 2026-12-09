@@ -185,6 +185,13 @@ export function ControlPanel(p: ControlPanelProps) {
           </div>
           {plan && lineChanged && <AtSelect value={edits.lineAt} label="Line change: when" onChange={(v) => p.onLineAt?.(v)} />}
         </div>
+        {plan && edits.lineLimit != null && (
+          <div className="cp-limit" role="status" title="How many people fit in one line before it reaches the walkway">
+            <span>Line limit</span>
+            <b>about {edits.lineLimit} people per line</b>
+            <small className="muted">From the AI's plan: advice for the floor team. The simulation does not enforce it.</small>
+          </div>
+        )}
       </section>
 
       {plan && p.minutes !== undefined && (

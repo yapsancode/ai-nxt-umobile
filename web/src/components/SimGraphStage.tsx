@@ -70,11 +70,15 @@ function Pane({ title, run, space, pos, preview }: { title: string; run: PlanRun
  * collapsible strip: expanded it shows the simple/detailed chart, collapsed it keeps the floor
  * big and shows one line of numbers. `above` is rendered on top (the Ask box).
  */
-export function SimGraphStage({ res, space, markers, above, noDoNothing, previewPath }: { res: PlanResult; space: Space; markers: ChartMarker[]; above?: ReactNode; noDoNothing?: boolean; previewPath?: [number, number][] | null }) {
+export function SimGraphStage({ res, space, markers, above, noDoNothing, previewPath, sideBySide }: { res: PlanResult; space: Space; markers: ChartMarker[]; above?: ReactNode; noDoNothing?: boolean; previewPath?: [number, number][] | null; sideBySide?: number }) {
   const mine = res.suggested
   const nothing = res.baseline
   const n = Math.max(2, Math.min(mine.samples.length, nothing.samples.length))
   const [mode, setMode] = useState<Mode>('mine')
+  // the AI's plan was just applied (the counter changes): show Before and After next to each other
+  useEffect(() => {
+    if (sideBySide) setMode('side')
+  }, [sideBySide])
   const [pos, setPos] = useState(0) // in samples (one is 2 s of floor time)
   const [playing, setPlaying] = useState(true)
   const [speed, setSpeed] = useState(5)

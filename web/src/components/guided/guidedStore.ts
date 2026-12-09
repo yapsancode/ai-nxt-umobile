@@ -14,7 +14,7 @@ export interface GuidedState {
 export const STEPS: { name: string; line: string }[] = [
   { name: 'Watch', line: 'The line is inside its zone' },
   { name: 'Spot', line: 'The line is about to cross the walkway' },
-  { name: 'Test', line: 'Flowline tests the options on the same customers' },
+  { name: 'Test', line: 'Ask the AI what to do: it suggests a plan, and both sides run on the same customers' },
   { name: 'Send', line: 'The supervisor sends Open Checkout 2 to the team' },
   { name: 'Verify', line: 'Walkway and entrance are clear again' },
   { name: 'Connect', line: 'The team gets tasks over 5G; on crowded Wi-Fi the data arrives late and shows its age' },

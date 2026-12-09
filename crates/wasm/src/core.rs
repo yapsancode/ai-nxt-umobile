@@ -351,6 +351,7 @@ impl Core {
     pub fn plan(&mut self, req_json: &str) -> Result<String, String> {
         let body: Value = serde_json::from_str(req_json).map_err(|e| format!("bad plan request: {e}"))?;
         let recopy = body.get("recopy").and_then(Value::as_bool).unwrap_or(false);
+        let peek = body.get("peek").and_then(Value::as_bool).unwrap_or(false);
         let req: sim::plan::PlanRequest = serde_json::from_value(body).map_err(|e| format!("bad plan request: {e}"))?;
         if !(5.0..=30.0).contains(&req.minutes) {
             return Err("minutes must be between 5 and 30".into());
@@ -359,10 +360,15 @@ impl Core {
         if !req.is_panel() && (req.lanes < 1 || req.lanes > max_tills) {
             return Err(format!("lanes must be between 1 and {max_tills} for this site"));
         }
-        if self.snapshot.is_none() || recopy {
-            self.snapshot = Some(self.sim.clone());
-        }
-        let live = self.snapshot.clone().ok_or("no snapshot")?;
+        // `peek`: a one-off look at the live floor (the Live graph); the frozen copy is left alone
+        let live = if peek {
+            self.sim.clone()
+        } else {
+            if self.snapshot.is_none() || recopy {
+                self.snapshot = Some(self.sim.clone());
+            }
+            self.snapshot.clone().ok_or("no snapshot")?
+        };
         let copied_at = live.clock();
         let r = sim::plan::try_plan(&self.space, Some(&live), &req)?;
         // action ids on the wire use the contract spelling

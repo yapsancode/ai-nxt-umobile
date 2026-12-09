@@ -87,13 +87,11 @@ pub fn unavailable(cfg: &AiConfig) -> Option<&'static str> {
         .then_some("needs an AI key or the WorkBuddy CLI in Settings")
 }
 
-/// What the draft and progress text call the AI: "HY4 (WorkBuddy CLI)" on the CLI, "HY4" on the
-/// TokenHub preset, otherwise the provider's model name, e.g. `AI (gemini-4-hydrogen)`.
+/// What the draft and progress text call the AI: "AI (WorkBuddy CLI)" on the CLI,
+/// otherwise the model set in Settings, e.g. `AI (gemini-4-hydrogen)`.
 pub fn ai_name(cfg: &AiConfig) -> String {
     if cfg.engine == Engine::Cli {
-        "HY4 (WorkBuddy CLI)".into()
-    } else if cfg.base_url.trim_end_matches('/') == crate::settings::TOKENHUB_URL {
-        "HY4".into()
+        "AI (WorkBuddy CLI)".into()
     } else {
         format!("AI ({})", cfg.fast_model)
     }
@@ -274,7 +272,7 @@ mod tests {
         );
         assert_eq!(ai_name(&cfg), "AI (fast-vision)");
         cfg.engine = Engine::Cli;
-        assert_eq!(ai_name(&cfg), "HY4 (WorkBuddy CLI)");
+        assert_eq!(ai_name(&cfg), "AI (WorkBuddy CLI)");
         assert!(unavailable(&cfg).is_none(), "the CLI needs no key");
         server.abort();
         let _ = std::fs::remove_dir_all(dir);

@@ -13,6 +13,8 @@ pub enum Kind {
     Closing,
     Kiosks,
     Layout,
+    /// What to DO about the floor now (reduce the crowd, clear the walkway, free a cashier).
+    Advise,
     Other,
 }
 
@@ -24,6 +26,7 @@ impl Kind {
             "closing" => Kind::Closing,
             "kiosks" => Kind::Kiosks,
             "layout" => Kind::Layout,
+            "advise" => Kind::Advise,
             "other" => Kind::Other,
             _ => return None,
         })
@@ -49,6 +52,7 @@ pub const INTENT_PROMPT: &str = "You turn a shop owner's question into STRICT JS
 Reply with ONE JSON object and nothing else (no markdown, no prose): \
 {\"kind\": one of \"expected_crowd\" (how busy will it be), \"staffing\" (how many checkouts to open), \
 \"closing\" (when to stop the line before closing time), \"kiosks\" (self-service kiosks), \"layout\" (floor layout), \
+\"advise\" (what to DO about the floor right now: reduce the crowd, clear the walkway, a line that is too long, a quiet floor, free a cashier, what should I do), \
 \"other\"; \"expected_people\": integer or null (people expected in the whole day); \"date\": \"YYYY-MM-DD\" or null; \
 \"weekday\": \"mon\"|\"tue\"|\"wed\"|\"thu\"|\"fri\"|\"sat\"|\"sun\" or null; \"open\": \"HH:MM\" 24-hour or null; \
 \"close\": \"HH:MM\" 24-hour or null; \"target_wait_min\": number or null (the longest acceptable wait)}. \
@@ -222,6 +226,41 @@ fn add_days(date: &str, n: i64) -> Option<String> {
     parse_date(date).map(|d| crate::history::format_date(d + n))
 }
 
+/// Phrases that ask what to do about the floor now (lower case). Checked after the planning kinds.
+const ADVISE_PHRASES: [&str; 31] = [
+    "reduce the crowd",
+    "reduce the queue",
+    "reduce the line",
+    "reduce the wait",
+    "reduce crowd",
+    "reduce congestion",
+    "clear the walkway",
+    "clear the passage",
+    "clear the aisle",
+    "clear the line",
+    "clear the queue",
+    "unblock",
+    "too long",
+    "too crowded",
+    "too busy",
+    "what should i do",
+    "what should we do",
+    "what can i do",
+    "what can we do",
+    "what do i do",
+    "what do we do",
+    "free a cashier",
+    "free up a",
+    "free a staff",
+    "free one",
+    "close a checkout",
+    "close a counter",
+    "close a lane",
+    "close a till",
+    "close a gate",
+    "we are quiet",
+];
+
 /// Keyword parser: numbers before people words, weekday names, times with open/close cues, "N min wait".
 pub fn fallback(question: &str, today: &str) -> Intent {
     let ws = words(question);
@@ -310,6 +349,10 @@ pub fn fallback(question: &str, today: &str) -> Intent {
         weekday = Some(d.to_string());
     }
     let has = |ks: &[&str]| ks.iter().any(|k| lower.contains(k));
+    let advise = people.is_none()
+        && weekday.is_none()
+        && !has(&["expect", "tomorrow", "yesterday", "how many"])
+        && has(&ADVISE_PHRASES);
     let kind = if has(&["kiosk"]) {
         Kind::Kiosks
     } else if has(&["layout", "rearrange", "floor plan", "floorplan", "move the"]) {
@@ -326,6 +369,8 @@ pub fn fallback(question: &str, today: &str) -> Intent {
         "close at",
     ]) {
         Kind::Closing
+    } else if advise {
+        Kind::Advise
     } else if has(&["checkout", "cashier", "staff", "till", "lanes", "counters", "gates"]) {
         Kind::Staffing
     } else if has(&[
@@ -401,6 +446,48 @@ mod tests {
             fallback("we open at 9am and expect to close at 12:30", TODAY).expected_people,
             None
         );
+    }
+
+    #[test]
+    fn what_to_do_questions_are_advice_without_the_ai() {
+        for q in [
+            "How do we reduce the crowd?",
+            "the line is too long, what should I do",
+            "how do I clear the walkway",
+            "We are quiet. What can we do?",
+            "can I free a cashier?",
+            "what should I do now?",
+            "Can I close a counter?",
+        ] {
+            assert_eq!(fallback(q, TODAY).kind, Kind::Advise, "{q}");
+        }
+        // planning questions keep their own kinds
+        assert_eq!(
+            fallback("I expect 500 people today, how many checkouts should I open?", TODAY).kind,
+            Kind::Staffing
+        );
+        assert_eq!(
+            fallback("how busy will the crowd be tomorrow?", TODAY).kind,
+            Kind::ExpectedCrowd
+        );
+        assert_eq!(
+            fallback("When should we close the line tonight?", TODAY).kind,
+            Kind::Closing
+        );
+        assert_eq!(fallback("How many checkouts at 12:30?", TODAY).kind, Kind::Staffing);
+    }
+
+    #[test]
+    fn a_model_reply_can_name_the_advise_kind() {
+        let i = from_model_text(r#"{"kind":"advise","expected_people":null,"weekday":null}"#).unwrap();
+        assert_eq!(i.kind, Kind::Advise);
+        let i = from_model_text(
+            "```json
+{\"kind\": \"Advise\"}
+```",
+        )
+        .unwrap();
+        assert_eq!(i.kind, Kind::Advise);
     }
 
     #[test]
