@@ -71,11 +71,26 @@ function Offline({ shown }: { shown: boolean }) {
 /** Phone-first view for floor staff: just their tasks and a Leave link. */
 function StaffApp({ me, leave }: { me: Me; leave: () => void }) {
   const { frame, online } = useStream()
+  const [space, setSpace] = useState<Space | null>(null)
+  const site = frame?.site_id
+  useEffect(() => {
+    if (!online || !site) return
+    let active = true
+    let retry: number
+    const load = () => api.space()
+      .then((floor) => { if (active) setSpace(floor) })
+      .catch(() => { if (active) retry = window.setTimeout(load, 5000) })
+    void load()
+    return () => {
+      active = false
+      window.clearTimeout(retry)
+    }
+  }, [online, site])
   useEffect(() => {
     if (window.location.hash !== '#/floor') window.location.replace('#/floor')
   }, [])
   return (
-    <AppCtx.Provider value={{ frame, online, space: null }}>
+    <AppCtx.Provider value={{ frame, online, space: space?.id === site ? space : null }}>
       <div className="staff-shell">
         <header className="staff-top">
           <Logo />
