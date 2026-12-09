@@ -762,7 +762,8 @@ mod tests {
         use tokio::time::timeout;
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("http://{}/sendMessage", listener.local_addr().unwrap());
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let endpoint = format!("{base}/sendMessage");
         let (sent, mut messages) = tokio::sync::mpsc::unbounded_channel();
         let release = std::sync::Arc::new(tokio::sync::Notify::new());
         let gate = release.clone();
@@ -774,7 +775,7 @@ mod tests {
                 async move {
                     assert_eq!(payload["chat_id"], -42);
                     let text = payload["text"].as_str().unwrap().to_owned();
-                    let slow = text.contains("Queue heads-up");
+                    let slow = text.contains("Could someone watch");
                     sent.send(text).unwrap();
                     if slow {
                         gate.notified().await;
@@ -783,10 +784,34 @@ mod tests {
                 }
             }),
         );
+        let mock = mock.route(
+            "/v1/chat/completions",
+            post(|Json(request): Json<Value>| async move {
+                assert_eq!(request["model"], "staff-test-model");
+                let facts: Value = serde_json::from_str(request["messages"][1]["content"].as_str().unwrap()).unwrap();
+                let lead = match facts["event"].as_str().unwrap() {
+                    "forecast" => "Could someone watch {area}?",
+                    "check" => "Please check {area} in person.",
+                    "clear" => "People can get through {area} again.",
+                    // An unapproved intervention must fall back to the verified blockage notice.
+                    _ => "Open another till at {area}.",
+                };
+                let message = json!({"message":format!("{lead}\n{{details}}")}).to_string();
+                Json(json!({"choices":[{"message":{"content":message}}]}))
+            }),
+        );
+        let mut team = SettingsStore::load(None, None);
+        team.update(SettingsUpdate {
+            base_url: Some(format!("{base}/v1")),
+            api_key: Some("mock-key".into()),
+            fast_model: Some("staff-test-model".into()),
+            ..Default::default()
+        })
+        .unwrap();
         let bot = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
         let state = AppState::configured(
             space::Space::demo_concourse(),
-            SettingsStore::load(None, None),
+            team,
             auth::Auth::open(),
             None,
             vec![],
@@ -807,7 +832,8 @@ mod tests {
         let limit = Duration::from_secs(5);
         // The bot receives the forecast without anyone connected to SSE.
         let first = timeout(limit, messages.recv()).await.unwrap().unwrap();
-        assert!(first.contains("SCENARIO") && first.contains("Queue heads-up"));
+        assert!(first.starts_with("SCENARIO · Could someone watch the line at Checkout A?"));
+        assert!(first.contains("could reach the walkway") && first.contains("Wording by staff-test-model"));
         let mut frames = state.tx.subscribe();
         let mut wait_for_frame = async |target: f64| {
             timeout(limit, async {
@@ -834,7 +860,8 @@ mod tests {
         wait_for_frame(blocked_at).await;
         release.notify_one();
         let blocked = timeout(limit, messages.recv()).await.unwrap().unwrap();
-        assert!(blocked.contains("Blockage confirmed at the passage"));
+        assert!(blocked.contains("The queue is blocking the walkway") && blocked.ends_with("Built-in wording"));
+        assert!(!blocked.contains("Open another till"));
         assert_eq!(
             call(&app, post_json("/api/scenario", json!({"event":"camera_drop"})))
                 .await
@@ -843,7 +870,9 @@ mod tests {
         );
         state.lock().advance(170);
         let check = timeout(limit, messages.recv()).await.unwrap().unwrap();
-        assert!(check.contains("Floor check needed") && check.contains("last observation 17 s ago"));
+        assert!(
+            check.contains("Please check the affected areas in person") && check.contains("last update 17 seconds ago")
+        );
         assert_eq!(
             call(&app, post_json("/api/scenario", json!({"preset":"respond"})))
                 .await
@@ -867,7 +896,10 @@ mod tests {
             wait_for_frame(t).await;
         }
         let cleared = timeout(limit, messages.recv()).await.unwrap().unwrap();
-        assert!(cleared.contains("Passage and entrance clear"));
+        assert!(
+            cleared.contains("People can get through the walkway and entrance again.")
+                && cleared.contains("walkway and entrance have both been clear")
+        );
         assert!(messages.try_recv().is_err());
         assert!(state.lock().tasks.is_empty());
         run.abort();
@@ -963,7 +995,7 @@ mod tests {
             let text = payload["text"].as_str().unwrap();
             assert!(text.contains("SCENARIO") && text.contains(action.task_title()));
             assert_eq!(text.contains("in 3 minutes"), id != 2);
-            assert_eq!(text.contains("Last observation"), id == 2);
+            assert_eq!(text.contains("Last update was"), id == 2);
             assert_eq!(text.contains("shoppers are in line"), id == 1);
             assert_eq!(text.contains("Queue brief · hy4-flash"), id == 1);
             assert!(!text.contains("model-key"));

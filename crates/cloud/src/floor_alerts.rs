@@ -1,9 +1,10 @@
 //! Staff awareness notices from observations received on the shared floor's simulated link.
-use crate::staff_brief::StaffForecast;
+use crate::staff_brief::{StaffForecast, duration_words, forecast_duration, people_waiting};
 use crate::state::Frame;
 use proto::{AlertLevel, Forecast, Los, RecordStatus, WhatIfId, ZoneRecord};
 use sim::Sim;
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::Instant;
 
 // Matches the simulator's cutoff for unknown counts and its alert downgrade interval.
@@ -45,7 +46,8 @@ impl ZoneHealth {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum NoticeKind {
     Forecast,
     Passage,
@@ -57,12 +59,44 @@ pub enum NoticeKind {
 
 pub struct FloorNotice {
     pub kind: NoticeKind,
-    pub text: String,
+    pub area: String,
+    pub details: String,
+    lead: String,
+    site: String,
+    clock: String,
+}
+
+impl FloorNotice {
+    fn new(kind: NoticeKind, lead: String, details: String, sim: &Sim, clock: &str) -> Self {
+        let area = match kind {
+            NoticeKind::Forecast => format!("the line at {}", sim.layout.queue_name),
+            NoticeKind::Passage => format!("the walkway by {}", sim.layout.queue_name),
+            NoticeKind::Entrance => "the entrance".into(),
+            NoticeKind::BothBlocked | NoticeKind::Clear => "the walkway and entrance".into(),
+            NoticeKind::Check => "the affected areas".into(),
+        };
+        Self {
+            kind,
+            area,
+            lead,
+            details,
+            site: sim.space.name.clone(),
+            clock: clock.to_owned(),
+        }
+    }
+
+    pub fn format(&self, body: &str) -> String {
+        format!("SCENARIO · {body}\n\n{} · {} simulated time", self.site, self.clock)
+    }
+
+    pub fn fallback(&self) -> String {
+        self.format(&format!("{}\n{}", self.lead, self.details))
+    }
 }
 
 #[derive(Default)]
 pub struct FloorAlerts {
-    pending: VecDeque<FloorNotice>,
+    pending: VecDeque<Arc<FloorNotice>>,
     last_frame_s: Option<f64>,
     last_delivery: Option<(Instant, f64)>,
     last_zones: Option<[ZoneHealth; 3]>,
@@ -99,18 +133,26 @@ impl FloorAlerts {
                             | (Clear | Check, Forecast)
                     )
             });
-            self.pending.push_back(notice);
+            self.pending.push_back(Arc::new(notice));
         }
         !self.pending.is_empty()
     }
 
-    pub fn take_next(&mut self) -> Option<FloorNotice> {
+    pub fn next(&self) -> Option<Arc<FloorNotice>> {
+        self.pending.front().cloned()
+    }
+
+    pub fn is_next(&self, notice: &Arc<FloorNotice>) -> bool {
+        self.pending.front().is_some_and(|current| Arc::ptr_eq(current, notice))
+    }
+
+    pub fn take_next(&mut self) -> Option<Arc<FloorNotice>> {
         self.pending.pop_front()
     }
 
     /// Manual dispatch uses the same received observation, including time spent waiting for a new frame.
     pub fn queue_brief(&self, action: WhatIfId, sim_s: f64, now: Instant) -> Result<StaffForecast, String> {
-        let unknown = || "Queue count unknown. Check the floor.".to_string();
+        let unknown = || "There’s no current queue count. Please check how many people are waiting.".to_string();
         let (at, received_s) = self.last_delivery.ok_or_else(unknown)?;
         let zone = self.last_zones.ok_or_else(unknown)?[0];
         let age = zone.age_s.ok_or_else(unknown)?;
@@ -125,13 +167,14 @@ impl FloorAlerts {
                 action,
             });
         }
-        let status = if zone.check || age >= STALE_S {
-            "unknown"
+        let reason = if zone.check || age >= STALE_S {
+            "The current queue count is unknown."
         } else {
-            "uncertain"
+            "The last queue count is uncertain."
         };
         Err(format!(
-            "Queue count {status}. Last observation {age:.0} s ago. Check the floor."
+            "{reason} Last update was {} ago. Please check how many people are waiting.",
+            duration_words(age)
         ))
     }
 
@@ -149,29 +192,28 @@ impl FloorAlerts {
         {
             return None;
         }
-        let names = [sim.layout.queue_name.as_str(), "passage", "entrance"];
+        let names = [sim.layout.queue_name.as_str(), "Walkway", "Entrance"];
         let mut affected = Vec::new();
         for (i, z) in zones.iter().enumerate().filter(|(_, z)| z.check) {
             self.check_reported[i] = true;
             let name = names[i];
             affected.push(match z.age_s {
-                Some(age) => format!("{name} (last observation {age:.0} s ago)"),
-                None => format!("{name} (no observation)"),
+                Some(age) => format!("{name} — last update {} ago", duration_words(age)),
+                None => format!("{name} — no reading available"),
             });
         }
         let cause = if link_gap {
-            "Waiting for a current update on the simulated link."
+            "The simulated connection hasn’t delivered a fresh count."
         } else {
-            "Counts are unreliable."
+            "The counts for these areas are missing or out of date."
         };
-        Some(FloorNotice {
-            kind: NoticeKind::Check,
-            text: format!(
-                "Flowline · SCENARIO · {} · {clock}\nFloor check needed. {cause} Check {} on site.",
-                sim.space.name,
-                affected.join(", ")
-            ),
-        })
+        Some(FloorNotice::new(
+            NoticeKind::Check,
+            "Please check the floor in person".into(),
+            format!("{cause}\n{}", affected.join("\n")),
+            sim,
+            clock,
+        ))
     }
 
     fn observe(&mut self, frame: Option<&Frame>, sim: &Sim, now: Instant) -> Vec<FloorNotice> {
@@ -231,48 +273,41 @@ impl FloorAlerts {
         let [queue, passage, entrance] = zones;
         let all_fresh = zones.iter().all(|z| z.fresh);
         let mut messages = Vec::new();
-        let mut notice = |kind, body| {
-            messages.push(FloorNotice {
-                kind,
-                text: format!("Flowline · SCENARIO · {} · {}\n{body}", sim.space.name, f.clock),
-            })
-        };
+        let mut notice = |kind, lead, details| messages.push(FloorNotice::new(kind, lead, details, sim, &f.clock));
 
         let passage_blocked = queue.fresh && passage.fresh && f.alert.level >= AlertLevel::Alert;
         let entrance_blocked = entrance.fresh && f.entrance.los >= Los::D;
         let new_passage = passage_blocked && !self.passage_reported;
         let new_entrance = entrance_blocked && !self.entrance_reported;
-        let mut newly_blocked = Vec::new();
-        if new_passage {
-            newly_blocked.push(format!(
-                "passage beside {} (LOS {}, queue overlap {:.0} s)",
-                sim.layout.queue_name,
-                f.passage.los.letter(),
-                f.alert.overlap_s
-            ));
-            self.passage_reported = true;
-        }
-        if new_entrance {
-            newly_blocked.push(format!(
-                "entrance (LOS {}, {:.2} people/m²)",
-                f.entrance.los.letter(),
-                f.entrance.density
-            ));
-            self.entrance_reported = true;
-        }
-        if !newly_blocked.is_empty() {
-            let kind = match (new_passage, new_entrance) {
-                (true, true) => NoticeKind::BothBlocked,
-                (true, false) => NoticeKind::Passage,
-                _ => NoticeKind::Entrance,
-            };
-            notice(
-                kind,
-                format!(
-                    "Blockage confirmed at the {}. Check the affected area.",
-                    newly_blocked.join(" and the ")
+        if new_passage || new_entrance {
+            let (kind, headline, action) = match (new_passage, new_entrance) {
+                (true, true) => (
+                    NoticeKind::BothBlocked,
+                    "The queue is blocking the walkway and the entrance is crowded",
+                    "Please check whether people can get through both areas.",
                 ),
-            );
+                (true, false) => (
+                    NoticeKind::Passage,
+                    "The queue is blocking the walkway",
+                    "Please check whether people can get past the end of the line.",
+                ),
+                _ => (
+                    NoticeKind::Entrance,
+                    "The entrance is crowded",
+                    "Please check whether people can get through the entrance.",
+                ),
+            };
+            let mut body = headline.to_string();
+            if new_passage && f.alert.overlap_s > 0.0 {
+                body.push_str(&format!(
+                    "\nThe line at {} has been in the walkway for {}.",
+                    sim.layout.queue_name,
+                    duration_words(f.alert.overlap_s)
+                ));
+            }
+            notice(kind, action.into(), body);
+            self.passage_reported |= new_passage;
+            self.entrance_reported |= new_entrance;
         }
 
         let incident = self.passage_reported || self.entrance_reported;
@@ -284,10 +319,10 @@ impl FloorAlerts {
         if stable(&mut self.clear_since, incident && clear, f.t) {
             notice(
                 NoticeKind::Clear,
+                "All clear".into(),
                 format!(
-                    "Passage and entrance clear. Passage LOS {}, entrance LOS {}.",
-                    f.passage.los.letter(),
-                    f.entrance.los.letter()
+                    "The walkway and entrance have both been clear for at least {}.",
+                    duration_words(STABLE_S)
                 ),
             );
             self.passage_reported = false;
@@ -305,18 +340,26 @@ impl FloorAlerts {
         }
         if passage_blocked {
             self.forecast_reported = true;
-        } else if let Some(seconds) = spill.filter(|_| all_fresh && !incident && !self.forecast_reported) {
+        } else if let Some(seconds) = spill.filter(|_| all_fresh && !incident && !self.forecast_reported)
+            && let Some((waiting, _)) = &self.last_queue
+        {
             let outlook = if seconds < 1.0 {
-                "was at the edge of the passage at the observation time above".to_owned()
+                "The line may already be at the edge of the walkway.".to_owned()
             } else {
-                format!("could reach the passage about {seconds:.0} s after this observation")
+                format!(
+                    "At this pace, the line could reach the walkway in about {}.",
+                    forecast_duration(seconds)
+                )
+            };
+            let open_now = if seconds > 0.0 && clear && f.passage.los <= Los::B && f.entrance.los <= Los::B {
+                " The walkway and entrance are clear for now."
+            } else {
+                ""
             };
             notice(
                 NoticeKind::Forecast,
-                format!(
-                    "Queue heads-up. The line at {} {outlook}. {} waiting. Monitor the passage.",
-                    sim.layout.queue_name, f.forecast.queue_now
-                ),
+                format!("Keep an eye on the line at {}", sim.layout.queue_name),
+                format!("{}{open_now}\n{outlook}", people_waiting(*waiting)),
             );
             self.forecast_reported = true;
         }
@@ -351,7 +394,7 @@ mod tests {
         alerts
             .observe(Some(f), sim, Instant::now())
             .into_iter()
-            .map(|n| n.text)
+            .map(|n| n.fallback())
             .collect()
     }
 
@@ -366,7 +409,8 @@ mod tests {
         f.records[0].status = RecordStatus::Ok;
         let first = received(&mut alerts, &sim, &mut f, 3);
         assert_eq!(first.len(), 1);
-        assert!(first[0].contains("179 s"));
+        assert!(first[0].contains("about 3 minutes"));
+        assert!(first[0].contains("walkway and entrance are clear for now"));
         f.forecast.spill_in_s = None;
         assert!(received(&mut alerts, &sim, &mut f, 4).is_empty());
         f.forecast.spill_in_s = Some(0.0);
@@ -379,6 +423,7 @@ mod tests {
         let second = received(&mut alerts, &sim, &mut f, 17);
         assert_eq!(second.len(), 1);
         assert!(second[0].contains("at the edge"));
+        assert!(!second[0].contains("clear for now"));
     }
 
     #[test]
@@ -393,7 +438,7 @@ mod tests {
         f.forecast.spill_in_s = Some(0.0);
         let first = received(&mut alerts, &sim, &mut f, 2);
         assert_eq!(first.len(), 1);
-        assert!(first[0].contains("Blockage confirmed at the passage") && first[0].contains("12 s"));
+        assert!(first[0].contains("queue is blocking the walkway") && first[0].contains("12 seconds"));
         f.alert.level = AlertLevel::Critical;
         assert!(received(&mut alerts, &sim, &mut f, 3).is_empty());
         f.alert.level = AlertLevel::Ok;
@@ -404,8 +449,8 @@ mod tests {
         f.records[0].waiting_est = None;
         let next = received(&mut alerts, &sim, &mut f, 4);
         assert_eq!(next.len(), 2);
-        assert!(next[0].contains("Blockage confirmed at the entrance"));
-        assert!(next[1].contains("Floor check needed") && !next[1].contains("0 waiting"));
+        assert!(next[0].contains("The entrance is crowded"));
+        assert!(next[1].contains("Please check the floor in person") && !next[1].contains("Nobody is waiting"));
         f.entrance.los = Los::C;
         assert!(received(&mut alerts, &sim, &mut f, 25).is_empty());
         f.records[0].status = RecordStatus::Ok;
@@ -420,10 +465,10 @@ mod tests {
         }
         let clear = received(&mut alerts, &sim, &mut f, 36);
         assert_eq!(clear.len(), 1);
-        assert!(clear[0].contains("Passage and entrance clear. Passage LOS B, entrance LOS C"));
+        assert!(clear[0].contains("walkway and entrance have both been clear for at least 10 seconds"));
         assert!(received(&mut alerts, &sim, &mut f, 37).is_empty());
         f.entrance.los = Los::E;
-        assert!(received(&mut alerts, &sim, &mut f, 38)[0].contains("Blockage confirmed at the entrance"));
+        assert!(received(&mut alerts, &sim, &mut f, 38)[0].contains("The entrance is crowded"));
     }
 
     #[test]
@@ -437,7 +482,7 @@ mod tests {
         }
         let check = alerts.observe(None, &sim, start + Duration::from_secs(12));
         assert_eq!(check.len(), 1);
-        assert!(check[0].text.contains("15 s") && check[0].text.contains("simulated link"));
+        assert!(check[0].fallback().contains("15 seconds") && check[0].fallback().contains("simulated connection"));
         assert!(alerts.observe(None, &sim, start + Duration::from_secs(30)).is_empty());
         for t in 31..=41 {
             f.t = t as f64;
@@ -453,7 +498,10 @@ mod tests {
         f.entrance.los = Los::E;
         let stale = alerts.observe(Some(&f), &sim, start + Duration::from_secs(42));
         assert_eq!(stale.len(), 1);
-        assert!(stale[0].text.contains("Floor check needed") && stale[0].text.contains("entrance"));
+        assert!(
+            stale[0].fallback().contains("Please check the floor in person")
+                && stale[0].fallback().contains("Entrance")
+        );
     }
 
     #[test]
@@ -467,10 +515,10 @@ mod tests {
         assert!(alerts.observe(Some(&f), &sim, start).is_empty());
         let partial = alerts.observe(None, &sim, start + Duration::from_secs(1));
         assert_eq!(partial.len(), 1);
-        assert!(partial[0].text.contains("15 s") && !partial[0].text.contains("entrance"));
+        assert!(partial[0].fallback().contains("15 seconds") && !partial[0].fallback().contains("Entrance"));
         let whole = alerts.observe(None, &sim, start + Duration::from_secs(15));
         assert_eq!(whole.len(), 1);
-        assert!(whole[0].text.contains("entrance"));
+        assert!(whole[0].fallback().contains("Entrance"));
         assert!(alerts.observe(None, &sim, start + Duration::from_secs(16)).is_empty());
     }
 
@@ -544,7 +592,7 @@ mod tests {
                 ..
             }]
         ));
-        assert!(notices[0].text.contains("50 s") && notices[0].text.contains(&sim.clock()));
+        assert!(notices[0].fallback().contains("50 s") && notices[0].fallback().contains(&sim.clock()));
         assert!(alerts.queue_brief(action, sim.t(), now).is_err());
     }
 
@@ -555,8 +603,10 @@ mod tests {
         let mut f = floor.frame();
         f.forecast.spill_in_s = Some(60.0);
         assert!(floor.floor_alerts.update(Some(&f), &floor.sim, Instant::now()));
+        let drafting = floor.floor_alerts.next().unwrap();
         f.alert.level = AlertLevel::Alert;
         assert!(floor.floor_alerts.update(Some(&f), &floor.sim, Instant::now()));
+        assert!(!floor.floor_alerts.is_next(&drafting));
         let first = floor.floor_alerts.take_next().unwrap();
         assert!(matches!(first.kind, NoticeKind::Passage));
         assert!(floor.floor_alerts.take_next().is_none());
@@ -565,7 +615,9 @@ mod tests {
         floor.reset();
         assert!(floor.floor_alerts.take_next().is_none());
         assert!(floor.floor_alerts.update(Some(&f), &floor.sim, Instant::now()));
+        let old_floor = floor.floor_alerts.next().unwrap();
         floor.set_site(Space::by_id("mall-supermarket").unwrap());
+        assert!(!floor.floor_alerts.is_next(&old_floor));
         assert!(floor.floor_alerts.take_next().is_none());
         let mut fresh_site = floor.frame();
         fresh_site.entrance.los = Los::D;
@@ -575,7 +627,7 @@ mod tests {
                 .floor_alerts
                 .take_next()
                 .unwrap()
-                .text
+                .fallback()
                 .contains(&floor.sim.space.name)
         );
     }
