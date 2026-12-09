@@ -90,7 +90,7 @@ pub(super) fn plan_panel(
         .into_iter()
         .map(|r| OtherOption {
             action: r.action,
-            label: r.action.label().to_string(),
+            label: start.layout.reword(r.action.label()),
             summary: r.summary,
         })
         .collect();

@@ -170,6 +170,7 @@ impl FloorAlerts {
                 waiting: *waiting,
                 forecast: forecast.clone(),
                 action,
+                noun: "checkout",
             });
         }
         let reason = if zone.check || age >= STALE_S {

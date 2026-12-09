@@ -144,12 +144,13 @@ pub fn is_json(headers: &HeaderMap) -> bool {
         })
 }
 
-/// Admin writes in open mode: settings changes, tests and the CLI actions.
+/// Admin writes in open mode: settings changes, tests, the CLI actions and clip uploads (each one
+/// costs up to 200 MB of disk and minutes of CPU, so only the server computer may start one).
 fn is_admin_write(method: &Method, path: &str) -> bool {
     method != Method::GET
         && method != Method::HEAD
         && method != Method::OPTIONS
-        && (path.starts_with("/settings") || path.starts_with("/ai/cli"))
+        && (path.starts_with("/settings") || path.starts_with("/ai/cli") || path == "/video")
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {

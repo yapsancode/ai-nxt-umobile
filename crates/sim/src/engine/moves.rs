@@ -86,11 +86,10 @@ pub fn action_staff_cost_min(a: WhatIfId, minutes: f64) -> f64 {
 
 impl Sim {
     fn lane_index(&self, lane_id: &str) -> Result<usize, String> {
-        self.layout
-            .lane_ids
-            .iter()
-            .position(|id| id == lane_id)
-            .ok_or_else(|| format!("There is no checkout with id \"{lane_id}\" on this floor."))
+        self.layout.lane_ids.iter().position(|id| id == lane_id).ok_or_else(|| {
+            self.layout
+                .reword(&format!("There is no checkout with id \"{lane_id}\" on this floor."))
+        })
     }
 
     /// Apply a low-cost move now. Reports its staff cost.
@@ -160,10 +159,10 @@ impl Sim {
             LowCostMove::ExpressLane { lane_id, max_items } => {
                 let i = self.lane_index(lane_id)?;
                 if i >= self.layout.n_staffed {
-                    return Err(format!(
+                    return Err(self.layout.reword(&format!(
                         "{} is self-service; an express lane has to be a staffed checkout.",
                         self.layout.lane_label(i)
-                    ));
+                    )));
                 }
                 let mut c = self.controls.clone();
                 if !c.behaviour.express_lanes.contains(lane_id) {

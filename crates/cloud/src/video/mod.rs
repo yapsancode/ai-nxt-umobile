@@ -1,5 +1,5 @@
 //! Upload a clip -> analysed by `scripts/vision/analyze_clip.py` -> a draft floor plan
-//! (docs/specs/video-floorplan.md). One job at a time. The clip and the blurred still frame are
+//! (docs/archive/video-floorplan.md). One job at a time. The clip and the blurred still frame are
 //! deleted when the job ends; the job folder keeps only box coordinates and the draft.
 
 pub mod hy4;

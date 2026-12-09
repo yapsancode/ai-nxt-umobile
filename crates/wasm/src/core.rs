@@ -367,7 +367,7 @@ impl Core {
         let task = Task {
             id: self.next_task_id,
             action,
-            title: action.task_title().to_string(),
+            title: self.sim.layout.reword(action.task_title()),
             zone: TASK_ZONE.to_string(),
             status: TaskStatus::Sent,
             created: self.sim.clock(),

@@ -243,7 +243,12 @@ pub fn staffing_day(
     let service_s = site.service_s.max(1.0);
     let max = (space.till_counts().0 as u32).max(1);
     let blocks = plan_blocks(start_min, arrivals_per_15, service_s, max, target_wait_s);
-    let changes = changes_of(&blocks);
+    // checkout venues keep their wording; gates, counters, kiosks and tills get their own noun
+    let word = |t: &str| crate::layout::SimLayout::try_for_space(space).map_or_else(|_| t.to_string(), |l| l.reword(t));
+    let mut changes = changes_of(&blocks);
+    for c in &mut changes {
+        c.words = word(&c.words);
+    }
     let rates: Vec<f64> = arrivals_per_15.iter().map(|a| (a / 15.0).max(0.0)).collect();
     let adaptive: Vec<u32> = blocks.iter().map(|b| b.checkouts).collect();
     let peak = adaptive.iter().copied().max().unwrap_or(1);
@@ -263,10 +268,17 @@ pub fn staffing_day(
         adaptive: a,
         seed,
         notes: vec![
-            "Checkouts needed per 15 min from Erlang C (M/G/c), staffed checkouts only; self-checkouts are spare capacity.".into(),
-            format!("A checkout is never planned above {:.0}% busy.", MAX_LOAD * 100.0),
-            "A checkout stays open through a dip of 30 minutes or less.".into(),
-            "Both policies run the same seeded customers through the simulated floor; staff walk to and from the checkouts.".into(),
+            word(
+                "Checkouts needed per 15 min from Erlang C (M/G/c), staffed checkouts only; self-checkouts are spare capacity.",
+            ),
+            word(&format!(
+                "A checkout is never planned above {:.0}% busy.",
+                MAX_LOAD * 100.0
+            )),
+            word("A checkout stays open through a dip of 30 minutes or less."),
+            word(
+                "Both policies run the same seeded customers through the simulated floor; staff walk to and from the checkouts.",
+            ),
         ],
     }
 }

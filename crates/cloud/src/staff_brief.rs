@@ -12,6 +12,8 @@ pub struct StaffForecast {
     pub waiting: u32,
     pub forecast: Forecast,
     pub action: WhatIfId,
+    /// The venue's word for a staffed lane ("checkout", "gate", "counter", "kiosk", "till").
+    pub noun: &'static str,
 }
 
 pub fn people_waiting(count: u32) -> String {
@@ -75,6 +77,30 @@ struct Draft {
 }
 
 impl StaffForecast {
+    /// The same facts, worded for this venue's noun for a staffed lane.
+    pub fn with_noun(mut self, noun: &'static str) -> Self {
+        self.noun = noun;
+        self
+    }
+
+    /// The words a model clause may use: the fixed list, plus this venue's noun (singular and plural).
+    fn queue_words(&self) -> String {
+        if self.noun == "checkout" {
+            QUEUE_WORDS.to_string()
+        } else {
+            format!("{QUEUE_WORDS} {} {}s", self.noun, self.noun)
+        }
+    }
+
+    /// What serves the line, as the built-in sentence names it ("tills" for checkouts).
+    fn servers(&self) -> String {
+        if self.noun == "checkout" {
+            "tills".to_string()
+        } else {
+            format!("{}s", self.noun)
+        }
+    }
+
     fn trend_words(&self) -> &'static str {
         match (self.forecast.queue_in_3min.round() as u32).cmp(&self.waiting) {
             std::cmp::Ordering::Less => "ease shrink fall drop shorten decrease",
@@ -96,8 +122,10 @@ impl StaffForecast {
             "capacity_per_min": self.forecast.capacity_per_min,
             "spill_in_s": self.forecast.spill_in_s,
         });
+        let prompt = PROMPT.replacen("checkout update", &format!("{} update", self.noun), 1);
         let instructions = format!(
-            "{PROMPT}\nAllowed words for either clause: {QUEUE_WORDS}. Additional current words: {CURRENT_WORDS}. Additional outlook words: {OUTLOOK_WORDS} {}.",
+            "{prompt}\nAllowed words for either clause: {}. Additional current words: {CURRENT_WORDS}. Additional outlook words: {OUTLOOK_WORDS} {}.",
+            self.queue_words(),
             self.trend_words()
         );
         // Bound the entire draft, including the client's JSON-compatibility retry. The caller
@@ -118,8 +146,9 @@ impl StaffForecast {
 
     fn render(&self, draft: Draft) -> Option<String> {
         let projected = self.forecast.queue_in_3min.round() as u32;
-        let current = clause(&draft.current, "{waiting}", CURRENT_WORDS, "")?;
-        let outlook = clause(&draft.outlook, "{projected}", OUTLOOK_WORDS, self.trend_words())?;
+        let queue = self.queue_words();
+        let current = clause(&draft.current, "{waiting}", &queue, CURRENT_WORDS, "")?;
+        let outlook = clause(&draft.outlook, "{projected}", &queue, OUTLOOK_WORDS, self.trend_words())?;
         // Each model-written clause has one quantity with a fixed meaning. The vocabulary excludes
         // new instructions, invented counts, negation and unverified claims about other zones.
         let current = current.replace("{waiting}", &self.waiting.to_string());
@@ -140,8 +169,10 @@ impl StaffForecast {
                 }
             }
             Detail::Throughput => text.push_str(&format!(
-                " Each minute, about {:.1} people join the line and the tills can serve about {:.1}.",
-                self.forecast.arrivals_per_min, self.forecast.capacity_per_min
+                " Each minute, about {:.1} people join the line and the {} can serve about {:.1}.",
+                self.forecast.arrivals_per_min,
+                self.servers(),
+                self.forecast.capacity_per_min
             )),
             Detail::None => {}
         }
@@ -205,7 +236,7 @@ fn has_number(sentence: &str) -> bool {
             })
 }
 
-fn clause<'a>(raw: &'a str, slot: &str, verbs: &str, trend: &str) -> Option<&'a str> {
+fn clause<'a>(raw: &'a str, slot: &str, queue: &str, verbs: &str, trend: &str) -> Option<&'a str> {
     let text = raw.trim().trim_end_matches('.');
     if text.len() > 100 || text.matches(slot).count() != 1 || text.split_whitespace().count() < 3 {
         return None;
@@ -213,7 +244,7 @@ fn clause<'a>(raw: &'a str, slot: &str, verbs: &str, trend: &str) -> Option<&'a 
     text.split(' ')
         .all(|word| {
             word == slot
-                || [QUEUE_WORDS, verbs, trend]
+                || [queue, verbs, trend]
                     .iter()
                     .flat_map(|list| list.split_ascii_whitespace())
                     .any(|allowed| word.eq_ignore_ascii_case(allowed))
@@ -350,7 +381,33 @@ mod tests {
                 passage_los_in_3min: Los::E,
             },
             action: WhatIfId::OpenLane2,
+            noun: "checkout",
         }
+    }
+
+    #[test]
+    fn a_gate_venue_gets_gate_wording_in_the_staff_brief() {
+        let gate = facts().with_noun("gate");
+        let text = gate
+            .render(Draft {
+                current: "There are {waiting} people at the gate.".into(),
+                outlook: "the queue could reach {projected}".into(),
+                detail: Detail::Throughput,
+            })
+            .expect("a sentence about the gate is allowed");
+        assert!(text.contains("the gates can serve"), "{text}");
+        assert!(
+            !text.to_lowercase().contains("checkout") && !text.contains("tills"),
+            "{text}"
+        );
+        // the checkout venues still refuse a word that is not on their list
+        let draft = || Draft {
+            current: "There are {waiting} people at the gate.".into(),
+            outlook: "the queue could reach {projected}".into(),
+            detail: Detail::None,
+        };
+        assert!(facts().render(draft()).is_none());
+        assert!(gate.queue_words().contains("gate gates"));
     }
 
     fn draft(outlook: &str) -> Draft {

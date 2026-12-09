@@ -214,7 +214,7 @@ pub(super) fn simulate_with(
     };
     let label = label.unwrap_or_else(|| match (action, action_at) {
         (WhatIfId::DoNothing, _) | (_, None) => "If you do nothing".to_string(),
-        (a, Some(at)) => format!("{} at {}", a.label(), &clock_of(t0 + at)[..5]),
+        (a, Some(at)) => format!("{} at {}", start.layout.reword(a.label()), &clock_of(t0 + at)[..5]),
     });
     let run = PlanRun {
         label,
@@ -342,7 +342,7 @@ pub fn try_plan(space: &Space, live: Option<&Sim>, req: &PlanRequest) -> Result<
                 .into_iter()
                 .map(|r| OtherOption {
                     action: r.action,
-                    label: r.action.label().to_string(),
+                    label: start.layout.reword(r.action.label()),
                     summary: r.summary,
                 })
                 .collect();
@@ -353,7 +353,7 @@ pub fn try_plan(space: &Space, live: Option<&Sim>, req: &PlanRequest) -> Result<
                 .into_iter()
                 .map(|r| OtherOption {
                     action: r.action,
-                    label: r.action.label().to_string(),
+                    label: start.layout.reword(r.action.label()),
                     summary: r.summary,
                 })
                 .collect();

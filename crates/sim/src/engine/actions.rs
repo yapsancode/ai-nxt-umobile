@@ -120,12 +120,10 @@ impl Sim {
         }
         c.service_each.resize(self.layout.kinds.len(), None);
         for p in patches {
-            let i = self
-                .layout
-                .lane_ids
-                .iter()
-                .position(|id| *id == p.id)
-                .ok_or_else(|| format!("There is no checkout with id \"{}\" on this floor.", p.id))?;
+            let i = self.layout.lane_ids.iter().position(|id| *id == p.id).ok_or_else(|| {
+                self.layout
+                    .reword(&format!("There is no checkout with id \"{}\" on this floor.", p.id))
+            })?;
             if let Some(v) = p.service_s {
                 if !v.is_finite() || v <= 0.0 {
                     return Err(format!(
@@ -142,7 +140,7 @@ impl Sim {
             }
         }
         if !c.staffed_open.iter().any(|&o| o) {
-            return Err("At least one staffed checkout has to stay open.".into());
+            return Err(self.layout.reword("At least one staffed checkout has to stay open."));
         }
         Sim::normalise_open(&mut c);
         Ok(c)
@@ -162,11 +160,11 @@ impl Sim {
             LineMode::IntoAisle => (c.barrier, c.reroute, c.single_line) = (Barrier::Straight, true, false),
             LineMode::Shared => {
                 if !self.layout.single_line {
-                    return Err(format!(
+                    return Err(self.layout.reword(&format!(
                         "One shared line needs 3 or more checkouts with at least 2 staffed; this floor has {} ({} staffed).",
                         self.layout.kinds.len(),
                         self.layout.n_staffed
-                    ));
+                    )));
                 }
                 (c.barrier, c.reroute, c.single_line) = (Barrier::Straight, false, true);
             }

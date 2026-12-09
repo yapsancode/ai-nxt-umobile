@@ -1,5 +1,6 @@
 //! Upload a clip, follow its analysis, and keep its numbers with the floor plan saved from the draft
-//! (docs/specs/video-floorplan.md). Manager only (the auth guard refuses staff).
+//! (docs/archive/video-floorplan.md). Uploads: the server computer in open mode, the manager in a room
+//! (the auth guard refuses everyone else).
 
 use super::common::*;
 use crate::auth::ApiErr as ApiError;
@@ -108,4 +109,55 @@ pub(super) async fn for_site(Path(site): Path<String>) -> ApiResult<Value> {
             "This floor plan was not drafted from a video.".into(),
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testkit::*;
+    use axum::extract::ConnectInfo;
+    use std::net::SocketAddr;
+
+    fn upload_from(peer: &str, host: &str) -> Request<Body> {
+        let mut r = Request::post("/api/video").body(Body::empty()).unwrap();
+        r.headers_mut().insert("host", host.parse().unwrap());
+        r.extensions_mut()
+            .insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+        r
+    }
+
+    #[tokio::test]
+    async fn in_open_mode_only_the_server_computer_may_upload_a_clip() {
+        let (app, _) = app();
+        let (st, _) = call(&app, upload_from("192.168.1.20:41000", "192.168.1.5:8080")).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "a phone on the Wi-Fi");
+        let mut tunnel = upload_from("127.0.0.1:41000", "localhost:8080");
+        tunnel
+            .headers_mut()
+            .insert("x-forwarded-for", "203.0.113.7".parse().unwrap());
+        assert_eq!(call(&app, tunnel).await.0, StatusCode::FORBIDDEN, "behind a tunnel");
+        // the server computer gets past the guard (an empty body is then refused as empty)
+        let (st, v) = call(&app, upload_from("127.0.0.1:41000", "localhost:8080")).await;
+        assert!(st != StatusCode::FORBIDDEN, "{st} {v}");
+        // reading a job's status keeps its rule: open to every device
+        let mut r = Request::get("/api/video/job-1").body(Body::empty()).unwrap();
+        r.extensions_mut()
+            .insert(ConnectInfo("192.168.1.20:41000".parse::<SocketAddr>().unwrap()));
+        assert!(call(&app, r).await.0 != StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn in_a_room_only_the_manager_may_upload_a_clip() {
+        let (app, _) = room_app();
+        let (st, _, _) = call_as(&app, "POST", "/api/video", None, None, &[]).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED, "no session");
+        let staff = join_as(&app, "Sam", "staff").await;
+        let (st, v, _) = call_as(&app, "POST", "/api/video", Some(&staff), None, &[]).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{v}");
+        let boss = join_as(&app, "Tuan", "manager").await;
+        let (st, v, _) = call_as(&app, "POST", "/api/video", Some(&boss), None, &[]).await;
+        assert!(
+            st != StatusCode::FORBIDDEN && st != StatusCode::UNAUTHORIZED,
+            "{st} {v}"
+        );
+    }
 }

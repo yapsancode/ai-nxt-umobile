@@ -128,8 +128,9 @@ impl Sim {
         if layout_changed {
             self.rebuild_slots();
             let posts = self.layout.has_barriers;
+            let shared = format!("Line merged into one shared line for all {}", self.layout.lane_nouns());
             let what = match (self.controls.single_line, self.controls.barrier, self.controls.reroute) {
-                (true, _, _) => "Line merged into one shared line for all checkouts",
+                (true, _, _) => shared.as_str(),
                 (false, Barrier::Folded, true) if posts => {
                     "Line folded into the barriers and redirected into the store"
                 }

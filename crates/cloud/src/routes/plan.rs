@@ -76,7 +76,9 @@ pub(super) async fn recommend(
     }
     let (snap, w) = compute_whatif(&s).await?;
     let cfg = s.settings().ai_config();
-    let rec = ai::recommend(&s.http, &cfg, &snap, &w).await;
+    let mut rec = ai::recommend(&s.http, &cfg, &snap, &w).await;
+    // the built-in card quotes the stock task title; say it in this venue's word
+    rec.title = s.lock().sim.layout.reword(&rec.title);
     let source = match rec.source {
         ai::Source::Hy4 => "hy4",
         ai::Source::Cli => "cli",

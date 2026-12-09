@@ -79,7 +79,7 @@ pub(super) async fn dispatch(
     };
     let title = match &closing {
         Some((label, _)) => format!("Close {label} after the last customer, then restock or help on the floor"),
-        None => b.action.task_title().to_string(),
+        None => inner.sim.layout.reword(b.action.task_title()),
     };
     let task = Task {
         id: inner.next_task_id,
@@ -118,7 +118,8 @@ pub(super) async fn dispatch(
         // Same observation the floor alerts use; the message is sent after this reply.
         let brief = inner
             .floor_alerts
-            .queue_brief(task.action, inner.sim.t(), std::time::Instant::now());
+            .queue_brief(task.action, inner.sim.t(), std::time::Instant::now())
+            .map(|f| f.with_noun(inner.sim.layout.lane_noun()));
         let notice = DispatchNotice::new(&task, &inner.sim, brief, config);
         drop(inner);
         tokio::spawn(notice.deliver(s));

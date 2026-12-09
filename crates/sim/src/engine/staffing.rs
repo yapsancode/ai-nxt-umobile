@@ -168,14 +168,14 @@ impl Sim {
                         capacity_after_per_min: (after * 10.0).round() / 10.0,
                         since: clock_of(since),
                         title: format!("Quiet: {label} can close"),
-                        reason: format!(
+                        reason: self.layout.reword(&format!(
                             "{label} was busy {busy:.0}% of the last 5 min. {} a minute arriving; the checkouts left open serve {after:.0} a minute. Close it after the last customer and free the cashier to restock or help on the floor.",
                             if rate.round() == 1.0 {
                                 "1 customer".to_string()
                             } else {
                                 format!("{rate:.0} customers")
                             }
-                        ),
+                        )),
                     });
                 }
             }

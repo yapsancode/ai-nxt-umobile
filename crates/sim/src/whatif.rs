@@ -153,14 +153,14 @@ pub fn whatif(base: &Sim, horizon: f64, seeds: &[u64]) -> WhatIf {
                 };
                 let opt = WhatIfOption {
                     id,
-                    label: id.label().to_string(),
+                    label: base.layout.reword(id.label()),
                     blocked_s: blocked.round(),
                     avg_wait_s: wait.round(),
                     peak_queue: peak,
                     passage_los: p,
                     entrance_los: e,
                     staff_delta,
-                    note: format!("{clear_txt}{extra}{entr}{gave_txt}."),
+                    note: base.layout.reword(&format!("{clear_txt}{extra}{entr}{gave_txt}.")),
                     recommended: false,
                 };
                 (opt, gave_up)

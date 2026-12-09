@@ -338,4 +338,56 @@ mod tests {
             assert!(before >= 8, "{id}: first line holds only {before} before the passage");
         }
     }
+
+    /// A gate venue says "gate" in its alerts, what-if labels and notes, task title, quiet-time
+    /// advice and errors, and never "checkout"; the two checkout sites keep their words.
+    #[test]
+    fn a_gate_venue_never_says_checkout_in_server_text() {
+        let no_checkout = |what: &str, t: &str| {
+            assert!(
+                !t.to_lowercase().replace("self-checkout", "").contains("checkout"),
+                "{what}: {t}"
+            );
+        };
+        let mut s = sim("event-entry", Preset::Spot);
+        let mut alerts = String::new();
+        for k in 0..(1200.0 / DT) as usize {
+            s.step(DT);
+            if k % 10 == 0 {
+                let a = s.snapshot().alert;
+                no_checkout("alert", &format!("{} {}", a.title, a.reason));
+                alerts.push_str(&a.reason);
+            }
+        }
+        assert!(alerts.contains("gate"), "an alert named the gate: {alerts}");
+        let w = crate::whatif::whatif(&s, 300.0, &[1]);
+        assert!(w.options.iter().any(|o| o.label.contains("gate")), "{:?}", w.options);
+        for o in &w.options {
+            no_checkout("what-if", &format!("{} / {}", o.label, o.note));
+        }
+        no_checkout("task title", &s.layout.reword(proto::WhatIfId::OpenLane2.task_title()));
+        assert_eq!(
+            s.layout.reword(proto::WhatIfId::OpenLane2.task_title()),
+            "Open another gate now"
+        );
+        let bad = s
+            .apply_patches(
+                s.controls().clone(),
+                &[crate::CheckoutPatch {
+                    id: "nope".into(),
+                    service_s: None,
+                    open: None,
+                }],
+            )
+            .unwrap_err();
+        assert!(bad.contains("no gate with id"), "{bad}");
+        // the checkout sites are untouched
+        let c = sim("demo-concourse", Preset::Spot);
+        let w = crate::whatif::whatif(&c, 300.0, &[1]);
+        assert!(
+            w.options.iter().any(|o| o.label == "Open another checkout"),
+            "{:?}",
+            w.options
+        );
+    }
 }
