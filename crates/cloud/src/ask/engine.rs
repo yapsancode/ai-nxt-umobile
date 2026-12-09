@@ -249,8 +249,8 @@ pub fn compute(space: &Space, store: Option<&HistoryStore>, it: &Intent) -> Resu
             result["recommended_checkouts"] = json!(n);
             result["meets_target"] = json!(meets);
         }
-        // answered from the live floor in `advise.rs`, never from the day's history
-        Kind::Advise | Kind::Kiosks | Kind::Layout => {
+        // answered from the live floor in `advise.rs` and `capacity.rs`, never from the day's history
+        Kind::Advise | Kind::Capacity | Kind::Kiosks | Kind::Layout => {
             result["supported"] = json!(false);
             result["note"] =
                 json!("This build can compare checkout staffing only; kiosks and layouts are not simulated yet.");

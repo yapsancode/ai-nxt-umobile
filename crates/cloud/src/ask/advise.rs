@@ -115,11 +115,11 @@ fn line_move(m: LineMode, barriers: bool) -> &'static str {
     }
 }
 
-fn lanes_word(noun: &str, n: u32) -> String {
+pub(super) fn lanes_word(noun: &str, n: u32) -> String {
     format!("{n} {noun}{} open", if n == 1 { "" } else { "s" })
 }
 
-fn cap(s: &str) -> String {
+pub(super) fn cap(s: &str) -> String {
     let mut c = s.chars();
     c.next()
         .map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
@@ -256,7 +256,7 @@ fn count_word(n: u64) -> String {
     }
 }
 
-fn num(v: &Value) -> String {
+pub(super) fn num(v: &Value) -> String {
     match v.as_f64() {
         Some(f) if f.fract() == 0.0 => format!("{}", f as i64),
         Some(f) => format!("{f}"),
@@ -342,12 +342,25 @@ pub async fn sentence(
     deadline: Duration,
     notes: &mut Vec<String>,
 ) -> (String, String) {
+    sentence_with(ADVISE_PROMPT, template, model, question, result, deadline, notes).await
+}
+
+/// `sentence` for any kind of answer that works the same way: its own prompt and built-in sentence.
+pub async fn sentence_with(
+    prompt: &str,
+    built_in: fn(&Value) -> String,
+    model: Option<&dyn TextModel>,
+    question: &str,
+    result: &Value,
+    deadline: Duration,
+    notes: &mut Vec<String>,
+) -> (String, String) {
     if let Some(m) = model.filter(|_| result["supported"] != false) {
         if m.name() == "cli" {
             notes.push("The WorkBuddy CLI is too slow for a chat turn, so the built-in sentence was used.".into());
         } else {
             let user = format!("Question: {question}\nRESULT:\n{result}\n");
-            match tokio::time::timeout(deadline, m.complete(ADVISE_PROMPT, &user)).await {
+            match tokio::time::timeout(deadline, m.complete(prompt, &user)).await {
                 Ok(Ok(text)) => {
                     let text = text.trim().to_string();
                     if !answer::looks_like_prose(&text) {
@@ -372,5 +385,5 @@ pub async fn sentence(
             }
         }
     }
-    (template(result), "template".into())
+    (built_in(result), "template".into())
 }

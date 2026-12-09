@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError, api } from '../api/client'
-import type { AskAnswer } from '../api/types'
+import type { AskAnswer, AskCapacity } from '../api/types'
 import { Icon } from './Icon'
 import { venueText, venueWords } from '../venueWords'
 import { askToSimulate, proposalToSimulate, toLoad } from './askInputs'
 import { getAutoAsk, setAutoStatus, useAutoAsk } from './askAuto'
 import { aiLabel, useApp, useVenue } from '../util'
 
-const examples = (lanes: string) => ['I expect 500 people today', `How many ${lanes} at 12:30?`]
+const examples = () => ['How many customers can we handle?', 'I expect 500 people today']
 const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms))
 
 /** The first suggestion follows the floor: a busy walkway or line asks how to reduce the crowd; a calm floor asks what it can do. */
@@ -44,6 +44,7 @@ function basedOn(a: AskAnswer): string {
 /** Only for answers about an expected crowd or staffing, and only when the server's own numbers (never the prose) give Simulate something to load. */
 function canTry(a: AskAnswer): boolean {
   const kind = a.intent?.kind
+  if (kind === 'capacity') return typeof a.capacity?.safe_per_min === 'number'
   if (kind !== 'expected_crowd' && kind !== 'staffing' && kind !== 'closing') return false
   return toLoad('', a).peak_per_min !== null
 }
@@ -57,6 +58,18 @@ function facts(result: Record<string, unknown> | undefined): { k: string; v: str
     if (typeof v === 'number' && Number.isFinite(v)) out.push({ k: k.replace(/_/g, ' '), v: Number.isInteger(v) ? String(v) : v.toFixed(1) })
     else if (typeof v === 'string' && v.length <= 12) out.push({ k: k.replace(/_/g, ' '), v })
   }
+  return out
+}
+
+/** The capacity numbers as small facts, in the venue's words ("5 /min safe now", "10 /min with Checkout 2"). */
+function capacityFacts(c: AskCapacity | null | undefined): { k: string; v: string }[] {
+  if (!c) return []
+  const out = [
+    { k: 'safe now', v: `${c.safe_per_min} /min` },
+    { k: `${c.people_in_line === 1 ? 'person fits' : 'people fit'} in line`, v: String(c.people_in_line) },
+  ]
+  if (c.safe_per_min_one_more !== undefined && c.one_more_label) out.push({ k: `with ${c.one_more_label}`, v: `${c.safe_per_min_one_more} /min` })
+  out.push({ k: 'arriving now', v: `${Number.isInteger(c.now_per_min) ? c.now_per_min : c.now_per_min.toFixed(1)} /min` })
   return out
 }
 
@@ -157,7 +170,7 @@ export function AskBox({ onOpened }: { onOpened?: () => void }) {
   }
 
   const waiting = since !== null
-  const f = ans?.intent?.kind === 'advise' ? [] : facts(ans?.result)
+  const f = ans?.intent?.kind === 'advise' ? [] : ans?.intent?.kind === 'capacity' ? capacityFacts(ans.capacity) : facts(ans?.result)
 
   return (
     <div className="askbox">
@@ -176,7 +189,7 @@ export function AskBox({ onOpened }: { onOpened?: () => void }) {
         </button>
       </form>
       <div className="ask-chips" role="group" aria-label="Example questions">
-        {[adviseQuestion(busy), ...examples(venue.lanes)].map((x) => (
+        {[adviseQuestion(busy), ...examples()].map((x) => (
           <button key={x} type="button" className="ask-chip" disabled={waiting} onClick={() => ask(x)}>
             {x}
           </button>
@@ -247,7 +260,11 @@ export function AskBox({ onOpened }: { onOpened?: () => void }) {
               )}
               <div className="ask-foot">
                 <span className="muted small">
-                  {ans.intent?.kind === 'advise' ? 'from the live floor now' : basedOn(ans)}
+                  {ans.intent?.kind === 'advise'
+                    ? 'from the live floor now'
+                    : ans.intent?.kind === 'capacity'
+                      ? 'simulated · empty floor, today’s set-up'
+                      : basedOn(ans)}
                   {ans.source === 'template' ? ' · built-in wording' : ''}
                 </span>
                 {canTry(ans) && (

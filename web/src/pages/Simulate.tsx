@@ -130,6 +130,13 @@ export function Simulate() {
       }
       setAskLoad(l)
       setCmp('fix')
+      if (l.capacity) {
+        // a capacity answer was measured from an empty shop: start there, one customer a minute above the safe rate
+        recopy.current = false
+        immediate.current = true
+        setViaVideo(false)
+        setFrom('fresh')
+      }
       if (l.peak_per_min !== null) setEdits((e) => ({ ...e, customers: Math.max(0, Math.min(30, Math.round(l.peak_per_min!))) }))
     }
     apply(takeAskLoad())
@@ -457,7 +464,11 @@ export function Simulate() {
         <div className="askload" role="status">
           <span>
             Loaded from your question: “{askLoad.question}”
-            {askLoad.peak_per_min !== null ? ` · busiest time about ${Math.round(askLoad.peak_per_min)} customers a minute` : ''}
+            {askLoad.capacity
+              ? ` · ${Math.round(askLoad.peak_per_min ?? 0)} customers a minute from an empty shop, one more than the ${askLoad.capacity.safe_per_min} a minute that stayed safe`
+              : askLoad.peak_per_min !== null
+                ? ` · busiest time about ${Math.round(askLoad.peak_per_min)} customers a minute`
+                : ''}
             {askLoad.days_used !== null ? ` · based on ${askLoad.days_used} past ${askLoad.weekday ? `${askLoad.weekday}s` : 'days'}${askLoad.synthetic ? ' (synthetic)' : ''}` : ''}
           </span>
           <button type="button" className="linkbtn small" onClick={() => setAskLoad(null)}>

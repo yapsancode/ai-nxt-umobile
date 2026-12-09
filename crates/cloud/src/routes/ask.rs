@@ -211,6 +211,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn capacity_answers_from_the_live_set_up_and_changes_nothing() {
+        let (app, state) = app();
+        engine_off(&state);
+        {
+            let mut inner = state.lock();
+            inner.sim.apply_preset(sim::Preset::Spot);
+            inner.advance(1500);
+        }
+        let floor = || {
+            let g = state.lock();
+            (
+                g.sim.snapshot().queue.length,
+                g.sim.lanes_open(),
+                g.sim.controls().clone(),
+            )
+        };
+        let before = floor();
+        let q = json!({"question": "at what capacity of people can i handle before the crowd fills"});
+        let (st, v) = call(&app, post_json("/api/ask", q.clone())).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["intent"]["kind"], "capacity");
+        assert_eq!(v["source"], "template");
+        let c = &v["capacity"];
+        assert!(c["safe_per_min"].as_u64().unwrap() >= 1, "{v}");
+        assert_eq!((c["minutes"].as_u64(), c["lanes_open"].as_u64()), (Some(15), Some(1)));
+        assert!(c["people_in_line"].as_u64().unwrap() >= 1 && c["now_per_min"].as_f64().unwrap() > 0.0);
+        assert_eq!(c["safe_per_min"], v["result"]["capacity"]["safe_per_min"]);
+        assert!(v["answer"].as_str().unwrap().contains("simulated floor"), "{v}");
+        // asking changes nothing on the live floor, and the same floor gives the same answer
+        let after = floor();
+        assert_eq!(before, after);
+        let (_, w) = call(&app, post_json("/api/ask", q)).await;
+        assert_eq!(v["capacity"], w["capacity"]);
+        assert_eq!(v["answer"], w["answer"]);
+    }
+
+    #[tokio::test]
     async fn ask_is_for_managers() {
         let (app, _) = room_app();
         let aina = join_as(&app, "Aina", "staff").await;
