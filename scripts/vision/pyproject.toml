@@ -1,0 +1,23 @@
+[project]
+name = "flowline-vision"
+version = "0.1.0"
+description = "Flowline footage tools: count accuracy on CUHK Mall, clip pipeline, no frames stored"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "numpy",
+  "scipy",
+  "opencv-python-headless",
+  "supervision",
+  "rfdetr",
+  "torch",
+  "torchvision",
+]
+[tool.uv]
+package = false
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchvision = { index = "pytorch-cpu" }

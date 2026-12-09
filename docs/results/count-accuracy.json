@@ -1,0 +1,62 @@
+{
+  "dataset": "CUHK Mall (2000 frames 640x480, head-point labels, perspective ROI)",
+  "licence_note": "Research use only. Cite Chen, Loy, Gong, Xiang, 'Feature Mining for Localised Crowd Counting', BMVC 2012; Chen, Gong, Xiang, Loy, 'Cumulative Attribute Space for Age and Crowd Density Estimation', CVPR 2013. Dataset not redistributed here; downloaded from the official CUHK page.",
+  "detector": "RF-DETR small (Apache-2.0, rfdetr package, COCO pretrained, person class), threshold 0.3, CPU",
+  "count_rule": "box bottom-centre or centre inside the ROI mask",
+  "band_rule": "terciles of ground-truth count per frame",
+  "frames": 2000,
+  "frame_selection": "all 2000 frames",
+  "mae": 10.0175,
+  "rmse": 11.117756068559878,
+  "mape": 30.529527717115272,
+  "mape_unit": "percent",
+  "bias": -9.9775,
+  "mean_gt_count": 31.157,
+  "runtime_per_frame_s": {
+    "mean": 2.741193,
+    "median": 2.4400000000000004,
+    "p95": 5.071849999999999
+  },
+  "by_band": [
+    {
+      "frames": 716,
+      "mae": 5.687150837988827,
+      "rmse": 6.272223060678329,
+      "mape_pct": 22.87543433249643,
+      "bias": -5.575418994413408,
+      "mean_gt": 24.044692737430168,
+      "band": "low",
+      "gt_range": [
+        13,
+        28
+      ]
+    },
+    {
+      "frames": 688,
+      "mae": 9.944767441860465,
+      "rmse": 10.204023374299759,
+      "mape_pct": 31.623601582775724,
+      "bias": -9.944767441860465,
+      "mean_gt": 31.34738372093023,
+      "band": "medium",
+      "gt_range": [
+        29,
+        34
+      ]
+    },
+    {
+      "frames": 596,
+      "mae": 15.303691275167786,
+      "rmse": 15.72653253274083,
+      "mape_pct": 38.461755978546,
+      "bias": -15.303691275167786,
+      "mean_gt": 39.48154362416108,
+      "band": "high",
+      "gt_range": [
+        35,
+        53
+      ]
+    }
+  ],
+  "per_frame_csv": "count-accuracy.csv"
+}
