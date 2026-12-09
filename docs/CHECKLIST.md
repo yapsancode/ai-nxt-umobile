@@ -51,7 +51,7 @@ Verified W0 myself: fmt + clippy clean, 117 tests pass, seeded eval identical to
 - [x] W1 Realism: groups arrive together  *(code + tests, checked in the app where it has UI)*
 - [x] W1 Realism: basket size sets service time; express lane  *(code + tests, checked in the app where it has UI)*
 - [x] W1 Realism: time-of-day arrival curve  *(code + tests, checked in the app where it has UI)*
-- [ ] W3 One-page "How the simulation works" with sources (Tordeux, Fruin, Poisson/gamma, Erlang C)
+- [x] W3 One-page "How the simulation works" with sources (`docs/how-the-simulation-works.md`)
 
 ## 2. Graph as the main view
 
@@ -118,7 +118,7 @@ Verified W0 myself: fmt + clippy clean, 117 tests pass, seeded eval identical to
 
 ## 9. 5G (slide only)
 
-- [ ] W3 Architecture slide: counts up, HY4, task to phones, confirmation back; strongest with no wired network
+- [x] W3 Architecture slide: counts up, HY4, task to phones, confirmation back (`docs/5g-architecture-slide.html`)
 - [~] W1 Link-drop behaviour: edge keeps counting, simple rules still alert, data "uncertain", built-in advice instead of HY4 (check what exists)
 
 ## 10. Ship
@@ -127,12 +127,19 @@ Verified W0 myself: fmt + clippy clean, 117 tests pass, seeded eval identical to
 - [ ] W3 Known gap: Simulate replay highlights the next checkout in order, not the one chosen
 - [ ] W3 Known gap: a copied built-in plan uses generic 20 s service times
 - [ ] W3 Known gap: test on a real iPad / touch (editor gestures, Safari)
-- [ ] W3 Solo (in-browser) engine synced with the new engine (wasm)
+- [x] W3 Solo (in-browser) engine rebuilt (`npm run build:engine`, `node scripts/wasm-check.mjs` passes)
 - [x] W3 End-to-end check of the joins between parts, on iPad size (Team flow, graph, Ask, Results checked at 1180x820)
-- [~] W3 Evaluation re-run on the final commit; numbers updated everywhere (eval identical so far)
-- [ ] W3 Update `docs/challenge-coverage.md`, `AGENTS.md` commands, `docs/CODEBUDDY.md`
-- [ ] W3 Republish tuandev.app/flowline
-- [ ] W3 Demo video
-- [ ] W3 Pitch deck (spine: flow -> response -> space -> 5G slide)
-- [ ] W3 Update PR #2 (push commits, description)
+- [x] W3 Evaluation re-run; eval output byte-identical to the baseline; pitch deck uses the real table
+- [x] W3 Update `docs/challenge-coverage.md`, `AGENTS.md` commands, `docs/CODEBUDDY.md`
+- [x] W3 Republish tuandev.app/flowline (new CSS/JS/wasm + count-accuracy.json verified 200)
+- [ ] W3 Demo video (not recorded yet)
+- [x] W3 Pitch deck (`docs/pitch-deck.html`, 11 slides, numbers from real runs)
+- [ ] W3 Update PR #2 (push commits, description) — needs your go-ahead
 - [ ] W3 Submit by Thu 10 Dec 12:00
+
+## Session notes (9 Dec 2026)
+
+- Claude weekly quota exhausted during Wave 1 (resets 10 Dec 15:00, after the deadline); the remaining work was finished in this session without delegation.
+- Final checks: fmt + clippy clean, 159 tests pass, eval identical, web typecheck + build OK, wasm engine rebuilt, public site republished.
+- :8080 runs the new binary from `D:/flowline-w1-verify/release/cloud.exe`; `web/dist` is the published build.
+- Unticked items are honest gaps, not hidden work. See `docs/challenge-coverage.md` for the judge-facing version.
