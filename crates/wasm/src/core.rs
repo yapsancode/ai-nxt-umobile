@@ -36,6 +36,8 @@ struct Task {
     created: String,
     ack: Option<String>,
     done: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    route_check: Option<sim::TaskRouteCheck>,
 }
 
 fn ser_action<S: serde::Serializer>(a: &WhatIfId, s: S) -> Result<S::Ok, S::Error> {
@@ -132,6 +134,13 @@ impl Core {
 
     fn drain(&mut self) {
         let new = self.sim.take_history();
+        for check in new.iter().filter_map(|event| event.task_check.as_ref()) {
+            for task in &mut self.tasks {
+                if check.task_ids.contains(&task.id) {
+                    task.route_check = Some(check.clone());
+                }
+            }
+        }
         self.history.extend(new);
         if self.history.len() > HISTORY_CAP {
             let extra = self.history.len() - HISTORY_CAP;
@@ -148,6 +157,7 @@ impl Core {
             text,
             passage_los: None,
             entrance_los: None,
+            task_check: None,
         });
         if self.history.len() > HISTORY_CAP {
             self.history.remove(0);
@@ -352,6 +362,7 @@ impl Core {
             created: self.sim.clock(),
             ack: None,
             done: None,
+            route_check: None,
         };
         self.next_task_id += 1;
         self.tasks.push(task.clone());
@@ -396,7 +407,7 @@ impl Core {
         self.log(kind, text);
         if next == Done {
             // The floor changes now; the sim logs the passage and entrance checks itself.
-            self.sim.apply_action(task.action);
+            self.sim.apply_task(task.id, task.action);
             self.drain();
         }
         to_json(&task)
@@ -532,6 +543,35 @@ mod tests {
         assert!(c.task_act(id, "decline").is_err());
         assert!(c.task_act(999, "ack").is_err());
         assert_eq!(v(&c.frame_json().unwrap())["tasks"][0]["status"], "done");
+    }
+
+    #[test]
+    fn completed_till_task_waits_for_opening_and_keeps_its_first_check() {
+        let mut c = Core::new(42);
+        c.advance(5);
+        c.set_scenario(r#"{"paused":true}"#).unwrap();
+        let t = v(&c.dispatch("open_lane_2").unwrap());
+        let id = t["id"].as_u64().unwrap() as u32;
+        let done = v(&c.task_act(id, "done").unwrap());
+        assert_eq!(done["done"], "12:00:00");
+        c.step(1.0);
+        let frame = v(&c.frame_json().unwrap());
+        assert_eq!(frame["records"][0]["frame_ts"], "12:00:00.5");
+        assert!(frame["tasks"][0].get("route_check").is_none());
+
+        c.set_scenario(r#"{"paused":false}"#).unwrap();
+        c.advance(600);
+        assert!(
+            v(&c.tasks_json().unwrap())[0].get("route_check").is_none(),
+            "time runs from the till opening"
+        );
+        c.advance(400);
+        let check = v(&c.tasks_json().unwrap())[0]["route_check"].clone();
+        assert_eq!(check["task_ids"], serde_json::json!([id]));
+        assert!(check["passage"]["density"].is_number() && check["entrance"]["density"].is_number());
+        c.set_scenario(r#"{"event":"rush"}"#).unwrap();
+        c.advance(2000);
+        assert_eq!(v(&c.frame_json().unwrap())["tasks"][0]["route_check"], check);
     }
 
     #[test]

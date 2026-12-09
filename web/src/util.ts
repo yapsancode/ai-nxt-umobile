@@ -32,9 +32,16 @@ export const gap = (a: string | null, b: string | null) => {
 }
 
 /** "sent by Tuan 12:04:09 · Aina got it 12:04:20 (11 s) · done 12:04:41" (names only when the server knows them). */
-export function taskLine(t: Task): string {
-  const parts = [`${t.sent_by ? `sent by ${t.sent_by} ` : 'sent '}${hms(t.created)}`]
-  if (t.ack) parts.push(`${t.ack_by ? `${t.ack_by} got it` : 'got it'} ${hms(t.ack)}${gap(t.created, t.ack)}`)
+export function taskLine(t: Task, wording: 'compact' | 'staff' = 'compact'): string {
+  const sender = t.sent_by ? ` by ${t.sent_by}` : ''
+  const sent = wording === 'staff' ? `Sent${sender} at` : `sent${sender}`
+  const parts = [`${sent} ${hms(t.created)}`]
+  if (t.ack) {
+    const ack = wording === 'staff'
+      ? `Acknowledged${t.ack_by ? ` by ${t.ack_by}` : ''} at`
+      : (t.ack_by ? `${t.ack_by} got it` : 'got it')
+    parts.push(`${ack} ${hms(t.ack)}${gap(t.created, t.ack)}`)
+  }
   if (t.status === 'declined') parts.push(`${t.acted_by ? `${t.acted_by} can't` : "can't"}`)
   if (t.done) {
     const by = t.acted_by && t.acted_by !== t.ack_by ? ` by ${t.acted_by}` : ''
@@ -99,6 +106,18 @@ export function recordFor(space: Space | null, records: ZoneRecord[], kind: stri
     records.find((r) => r.zone.toLowerCase().includes(kind)) ??
     null
   )
+}
+
+export function zoneName(space: Space | null, id: string): string {
+  return space?.service_points.find((s) => s.id === id)?.label
+    ?? space?.zones.find((z) => z.id === id)?.label
+    ?? (id === 'checkout_a' ? 'Checkout A' : id.replaceAll('_', ' '))
+}
+
+export function taskTitle(t: Task): string {
+  if (t.action === 'fold_line') return 'Zigzag the queue'
+  if (t.action === 'reroute') return 'Redirect the queue into the store aisle'
+  return owner(t.title)
 }
 
 export const ACTION_LABEL: Record<string, string> = {

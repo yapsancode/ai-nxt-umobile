@@ -38,6 +38,8 @@ pub struct Task {
     pub created: String,
     pub ack: Option<String>,
     pub done: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route_check: Option<sim::TaskRouteCheck>,
     /// Who sent it (session name); absent in open mode.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sent_by: Option<String>,
@@ -151,6 +153,13 @@ impl Inner {
     pub fn drain(&mut self) {
         let new = self.sim.take_history();
         for event in &new {
+            if let Some(check) = &event.task_check {
+                for task in &mut self.tasks {
+                    if check.task_ids.contains(&task.id) {
+                        task.route_check = Some(check.clone());
+                    }
+                }
+            }
             self.queue_event(Some(event));
         }
         self.history.extend(new);
@@ -179,6 +188,7 @@ impl Inner {
             text,
             passage_los: None,
             entrance_los: None,
+            task_check: None,
         };
         self.queue_event(Some(&event));
         self.history.push(event);
