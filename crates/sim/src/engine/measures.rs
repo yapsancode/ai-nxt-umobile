@@ -138,7 +138,7 @@ impl Sim {
                     let px = (c as f64 + 0.5) * 0.5;
                     let py = (r as f64 + 0.5) * 0.5;
                     let d2 = (px - a.pos[0]).powi(2) + (py - a.pos[1]).powi(2);
-                    inst[r as usize * cols + c as usize] += norm * (-d2 / (2.0 * sigma * sigma)).exp();
+                    inst[r as usize * cols + c as usize] += norm * libm::exp(-d2 / (2.0 * sigma * sigma));
                 }
             }
         }

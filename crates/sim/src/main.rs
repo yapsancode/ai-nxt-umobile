@@ -37,7 +37,7 @@ fn main() {
     let mut do_whatif = false;
     let mut do_eval = false;
     let mut do_erlang = false;
-    let mut runs = 3u64;
+    let mut runs = sim::eval::EVAL_RUNS;
     let mut json = false;
     let mut events: Vec<(f64, ScenarioEvent)> = vec![];
     let mut presets_at: Vec<(f64, Preset)> = vec![];

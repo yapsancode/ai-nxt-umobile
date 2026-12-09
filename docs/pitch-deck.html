@@ -152,12 +152,12 @@ a{color:var(--stroke)}
   <table>
     <thead><tr><th>Policy</th><th class="n">Walkway blocked (s)</th><th class="n">Obstruction→alert (s)</th><th class="n">Missed</th><th class="n">False</th><th class="n">Avg wait (s)</th><th class="n">Walk-aways</th><th class="n">Staff min</th></tr></thead>
     <tbody>
-      <tr><td>No system</td><td class="n">854</td><td class="n">—</td><td class="n">1</td><td class="n">0</td><td class="n">192</td><td class="n">26.3</td><td class="n">20</td></tr>
-      <tr><td>Simple rule (open at queue &gt; 8)</td><td class="n">249</td><td class="n">0</td><td class="n">0</td><td class="n">1</td><td class="n">62</td><td class="n">10.0</td><td class="n">31</td></tr>
-      <tr><td><b>Flowline</b> (passage LOS + forecast)</td><td class="n ok">97</td><td class="n">8</td><td class="n">0.7</td><td class="n">0</td><td class="n ok">45</td><td class="n ok">5.7</td><td class="n">32</td></tr>
+      <tr><td>No system</td><td class="n">892</td><td class="n">—</td><td class="n">1.1</td><td class="n">0</td><td class="n">181</td><td class="n">31.2</td><td class="n">20</td></tr>
+      <tr><td>Simple rule (open at queue &gt; 8)</td><td class="n">258</td><td class="n">0</td><td class="n">0</td><td class="n">1.0</td><td class="n">65</td><td class="n">11.8</td><td class="n">32</td></tr>
+      <tr><td><b>Flowline</b> (passage LOS + forecast)</td><td class="n ok">133</td><td class="n">10</td><td class="n">0.9</td><td class="n">0</td><td class="n ok">51</td><td class="n ok">7.4</td><td class="n">33</td></tr>
     </tbody>
   </table>
-  <p class="small">3 seeded runs per policy, 20-minute lunch rush on the concourse plan. `cargo run --release -p sim -- --eval` reproduces the table; `docs/specs/eval-baseline-w0.txt` is the frozen baseline.</p>
+  <p class="small">20 seeded runs per policy (averages), 20-minute lunch rush on the concourse plan; same results on Windows, Linux and in the browser. `cargo run --release -p sim -- --eval` reproduces the table; `docs/specs/eval-baseline-w0.txt` is the frozen baseline.</p>
 </section>
 
 <section class="slide">

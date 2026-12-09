@@ -139,7 +139,7 @@ impl Sim {
             let r = 0.25 * k as f64;
             for step in 0..16 {
                 let ang = step as f64 * std::f64::consts::TAU / 16.0;
-                let cand = [p[0] + r * ang.cos(), p[1] + r * ang.sin()];
+                let cand = [p[0] + r * libm::cos(ang), p[1] + r * libm::sin(ang)];
                 if self.nav.grid.free_at(Mode::Queue, cand) {
                     return cand;
                 }

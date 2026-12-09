@@ -245,6 +245,9 @@ fn run(space: &Space, policy: Policy, seed: u64) -> RunResult {
     }
 }
 
+/// Seeded runs per policy for the quoted evaluation (CLI default, the API and the docs).
+pub const EVAL_RUNS: u64 = 20;
+
 pub fn evaluate(space: &Space, seeds: &[u64]) -> Evaluation {
     let results: Vec<(Policy, Vec<RunResult>)> = par_map(&Policy::ALL, |&p| {
         (p, seeds.iter().map(|&sd| run(space, p, sd)).collect::<Vec<_>>())

@@ -64,8 +64,9 @@ impl SimLayout {
             doors
                 .iter()
                 .min_by(|a, b| {
-                    let dist =
-                        |o: &&&space::Opening| ((o.a[0] + o.b[0]) / 2.0 - p[0]).hypot((o.a[1] + o.b[1]) / 2.0 - p[1]);
+                    let dist = |o: &&&space::Opening| {
+                        libm::hypot((o.a[0] + o.b[0]) / 2.0 - p[0], (o.a[1] + o.b[1]) / 2.0 - p[1])
+                    };
                     dist(a).total_cmp(&dist(b))
                 })
                 .map(|o| door_gate(o))
@@ -263,7 +264,7 @@ impl SimLayout {
                 let r = 0.25 * k as f64;
                 for step in 0..16 {
                     let ang = step as f64 * std::f64::consts::TAU / 16.0;
-                    let cand = in_plan([p[0] + r * ang.cos(), p[1] + r * ang.sin()]);
+                    let cand = in_plan([p[0] + r * libm::cos(ang), p[1] + r * libm::sin(ang)]);
                     if !space.solid_at(cand) {
                         best = cand;
                         break 'search;

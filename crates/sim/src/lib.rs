@@ -20,6 +20,7 @@ pub mod nav;
 pub mod par;
 pub mod plan;
 pub mod qtheory;
+mod replay_math;
 pub mod rng;
 pub mod score;
 pub mod staffing_day;

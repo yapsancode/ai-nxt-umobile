@@ -52,7 +52,7 @@ impl Rng {
 
     /// Exponential with the given mean.
     pub fn exp(&mut self, mean: f64) -> f64 {
-        -mean * (1.0 - self.f64()).max(1e-12).ln()
+        -mean * libm::log((1.0 - self.f64()).max(1e-12))
     }
 
     /// Gamma(k, mean/k) for integer k: sum of k exponentials. k = 4 gives CV 0.5, typical of tills.
@@ -64,7 +64,7 @@ impl Rng {
     pub fn normal(&mut self, mean: f64, sd: f64) -> f64 {
         let u1 = (1.0 - self.f64()).max(1e-12);
         let u2 = self.f64();
-        mean + sd * (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
+        mean + sd * (-2.0 * libm::log(u1)).sqrt() * libm::cos(std::f64::consts::TAU * u2)
     }
 }
 

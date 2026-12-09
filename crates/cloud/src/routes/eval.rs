@@ -12,9 +12,11 @@ pub(super) async fn get_evaluation(State(s): State<Shared>) -> ApiResult<Evaluat
     let mut ev = match cached {
         Some(e) => e,
         None => {
-            // ~2 s of CPU; computed once per site, then cached.
+            // 20 seeds (~3 s of CPU, run once per site, then cached): with 3 seeds the averages
+            // swung by ~30 % between draws, which is too noisy to quote.
             let id = space.id.clone();
-            let e = tokio::task::spawn_blocking(move || sim::evaluate(&space, &[1, 2, 3]))
+            let seeds: Vec<u64> = (1..=sim::eval::EVAL_RUNS).collect();
+            let e = tokio::task::spawn_blocking(move || sim::evaluate(&space, &seeds))
                 .await
                 .map_err(|e| internal(format!("evaluation failed: {e}")))?;
             s.lock().evals.insert(id, e.clone());

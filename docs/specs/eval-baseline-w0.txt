@@ -1,8 +1,8 @@
 demo-concourse · Lunch rush, 20 min: 6/min, rush 12/min (3-9 min), 9/min, bus group 14/min (14-16 min), 6/min; 18 passers/min
 
 policy                                       blocked s  obs→alert  missed  false    wait s   abandon staff min
-No system                                          854          -     1.0    0.0       192      26.3        20
-Simple rule (alert and open at queue > 8)          249          0     0.0    1.0        62      10.0        31
-Flowline (passage LOS + forecast)                   97          8     0.7    0.0        45       5.7        32
+No system                                          892          -     1.1    0.0       181      31.2        20
+Simple rule (alert and open at queue > 8)          258          0     0.0    1.0        65      11.8        32
+Flowline (passage LOS + forecast)                  133         10     0.9    0.0        51       7.4        33
 
-3 seeded runs per policy, 0.5 s
+20 seeded runs per policy, 2.8 s
