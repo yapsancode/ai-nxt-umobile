@@ -2,7 +2,6 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { ApiError, adminPin, api, isSolo } from '../api/client'
 import type { ProviderPreset, Settings as S, SettingsTest, TeamModels } from '../api/types'
 import { DataKept, Pill } from '../components/Widgets'
-import { PersonalAI } from './PersonalAI'
 
 export function Settings() {
   return (
@@ -23,7 +22,11 @@ function Connections() {
   useEffect(() => {
     let mounted = true
     Promise.all([api.teamModels(), api.providers()]).then(([summary, options]) => {
-      if (mounted) { setTeam(summary); setPresets(options) }
+      if (mounted) {
+        setTeam(summary)
+        setPresets(options)
+        setEditing(summary.editable && !summary.telegram_model && !summary.recommendation_model)
+      }
     }).catch((e: Error) => { if (mounted) setError(e.message) })
     return () => { mounted = false }
   }, [])
@@ -31,25 +34,24 @@ function Connections() {
   if (error) return <p className="err" role="alert">{error}</p>
   if (!team) return <p className="muted">Loading team connection…</p>
   return (
-    <>
-      <section className="card form">
-        <h2>Team AI connection</h2>
-        <p className="muted">Save one provider key on the host for everyone in this session.</p>
+    <section className="card form">
+      <h2>Team AI connection</h2>
+      <p className="muted">One saved key powers supervisor recommendations and briefings for the staff Telegram group.</p>
+      {team.telegram_model === team.recommendation_model ? (
+        <div><span className="hint">Current model</span><div className="mono">{team.telegram_model ?? 'Built-in advice and briefings'}</div></div>
+      ) : (
         <div className="two">
           <div><span className="hint">Telegram briefings</span><div className="mono">{team.telegram_model ?? 'Built-in wording'}</div></div>
           <div><span className="hint">Supervisor recommendations</span><div className="mono">{team.recommendation_model ?? 'Built-in advice'}</div></div>
         </div>
-        {team.editable && (
-          <div className="actions">
-            <button className="btn" type="button" aria-expanded={editing} onClick={() => setEditing(!editing)}>
-              {editing ? 'Close team settings' : 'Configure team connection'}
-            </button>
-          </div>
-        )}
-        {editing && <TeamEditor presets={presets} onSaved={setTeam} />}
-      </section>
-      <PersonalAI presets={presets.filter((p) => p.openrouter_model)} />
-    </>
+      )}
+      {team.editable && !editing && (
+        <div className="actions">
+          <button className="btn" type="button" onClick={() => setEditing(true)}>Configure team connection</button>
+        </div>
+      )}
+      {editing && <TeamEditor presets={presets} onSaved={setTeam} />}
+    </section>
   )
 }
 
@@ -62,6 +64,7 @@ function TeamEditor({ presets, onSaved }: { presets: ProviderPreset[]; onSaved: 
   const [locked, setLocked] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const [testing, setTesting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [test, setTest] = useState<SettingsTest | null>(null)
   const choices = presets.filter((p) => p.openrouter_model)
@@ -108,6 +111,9 @@ function TeamEditor({ presets, onSaved }: { presets: ProviderPreset[]; onSaved: 
   const s = draft
   const keySaved = saved.api_key_set && saved.base_url === s.base_url.trim().replace(/\/+$/, '')
   const dirty = s !== saved || key.trim() !== ''
+  const canTest = s.engine !== 'off' && (keySaved || Boolean(key.trim()))
+  const saveOnly = mode === 'custom' && !canTest
+  const submitLabel = saveOnly ? 'Save for team' : keySaved && !dirty ? 'Test connection' : 'Save and test'
 
   function change(patch: Partial<S>) {
     setDraft({ ...s, ...patch })
@@ -134,27 +140,28 @@ function TeamEditor({ presets, onSaved }: { presets: ProviderPreset[]; onSaved: 
     setBusy(true)
     setError('')
     setMessage('')
+    setTest(null)
     try {
-      const v = await api.saveSettings({
-        provider: s.provider, base_url: s.base_url, fast_model: s.fast_model, deep_model: s.deep_model,
-        engine: s.engine, codebuddy_cmd: s.codebuddy_cmd, timeout_s: s.timeout_s, api_key: key.trim() || undefined,
-      })
-      accept(v)
-      setKey('')
-      setTest(null)
-      setMessage('Saved for the team.')
-      onSaved(await api.teamModels())
+      if (dirty) {
+        const v = await api.saveSettings({
+          provider: s.provider, base_url: s.base_url, fast_model: s.fast_model, deep_model: s.deep_model,
+          engine: s.engine, codebuddy_cmd: s.codebuddy_cmd, timeout_s: s.timeout_s, api_key: key.trim() || undefined,
+        })
+        accept(v)
+        setKey('')
+        setMessage('Saved for the team.')
+        onSaved(await api.teamModels())
+      }
+      if (canTest) {
+        setTesting(true)
+        setTest(await api.testSettings())
+      }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not save team settings')
-    } finally { setBusy(false) }
-  }
-
-  async function testSaved() {
-    setBusy(true)
-    setError('')
-    try { setTest(await api.testSettings()) }
-    catch (e) { setError(e instanceof Error ? e.message : 'Connection test failed') }
-    finally { setBusy(false) }
+      setError(e instanceof Error ? e.message : 'Could not finish setting up the team connection')
+    } finally {
+      setTesting(false)
+      setBusy(false)
+    }
   }
 
   return (
@@ -172,7 +179,6 @@ function TeamEditor({ presets, onSaved }: { presets: ProviderPreset[]; onSaved: 
             <option value="direct">Model provider (direct)</option>
             {gateway && <option value="openrouter">OpenRouter (one key for all three models)</option>}
           </select>
-          <span className="hint">Both tasks use <strong>{s.fast_model}</strong>.</span>
         </label>
       )}
       {mode === 'custom' && (
@@ -188,21 +194,23 @@ function TeamEditor({ presets, onSaved }: { presets: ProviderPreset[]; onSaved: 
             </select>
           </label>
           {s.engine === 'codebuddy' && <label>CodeBuddy command<input className="input mono" value={s.codebuddy_cmd} required disabled={busy} onChange={(e) => change({ codebuddy_cmd: e.target.value })} /></label>}
-          <label>Timeout (seconds)<input className="input mono" type="number" min={1} max={120} value={s.timeout_s} required disabled={busy} onChange={(e) => change({ timeout_s: Number(e.target.value) })} /></label>
+          <label>Recommendation timeout (seconds)<input className="input mono" type="number" min={1} max={120} value={s.timeout_s} required disabled={busy} onChange={(e) => change({ timeout_s: Number(e.target.value) })} /></label>
         </>
       )}
       <label>Team API key
         <input className="input mono" type="password" autoComplete="new-password" disabled={busy || !window.isSecureContext}
           required={mode !== 'custom' && !keySaved} value={key} placeholder={keySaved ? 'Leave blank to keep the saved key' : 'Enter a key from the selected provider'}
-          onChange={(e) => { setKey(e.target.value); setMessage(''); setTest(null) }} />
+          onChange={(e) => { setKey(e.target.value); setMessage(''); setError(''); setTest(null) }} />
         <span className="hint">{!window.isSecureContext ? 'Open Flowline over HTTPS or localhost to enter a key.' : keySaved ? `Saved on the host · ${saved.api_key_hint}` : 'The team shares this provider’s quota.'}</span>
       </label>
       <div className="actions">
-        <button className="btn primary" disabled={busy || !mode || (mode !== 'custom' && !keySaved && !key.trim())}>Save for team</button>
-        <button className="btn" type="button" disabled={busy || dirty || !keySaved || s.engine === 'off'} onClick={testSaved}>Test saved Telegram model</button>
+        <button className="btn primary" disabled={busy || !mode || (!dirty && !canTest) || (mode !== 'custom' && !keySaved && !key.trim())}>
+          {busy ? (testing ? 'Testing…' : 'Saving…') : submitLabel}
+        </button>
       </div>
       {message && <p className="muted" role="status">{message}</p>}
-      {test && <div className={`check ${test.ok ? 'ok' : 'red'}`}><Pill tone={test.ok ? 'green' : 'red'}>{test.ok ? 'Connected' : 'Failed'}</Pill> {test.message}</div>}
+      {testing && <p className="muted" role="status">Waiting for {s.fast_model} to reply (up to {Math.max(60, s.timeout_s)} seconds)…</p>}
+      {test && <div role="status" className={`check ${test.ok ? 'ok' : 'red'}`}><Pill tone={test.ok ? 'green' : 'red'}>{test.ok ? 'Connected' : 'Failed'}</Pill> {test.message}</div>}
       {error && <p className="err" role="alert">{error}</p>}
     </form>
   )

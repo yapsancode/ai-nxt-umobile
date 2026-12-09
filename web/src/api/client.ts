@@ -5,7 +5,6 @@ import type {
   Frame,
   Health,
   Me,
-  PersonalConnection,
   ProviderPreset,
   Role,
   PlanRequest,
@@ -71,12 +70,6 @@ export class ApiError extends Error {
 }
 
 export const UNAUTH_EVENT = 'flowline:unauth'
-// Only this loaded tab owns the credential. Never put it in browser storage, a URL, or a shared setting.
-let personal: PersonalConnection | null = null
-export const personalAI = {
-  current: () => personal,
-  set: (value: PersonalConnection | null) => { personal = value },
-}
 const PIN_KEY = 'flowline_admin_pin'
 
 /** The admin PIN lives in sessionStorage only (gone when the tab closes). */
@@ -96,11 +89,6 @@ export const adminPin = {
       /* private mode: keep going without storage */
     }
   },
-}
-
-export function clearTabCredentials() {
-  personalAI.set(null)
-  adminPin.set('')
 }
 
 async function http<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
@@ -166,8 +154,8 @@ export const api = {
   setScenario: (p: ScenarioPatch) =>
     local ? viaLocal((e) => e.setScenario(p as Parameters<LocalEngine['setScenario']>[0])) : http<ScenarioControls>('/api/scenario', 'POST', p),
   whatif: () => (local ? viaLocal((e) => e.whatif()) : http<WhatIf>('/api/whatif')),
-  recommend: () => (local ? needsServer('AI advice') : http<Recommendation>('/api/recommend', 'POST', { personal })),
-  dispatch: (action: WhatIfId) => (local ? viaLocal((e) => e.dispatch(action)) : http<Task>('/api/dispatch', 'POST', { action, personal })),
+  recommend: () => (local ? needsServer('AI advice') : http<Recommendation>('/api/recommend', 'POST')),
+  dispatch: (action: WhatIfId) => (local ? viaLocal((e) => e.dispatch(action)) : http<Task>('/api/dispatch', 'POST', { action })),
   taskAct: (id: number, act: 'ack' | 'done' | 'decline') =>
     local ? viaLocal((e) => e.taskAct(id, act)) : http<Task>(`/api/tasks/${id}/${act}`, 'POST', {}),
   tasks: () => (local ? viaLocal((e) => e.tasks()) : http<Task[]>('/api/tasks')),
@@ -178,7 +166,6 @@ export const api = {
   testSettings: () => (local ? needsServer('Settings') : http<SettingsTest>('/api/settings/test', 'POST', {})),
   providers: () => http<ProviderPreset[]>('/api/ai/providers'),
   teamModels: () => http<TeamModels>('/api/ai/team'),
-  testPersonal: (connection: PersonalConnection) => http<SettingsTest>('/api/ai/test', 'POST', connection),
   plan: (r: PlanRequest) => (local ? viaLocal<PlanResult>((e) => e.plan(r)) : planWithRetry(r)),
   health: () =>
     local ? Promise.resolve<Health>({ ok: true, room_required: false, started_at: started, devices: 0 }) : http<Health>('/api/health'),
@@ -186,7 +173,7 @@ export const api = {
   join: (code: string, name: string, role: Role) =>
     local ? Promise.resolve(SOLO_ME) : http<Me>('/api/join', 'POST', { code, name, role }),
   leave: () => {
-    clearTabCredentials()
+    adminPin.set('')
     return local ? Promise.resolve({ ok: true }) : http<{ ok: boolean }>('/api/leave', 'POST', {})
   },
   dataKept: () => (local ? needsServer('Data kept') : http<DataKept>('/api/data-kept')),

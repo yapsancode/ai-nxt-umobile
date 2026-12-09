@@ -250,12 +250,6 @@ export interface SettingsTest {
   message: string
 }
 
-export interface PersonalConnection {
-  base_url: string
-  model: string
-  api_key: string
-}
-
 export interface ProviderPreset {
   provider: Settings['provider']
   name: string
@@ -285,9 +279,8 @@ Endpoints (all JSON; dev server proxies /api to http://localhost:8080):
   GET  /api/whatif                        → WhatIf          (forks the live state, runs 10 min ahead)
   GET  /api/ai/providers                  → ProviderPreset[]
   GET  /api/ai/team                       → TeamModels
-  POST /api/ai/test   PersonalConnection  → SettingsTest
-  POST /api/recommend { personal? }       → Recommendation
-  POST /api/dispatch  { action: WhatIfId, personal? } → Task
+  POST /api/recommend                     → Recommendation
+  POST /api/dispatch  { action: WhatIfId } → Task
   POST /api/tasks/{id}/ack | /done | /decline → Task      (done applies the action to the floor)
   GET  /api/tasks                         → Task[]
   GET  /api/history                       → HistoryEvent[]

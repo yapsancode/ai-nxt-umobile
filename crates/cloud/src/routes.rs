@@ -2,7 +2,7 @@
 
 use crate::ai;
 use crate::auth::{self, ApiErr as ApiError, Ctx, Role};
-use crate::settings::{PRESETS, PersonalConnection, Settings, SettingsUpdate};
+use crate::settings::{PRESETS, Settings, SettingsUpdate};
 use crate::state::{Shared, TASK_ZONE, Task, TaskStatus};
 use crate::telegram::{Delivery, DispatchNotice};
 use axum::Extension;
@@ -74,7 +74,6 @@ pub fn router(state: Shared, dist: Option<PathBuf>) -> Router {
         .route("/settings/test", post(test_settings))
         .route("/ai/providers", get(async || Json(PRESETS)))
         .route("/ai/team", get(team_models))
-        .route("/ai/test", post(test_personal))
         .route("/data-kept", get(data_kept))
         .route("/plan", post(post_plan))
         .route("/health", get(health).options(health_options))
@@ -341,9 +340,17 @@ async fn get_whatif(State(s): State<Shared>) -> ApiResult<Value> {
     Ok(Json(crate::ids::whatif_json(&compute_whatif(&s).await?.1)))
 }
 
-#[derive(Default, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 struct AdviceBody {
-    personal: Option<PersonalConnection>,
+    // Older tabs may still send a private key. Require a refresh before using the team's quota.
+    personal: Option<serde::de::IgnoredAny>,
+}
+
+fn require_team_connection(personal: Option<serde::de::IgnoredAny>) -> Result<(), ApiError> {
+    if personal.is_some() {
+        return Err(bad("Refresh Flowline to use the shared team connection"));
+    }
+    Ok(())
 }
 
 async fn recommend(
@@ -351,13 +358,14 @@ async fn recommend(
     Extension(ctx): Extension<Ctx>,
     body: Option<Json<AdviceBody>>,
 ) -> ApiResult<ai::Recommendation> {
+    require_team_connection(body.and_then(|b| b.0.personal))?;
     if !s
         .auth
         .rate_ok(&ctx.key, "recommend", 5, std::time::Duration::from_secs(60))
     {
         return Err(ApiError::busy());
     }
-    let cfg = s.settings().for_request(body.and_then(|b| b.0.personal)).map_err(bad)?;
+    let cfg = s.settings().ai_config();
     let (snap, w) = compute_whatif(&s).await?;
     let rec = ai::recommend(&s.http, &cfg, &snap, &w).await;
     let source = match rec.source {
@@ -375,14 +383,14 @@ async fn recommend(
 struct DispatchBody {
     #[serde(with = "crate::ids")]
     action: WhatIfId,
-    personal: Option<PersonalConnection>,
+    personal: Option<serde::de::IgnoredAny>,
 }
 
 async fn dispatch(State(s): State<Shared>, Extension(ctx): Extension<Ctx>, Json(b): Json<DispatchBody>) -> Response {
-    let config = match s.settings().for_request(b.personal) {
-        Ok(cfg) => cfg,
-        Err(e) => return bad(e).into_response(),
-    };
+    if let Err(e) = require_team_connection(b.personal) {
+        return e.into_response();
+    }
+    let config = s.settings().ai_config();
     let mut inner = s.lock();
     inner.note_dispatch();
     let task = Task {
@@ -590,21 +598,6 @@ async fn post_settings(State(s): State<Shared>, Json(u): Json<SettingsUpdate>) -
 async fn test_settings(State(s): State<Shared>) -> Json<SettingsTest> {
     let cfg = s.settings().ai_config();
     Json(ai::test_connection(&s.http, &cfg).await)
-}
-
-async fn test_personal(
-    State(s): State<Shared>,
-    Extension(ctx): Extension<Ctx>,
-    Json(personal): Json<PersonalConnection>,
-) -> ApiResult<SettingsTest> {
-    if !s
-        .auth
-        .rate_ok(&ctx.key, "ai-test", 10, std::time::Duration::from_secs(60))
-    {
-        return Err(ApiError::busy());
-    }
-    let cfg = s.settings().for_request(Some(personal)).map_err(bad)?;
-    Ok(Json(ai::test_connection(&s.http, &cfg).await))
 }
 
 async fn data_kept(State(s): State<Shared>) -> Json<DataKept> {
@@ -837,11 +830,7 @@ mod tests {
             } else {
                 WhatIfId::OpenLane2
             };
-            let mut body = json!({"action": action.id_str()});
-            if id == 1 {
-                body["personal"] =
-                    json!({"base_url":format!("{base}/v1"),"model":"my-flash","api_key":"tab-model-key"});
-            }
+            let body = json!({"action": action.id_str()});
             let (status, task) = call(&app, post_json("/api/dispatch", body)).await;
             assert_eq!(status, StatusCode::OK);
             assert_eq!(task["telegram"], "pending");
@@ -852,7 +841,7 @@ mod tests {
             assert_eq!(text.contains("in 3 minutes"), id != 2);
             assert_eq!(text.contains("Last observation"), id == 2);
             assert_eq!(text.contains("shoppers are in line"), id == 1);
-            assert_eq!(text.contains("Queue brief · my-flash"), id == 1);
+            assert_eq!(text.contains("Queue brief · hy4-flash"), id == 1);
             assert!(!text.contains("model-key"));
             assert_eq!(text.contains("Queue brief · built-in"), id != 1);
             assert!(!text.contains("Evacuate"));
@@ -860,15 +849,8 @@ mod tests {
                 assert!(prompts.try_recv().is_err(), "stale counts must bypass the model");
             } else {
                 let (authorization, model, facts) = prompts.try_recv().unwrap();
-                assert_eq!(model, if id == 1 { "my-flash" } else { "hy4-flash" });
-                assert_eq!(
-                    authorization,
-                    if id == 1 {
-                        "Bearer tab-model-key"
-                    } else {
-                        "Bearer host-model-key"
-                    }
-                );
+                assert_eq!(model, "hy4-flash");
+                assert_eq!(authorization, "Bearer host-model-key");
                 assert_eq!(facts["approved_action"], action.id_str());
                 assert_eq!(facts.as_object().unwrap().len(), 6);
                 assert_eq!(facts["waiting"].as_u64(), Some(state.lock().sim.queue_len() as u64));
@@ -929,7 +911,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn personal_connections_follow_the_request_and_leave_host_settings_alone() {
+    async fn managers_share_the_host_model_and_old_private_overrides_are_rejected() {
         let (app, state) = room_app();
         let a = join_as(&app, "A", "manager").await;
         let b = join_as(&app, "B", "manager").await;
@@ -948,60 +930,33 @@ mod tests {
         state
             .settings()
             .update(SettingsUpdate {
-                base_url: Some(base.clone()),
-                engine: Some(crate::settings::Engine::Off),
+                base_url: Some(base),
+                api_key: Some("shared-test-key".into()),
+                deep_model: Some("team-model".into()),
                 ..Default::default()
             })
             .unwrap();
-        let profile = |model: &str, key: &str| json!({"base_url":base,"model":model,"api_key":key});
-        let a_profile = profile("model-a", "test-private-a");
-        let (st, result, _) = call_as(&app, "POST", "/api/ai/test", Some(&a), Some(a_profile.clone()), &[]).await;
-        assert_eq!(st, StatusCode::OK);
-        assert_eq!(result["ok"], true);
-        assert_eq!(calls.recv().await.unwrap().0, "Bearer test-private-a");
-
-        for (session, model, key) in [(&a, "model-a", "test-private-a"), (&b, "model-b", "test-private-b")] {
-            let (st, rec, _) = call_as(
-                &app,
-                "POST",
-                "/api/recommend",
-                Some(session),
-                Some(json!({"personal":profile(model,key)})),
-                &[],
-            )
-            .await;
+        for (session, body) in [(&a, None), (&b, Some(json!({"personal":null})))] {
+            let (st, rec, _) = call_as(&app, "POST", "/api/recommend", Some(session), body, &[]).await;
             assert_eq!(st, StatusCode::OK);
             assert_eq!(rec["source"], "api");
-            assert_eq!(rec["model"], model);
-            assert!(!rec.to_string().contains(key));
+            assert_eq!(rec["model"], "team-model");
+            assert!(!rec.to_string().contains("shared-test-key"));
             let (auth, called_model) = calls.recv().await.unwrap();
-            assert_eq!(auth.to_str().unwrap(), format!("Bearer {key}"));
-            assert_eq!(called_model, model);
+            assert_eq!(auth, "Bearer shared-test-key");
+            assert_eq!(called_model, "team-model");
         }
-        let (_, default_rec, _) = call_as(&app, "POST", "/api/recommend", Some(&b), None, &[]).await;
-        assert_eq!(default_rec["source"], "fallback");
-        assert!(!state.settings().public().api_key_set);
         assert_eq!(
-            call_as(&app, "POST", "/api/ai/test", Some(&staff), Some(a_profile.clone()), &[])
+            call_as(&app, "POST", "/api/settings", Some(&staff), Some(json!({})), &[])
                 .await
                 .0,
             StatusCode::FORBIDDEN
         );
-        let mut invalid = a_profile;
-        invalid["base_url"] = json!("https://unapproved.invalid");
-        assert_eq!(
-            call_as(
-                &app,
-                "POST",
-                "/api/dispatch",
-                Some(&a),
-                Some(json!({"action":"open_lane_2","personal":invalid})),
-                &[]
-            )
-            .await
-            .0,
-            StatusCode::BAD_REQUEST
-        );
+        for route in ["/api/recommend", "/api/dispatch"] {
+            let old_body = json!({"action":"open_lane_2","personal":{"api_key":"old-tab-key"}});
+            let (status, _, _) = call_as(&app, "POST", route, Some(&a), Some(old_body), &[]).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+        }
         assert!(state.lock().tasks.is_empty());
         assert!(calls.try_recv().is_err());
         server.abort();

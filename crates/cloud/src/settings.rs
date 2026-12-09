@@ -7,14 +7,6 @@ use std::path::{Path, PathBuf};
 
 pub const TOKENHUB_URL: &str = "https://tokenhub.tencentmaas.com/v1";
 
-/// Manager-selected connections are supplied with each AI request and never persisted.
-#[derive(Deserialize)]
-pub struct PersonalConnection {
-    pub base_url: String,
-    pub model: String,
-    pub api_key: String,
-}
-
 #[derive(Serialize)]
 pub struct ProviderPreset {
     provider: Provider,
@@ -260,49 +252,6 @@ impl SettingsStore {
         }
     }
 
-    pub fn for_request(&self, personal: Option<PersonalConnection>) -> Result<AiConfig, String> {
-        let Some(personal) = personal else {
-            return Ok(self.ai_config());
-        };
-        let base = personal.base_url.trim().trim_end_matches('/');
-        // Only a host administrator may introduce a new upstream destination.
-        if !PRESETS.iter().any(|p| p.base_url == base) && base != self.stored.base_url.trim_end_matches('/') {
-            return Err("Choose a listed provider or use the custom base URL configured by the host".into());
-        }
-        let url = reqwest::Url::parse(base).map_err(|_| "Invalid provider URL")?;
-        let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-        if (url.scheme() != "https" && !(url.scheme() == "http" && loopback))
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-        {
-            return Err("Use a plain HTTPS base URL, or HTTP on localhost".into());
-        }
-        let model = personal.model.trim();
-        if model.is_empty()
-            || model.len() > 180
-            || !model
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-._/:@".contains(&b))
-        {
-            return Err("Enter a valid model ID from your provider".into());
-        }
-        let key = personal.api_key.trim();
-        if key.is_empty() || key.len() > 4096 || !key.bytes().all(|b| b.is_ascii_graphic()) || model.contains(key) {
-            return Err("Enter a valid personal API key".into());
-        }
-        Ok(AiConfig {
-            base_url: base.into(),
-            api_key: Some(key.into()),
-            fast_model: model.into(),
-            deep_model: model.into(),
-            engine: Engine::Api,
-            codebuddy_cmd: String::new(),
-            timeout_s: self.stored.timeout_s,
-        })
-    }
-
     /// Merge an update, persist, return the public view. `Err` carries a user-facing message.
     pub fn update(&mut self, u: SettingsUpdate) -> Result<Settings, String> {
         let mut next = self.stored.clone();
@@ -478,7 +427,7 @@ mod tests {
         .unwrap();
         let again = SettingsStore::load(Some(path.clone()), None);
         assert!(again.public().api_key_set);
-        let cfg = again.for_request(None).unwrap();
+        let cfg = again.ai_config();
         assert_eq!(cfg.fast_model, "gemini-4-hydrogen");
         assert_eq!(cfg.deep_model, cfg.fast_model);
         assert_eq!(cfg.api_key.as_deref(), Some("sk-persisted-0123456789"));
