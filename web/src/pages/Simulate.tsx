@@ -6,6 +6,7 @@ import { Icon } from '../components/Icon'
 import { planErrorText } from '../components/Owner'
 import { SimGraphStage } from '../components/SimGraphStage'
 import { AskBox } from '../components/AskBox'
+import { CompareFixes } from '../components/CompareFixes'
 import { ASK_EVENT, takeAskLoad, type AskLoad } from '../components/askInputs'
 import { SendTo, type Assignee } from '../components/team/SendTo'
 import { markersFromEdits } from '../components/chart/markers'
@@ -75,6 +76,8 @@ export function Simulate() {
 
   const reqId = useRef(0)
   const immediate = useRef(true)
+  /** Last request sent; the Compare fixes table re-runs each option from these same conditions. */
+  const lastReq = useRef<PlanRequest | null>(null)
   // take a fresh copy of the live floor when the view opens and on 'Copy live again';
   // every other adjustment re-runs from that same frozen moment
   const recopy = useRef(true)
@@ -131,11 +134,15 @@ export function Simulate() {
         checkouts: st ? planCheckouts(edits, st) : [],
         line: edits.line ?? st?.line ?? 'normal',
         line_at_s: edits.lineAt,
+        ...(edits.behaviourPreset ? { behaviour_preset: edits.behaviourPreset } : {}),
+        space_use: true,
+        seed: 42,
       }
       if (from === 'live' && recopy.current) {
         req.recopy = true
         recopy.current = false
       }
+      lastReq.current = req
       api
         .plan(req)
         .then((r) => {
@@ -264,6 +271,8 @@ export function Simulate() {
               edits={edits}
               onCustomers={(n) => set((e) => ({ ...e, customers: n === start.customers ? null : n }))}
               onPassers={(n) => set((e) => ({ ...e, passers: n === start.passers ? null : n }))}
+              behaviourPreset={edits.behaviourPreset}
+              onBehaviourPreset={(v) => set((e) => ({ ...e, behaviourPreset: v }))}
               onCheckout={(id, patch) => set((e) => editCheckout(e, start, id, patch))}
               onCheckoutAt={(id, at_s) => set((e) => editCheckout(e, start, id, { at_s }))}
               onLine={setLine}
@@ -351,6 +360,7 @@ export function Simulate() {
                   </div>
                 )}
                 <div className="verdict-s muted">{owner(res.verdict)}</div>
+                <CompareFixes base={res ? lastReq.current : null} checkouts={start?.checkouts ?? []} />
               </>
             )}
           </section>

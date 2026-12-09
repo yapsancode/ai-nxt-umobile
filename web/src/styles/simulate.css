@@ -70,6 +70,14 @@
 .orow > span:first-child { color: var(--text); white-space: nowrap; }
 .orow > span:last-child { text-align: right; }
 .verdict-s { font-size: 11.5px; line-height: 1.4; margin-top: 4px; }
+.compare { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
+.compare > p { margin: 6px 0; }
+.compare-tbl { font-size: 11.5px; }
+.compare-tbl .block { display: block; }
+.compare-tbl tr.best { background: var(--green-a08); }
+.compare-tbl tr.best td:first-child { border-left: 2px solid var(--green); }
+.compare-tbl .chip.ok { margin-left: 6px; color: var(--green); border-color: var(--green-a30); }
+.compare-tbl .num { text-align: right; font-variant-numeric: tabular-nums; }
 .simfoot { position: sticky; bottom: 0; background: var(--card); border-top: 1px solid var(--line); padding: 8px 12px; display: flex; align-items: center; gap: 8px; margin-top: auto; flex: none; }
 .simfoot .btn { flex: 1; height: 36px; font-size: 13px; }
 .err-s { color: var(--red); font: 400 11px var(--mono); }

@@ -15,8 +15,10 @@ export interface PanelEdits {
   line: LineMode | null
   lineAt: number
   events: PlanEvent[]
+  /** A named behaviour bundle from the engine (weekday_lunch ...). null = today's behaviour. */
+  behaviourPreset: string | null
 }
-export const NO_EDITS: PanelEdits = { customers: null, passers: null, checkouts: {}, line: null, lineAt: 0, events: [] }
+export const NO_EDITS: PanelEdits = { customers: null, passers: null, checkouts: {}, line: null, lineAt: 0, events: [], behaviourPreset: null }
 
 /** The floor as the panel starts from. */
 export interface PanelStart {

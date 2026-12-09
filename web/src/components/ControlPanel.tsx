@@ -62,10 +62,22 @@ export interface ControlPanelProps {
   onMinutes?: (m: number) => void
   /** the Starting point block (plan mode) */
   header?: ReactNode
+  /** plan: a named behaviour bundle from the engine (weekday_lunch ...). */
+  behaviourPreset?: string | null
+  onBehaviourPreset?: (v: string | null) => void
   /** Events that exist in this mode (live has no "lunch rush" button of its own) */
   events?: PlanEventKind[]
   flash?: string | null
 }
+
+/** Behaviour bundles come from `sim::engine::behaviour::behaviour_presets()`; keep the ids in step. */
+const BEHAVIOUR_PRESETS: { id: string; label: string; hint: string }[] = [
+  { id: '', label: 'Normal day', hint: 'Today’s behaviour: no groups, no express lane, steady arrivals' },
+  { id: 'weekday_lunch', label: 'Weekday lunch', hint: 'Quick baskets, a sharp 12:30 peak, people in a hurry' },
+  { id: 'family_weekend', label: 'Family weekend', hint: 'Groups arrive together, fuller baskets, slower walking' },
+  { id: 'elderly_morning', label: 'Quiet morning', hint: 'Fewer people, slower walking, more time at the counter' },
+  { id: 'event_burst', label: 'Event burst', hint: 'A short, heavy rush when the doors open' },
+]
 
 /** One control panel for both uses: the Simulate page (plan a change, look at the next minutes) and the
  * Demo feed on Live (steer the simulated camera feed). Same sections, same words. */
@@ -91,6 +103,19 @@ export function ControlPanel(p: ControlPanelProps) {
         <h4>Customers</h4>
         <Slider id={`cp-${mode}-cust`} label="Customers to checkout" unit="/min" value={customers} now={start.customers} min={0} max={30} onChange={p.onCustomers} showNow={plan} />
         <Slider id={`cp-${mode}-pass`} label="People walking past" unit="/min" value={passers} now={start.passers} min={0} max={40} onChange={p.onPassers} showNow={plan} />
+        {plan && p.onBehaviourPreset && (
+          <label className="cp-preset">
+            <span>How people behave</span>
+            <select value={p.behaviourPreset ?? ''} onChange={(e) => p.onBehaviourPreset?.(e.target.value || null)} title={BEHAVIOUR_PRESETS.find((b) => b.id === (p.behaviourPreset ?? ''))?.hint}>
+              {BEHAVIOUR_PRESETS.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.label}
+                </option>
+              ))}
+            </select>
+            <small className="muted">{BEHAVIOUR_PRESETS.find((b) => b.id === (p.behaviourPreset ?? ''))?.hint}</small>
+          </label>
+        )}
         <div className="cp-events" role="group" aria-label={plan ? 'Things that happen' : 'Make something happen now'}>
           {events.map((k) => {
             const ev = edits.events.find((e) => e.kind === k)

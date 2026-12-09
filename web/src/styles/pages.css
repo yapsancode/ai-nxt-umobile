@@ -69,3 +69,7 @@ input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border-radius
 .history li { grid-template-columns: 62px 8px 1fr; }
 .history .tag { display: none; }
 }
+.acc-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 10px 0; }
+.acc-grid > div { display: flex; flex-direction: column; gap: 2px; padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); }
+.acc-grid b { font: 600 20px var(--sans); font-variant-numeric: tabular-nums; }
+.acc-grid span { font-size: 11px; color: var(--sub); line-height: 1.3; }

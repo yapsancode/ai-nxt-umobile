@@ -15,6 +15,17 @@ const METRICS: { k: Key; t: string; tech: string; u: string }[] = [
 ]
 const colorOf = (p: Palette): Record<EvalPolicy['policy'], string> => ({ none: p.barNone, rule: p.link, flowline: p.blue })
 
+interface CountAccuracy {
+  dataset: string
+  detector: string
+  frames: number
+  mae: number
+  mape: number
+  bias: number
+  mean_gt_count: number
+  licence_note: string
+}
+
 const fmt = (v: number | null) => (v === null ? 'n/a' : Number.isInteger(v) ? String(v) : v.toFixed(1))
 
 export function Evaluation() {
@@ -22,8 +33,13 @@ export function Evaluation() {
   const COLOR = colorOf(P)
   const [ev, setEv] = useState<Ev | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [acc, setAcc] = useState<CountAccuracy | null>(null)
   useEffect(() => {
     api.evaluation().then(setEv).catch((e: Error) => setErr(e.message))
+    fetch(`${import.meta.env.BASE_URL}count-accuracy.json`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: CountAccuracy | null) => setAcc(d))
+      .catch(() => setAcc(null))
   }, [])
 
   return (
@@ -122,6 +138,26 @@ export function Evaluation() {
                   <li key={i}>{n}</li>
                 ))}
               </ul>
+            )}
+          </div>
+          <div className="card">
+            <div className="kicker">Counting real people, checked against hand labels</div>
+            {acc ? (
+              <>
+                <div className="acc-grid">
+                  <div><b>{acc.mae.toFixed(2)}</b><span>people average error (MAE)</span></div>
+                  <div><b>{acc.mape.toFixed(1)}%</b><span>mean absolute % error</span></div>
+                  <div><b>{acc.frames.toLocaleString()}</b><span>frames, all labelled by hand</span></div>
+                  <div><b>{acc.bias.toFixed(1)}</b><span>bias (it undercounts)</span></div>
+                </div>
+                <p className="muted small">
+                  {acc.dataset}. {acc.detector}. Mean real count {acc.mean_gt_count.toFixed(1)} people/frame.
+                  This is a plain off-the-shelf baseline, not a claim that our counting is accurate — the error grows in denser crowds. It shows the brief's evaluation method working end to end.
+                </p>
+                <p className="muted small">{acc.licence_note}</p>
+              </>
+            ) : (
+              <div className="muted small">Count-accuracy result not available on this build.</div>
             )}
           </div>
           <p className="footer-note">Seeded simulated runs, not field data.</p>

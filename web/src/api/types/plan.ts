@@ -46,6 +46,42 @@ export interface PlanRequest {
   /** Line layout in "Your change" from `line_at_s` (default 0). "Do nothing" keeps the copied layout. */
   line?: LineMode
   line_at_s?: number
+
+  // ---- Optional Wave 1 features (all off by default, so old numbers don't move) ----
+  /** A named behaviour bundle: weekday_lunch, family_weekend, elderly_morning, event_burst. */
+  behaviour_preset?: string
+  /** Collect per-zone space-use metrics on both futures. */
+  space_use?: boolean
+  /** Nobody joins a line after this many seconds from the start (closing time). */
+  entry_cutoff_s?: number
+  /** Opening hours for this run, e.g. {open:"09:00",last_entry:"20:41",close:"21:00"}. */
+  hours?: { open: string; last_entry?: string | null; close: string }
+  /** Low-cost moves in "Your change", each applied at `at_s` seconds. */
+  moves?: TimedMove[]
+  /** Fixed random seed of a fresh start (default 42). Same seed + same inputs = same numbers. */
+  seed?: number
+}
+
+/** A low-cost move; `move` is the tag. `lane_id` names a checkout on the current floor plan. */
+export interface TimedMove {
+  at_s: number
+  move: 'bagging_helper' | 'line_buster' | 'to_self_checkout' | 'express_lane' | 'borrow_staff'
+  lane_id?: string
+  minutes?: number
+  max_items?: number
+}
+
+/** The Rust `RunExtras` struct is #[serde(flatten)]-ed into PlanSummary, not nested. Kept for
+ *  reference when reading the Rust contract; use the optional fields on PlanSummary instead. */
+export interface RunExtras {
+  served: number
+  balked: number
+  reneged: number
+  jockeyed: number
+  turned_away: number
+  overtime_s: number
+  staff_cost_min: number
+  space_use?: unknown
 }
 
 export type PlanEventKind = 'tour_group' | 'lunch_rush' | 'cashier_break' | 'group_in_walkway'
@@ -95,6 +131,16 @@ export interface PlanSummary {
   gave_up: number // people who left the line
   walkway_clear_from_s: number | null // stays clear from here to the end (0 = never crowded; null = still crowded)
   walkway_clear_clock: string | null // "12:06:30"
+  // Newer servers flatten RunExtras into the summary; absent on an older server.
+  served?: number
+  balked?: number
+  reneged?: number
+  jockeyed?: number
+  turned_away?: number
+  overtime_s?: number
+  /** Staff-minutes of the low-cost moves in this run. */
+  staff_cost_min?: number
+  space_use?: unknown
 }
 
 export interface PlanRun {
