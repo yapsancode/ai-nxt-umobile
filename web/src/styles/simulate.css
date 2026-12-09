@@ -129,3 +129,23 @@
 .zchip.neutral i { background: var(--neutral-dot); }
 .zchip.red i { background: var(--red); }
 
+
+/* Simulate: start from a measured clip (dots only, no picture) */
+.video-start { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); display: grid; gap: 6px; }
+.video-start .tbl.compact td { padding: 2px 6px; font-size: 12px; }
+.video-start .tag { font: 10px var(--mono); text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+.video-start .tag.ok { color: var(--ok, #7ED79B); }
+.video-start .tag.no { color: var(--sub); }
+.video-start .footer-note { margin: 0; font-size: 11px; }
+.clip-replay svg { width: 100%; height: auto; display: block; border-radius: 6px; }
+.clip-replay .frame { fill: var(--card); stroke: var(--line); }
+.clip-replay polygon { fill: none; stroke-width: 1; stroke-dasharray: 3 3; }
+.clip-replay .z-line { stroke: var(--link); }
+.clip-replay .z-serving { stroke: var(--warn, #E8B44A); }
+.clip-replay .z-staff { stroke: var(--sub); }
+.clip-replay .zl { fill: var(--sub); font: 9px var(--mono); }
+.clip-replay .trail { fill: var(--sub); opacity: .5; }
+.clip-replay .dot.line { fill: var(--link); }
+.clip-replay .dot.serving { fill: var(--warn, #E8B44A); }
+.clip-replay .dot.staff { fill: var(--text); }
+.clip-replay input[type=range] { flex: 1; min-width: 80px; }

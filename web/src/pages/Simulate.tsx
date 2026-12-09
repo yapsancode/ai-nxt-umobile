@@ -7,6 +7,7 @@ import { planErrorText } from '../components/Owner'
 import { SimGraphStage } from '../components/SimGraphStage'
 import { AskBox } from '../components/AskBox'
 import { CompareFixes } from '../components/CompareFixes'
+import { VideoStart } from '../components/VideoStart'
 import { ASK_EVENT, takeAskLoad, type AskLoad } from '../components/askInputs'
 import { SendTo, type Assignee } from '../components/team/SendTo'
 import { markersFromEdits } from '../components/chart/markers'
@@ -53,6 +54,8 @@ const ROWS: { label: string; f: (s: PlanSummary) => string }[] = [
 export function Simulate() {
   const { frame, space, online } = useApp()
   const [from, setFrom] = useState<'live' | 'fresh'>('live')
+  /** The fresh start came from the measured clip ("Simulate from this clip"). */
+  const [viaVideo, setViaVideo] = useState(false)
   const [edits, setEdits] = useState<PanelEdits>(NO_EDITS)
   const [mins, setMins] = useState(15)
   const [nonce, setNonce] = useState(0)
@@ -183,6 +186,7 @@ export function Simulate() {
 
   const restart = (f: 'live' | 'fresh') => {
     immediate.current = true
+    setViaVideo(false)
     setEdits(NO_EDITS)
     setFrom(f)
     if (f === 'live' && frame) {
@@ -193,6 +197,7 @@ export function Simulate() {
   }
   const copyAgain = () => {
     immediate.current = true
+    setViaVideo(false)
     recopy.current = true
     setEdits(NO_EDITS)
     setFrom('live')
@@ -238,7 +243,7 @@ export function Simulate() {
   const startText = s0
     ? from === 'live'
       ? `Copied from live at ${s0.clock.slice(0, 5)} · ${s0.queue} in line · walkway ${LEVEL_WORD[s0.walkway_level].toLowerCase()}`
-      : `Empty shop at ${s0.clock.slice(0, 5)} · ${openNow} ${openNow === 1 ? 'checkout' : 'checkouts'} open`
+      : `${viaVideo ? 'From the clip' : 'Empty shop'} at ${s0.clock.slice(0, 5)} · ${openNow} ${openNow === 1 ? 'checkout' : 'checkouts'} open${viaVideo && edits.customers !== null ? ` · ${edits.customers} customers a minute` : ''}`
     : from === 'live'
       ? 'Copying the live floor…'
       : 'Setting up an empty shop…'
@@ -317,6 +322,15 @@ export function Simulate() {
                       Copy live again
                     </button>
                   </div>
+                  <VideoStart
+                    serviceS={start.checkouts.find((c) => c.kind === 'staffed')?.service_s ?? 10}
+                    onUse={(n) => {
+                      // one checkout open, as in the clip; customers from the clip (measured or estimated)
+                      restart('fresh')
+                      setEdits({ ...NO_EDITS, customers: n })
+                      setViaVideo(true)
+                    }}
+                  />
                 </section>
               }
             />
