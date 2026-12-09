@@ -28,6 +28,53 @@ fn preset(name: &'static str, rate: f64, passers: Option<f64>, tills: u32, reset
     }
 }
 
+impl SimLayout {
+    /// The owner's word for a staffed lane here ("checkout", "counter", "gate", "kiosk", "till"),
+    /// the majority of the staffed lanes' labels without their number; "checkout" when unclear.
+    pub fn lane_noun(&self) -> &'static str {
+        const NOUNS: [&str; 5] = ["checkout", "counter", "gate", "kiosk", "till"];
+        let mut n = [0usize; 5];
+        for l in self.lane_labels.iter().take(self.n_staffed) {
+            let w = l
+                .trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ')
+                .to_lowercase();
+            if let Some(i) = NOUNS.iter().position(|x| *x == w) {
+                n[i] += 1;
+            }
+        }
+        let best = n
+            .iter()
+            .enumerate()
+            .max_by_key(|(i, c)| (**c, usize::MAX - i))
+            .map_or(0, |(i, _)| i);
+        if n[best] == 0 { NOUNS[0] } else { NOUNS[best] }
+    }
+
+    /// `lane_noun` in the plural.
+    pub fn lane_nouns(&self) -> String {
+        format!("{}s", self.lane_noun())
+    }
+
+    /// Server wording written for checkouts, in this venue's word. The checkout venues are unchanged.
+    pub fn reword(&self, text: &str) -> String {
+        let noun = self.lane_noun();
+        if noun == "checkout" {
+            return text.to_string();
+        }
+        let cap = {
+            let mut c = noun.chars();
+            c.next()
+                .map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
+        };
+        text.replace("self-checkout", "\u{1}")
+            .replace("checkouts", &format!("{noun}s"))
+            .replace("checkout", noun)
+            .replace("Checkouts", &format!("{cap}s"))
+            .replace("Checkout", &cap)
+            .replace('\u{1}', "self-checkout")
+    }
+}
+
 pub(super) fn profile(id: &str) -> Option<Venue> {
     match id {
         // order ~55 s at the tills, kiosks ~66 s; a third of people order at a kiosk
@@ -162,6 +209,28 @@ pub(super) fn profile(id: &str) -> Option<Venue> {
 mod tests {
     use super::*;
     use crate::{Controls, DT, Preset, Sim};
+
+    #[test]
+    fn lane_noun_follows_the_staffed_lane_labels() {
+        for (id, want) in [
+            ("demo-concourse", "checkout"),
+            ("mall-supermarket", "checkout"),
+            ("restaurant-qsr", "till"),
+            ("clinic-outpatient", "counter"),
+            ("kiosk-hall", "counter"),
+            ("event-entry", "gate"),
+        ] {
+            let l = SimLayout::for_space(&Space::by_id(id).unwrap());
+            assert_eq!(l.lane_noun(), want, "{id}: {:?}", l.lane_labels);
+        }
+        let l = SimLayout::for_space(&Space::by_id("event-entry").unwrap());
+        assert_eq!(
+            l.reword("Staff another checkout; self-checkout stays."),
+            "Staff another gate; self-checkout stays."
+        );
+        let c = SimLayout::for_space(&Space::by_id("demo-concourse").unwrap());
+        assert_eq!(c.reword("the checkouts"), "the checkouts");
+    }
 
     const NEW: [&str; 4] = ["restaurant-qsr", "clinic-outpatient", "kiosk-hall", "event-entry"];
 

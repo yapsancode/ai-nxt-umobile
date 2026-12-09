@@ -3,6 +3,7 @@ import { api } from '../api/client'
 import type { PlanRequest } from '../api/types'
 import { useTheme } from '../theme'
 import { mmss, useApp } from '../util'
+import { venueWords } from '../venueWords'
 
 // Mirrors crates/sim/src/engine/space_use.rs
 interface ZoneUse {
@@ -94,7 +95,7 @@ export function SpaceUseCard() {
   const ideas: string[] = []
   if (u.clash_s > 60) ideas.push('Turn the line away from the walkway (try Folded or Into aisle).')
   if (unused[0]) ideas.push(`Use ${unused[0].label} for a display or a pop-up.`)
-  if (ideas.length < 2 && busiest && busiest.mean_ratio >= 0.9) ideas.push(`${busiest.label} runs at ${Math.round(busiest.mean_ratio * 100)}% of its capacity: widen it or open another checkout.`)
+  if (ideas.length < 2 && busiest && busiest.mean_ratio >= 0.9) ideas.push(`${busiest.label} runs at ${Math.round(busiest.mean_ratio * 100)}% of its capacity: widen it or open another ${venueWords(space).lane}.`)
   if (ideas.length === 0) ideas.push('Nothing stands out in this run. Try a busier situation in Simulate.')
 
   return (
@@ -177,7 +178,7 @@ export function SpaceUseCard() {
           </table>
           {data.busy.length > 0 && (
             <div className="su-busy">
-              <div className="kicker">Checkouts busy (% of open time)</div>
+              <div className="kicker">{venueWords(space).Lanes} busy (% of open time)</div>
               {data.busy.map((b) => (
                 <div key={b.id} className="su-bar">
                   <span>{b.label}</span>

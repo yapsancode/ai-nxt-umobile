@@ -5,7 +5,7 @@ import type { Frame, Pt, Space, TeamMember, Task } from '../../api/types'
 import { useApp } from '../../util'
 import { cardState } from '../team/places'
 import { useTeam } from '../team/useTeam'
-import { coverage, exitPoint, placeBackbone, wedgePoints, zoneCentre } from './netGeometry'
+import { coverage, exitPoint, placeBackbone, wallRoute, wedgePoints, zoneCentre } from './netGeometry'
 
 export type Tone = 'ok' | 'amber' | 'red' | 'idle'
 export type DevKind = 'camera' | 'edge' | 'router' | 'phone' | 'counter' | 'other'
@@ -16,6 +16,8 @@ export type Uplink = 'wired' | '5g' | 'wired+5g_backup'
 export interface NetSpec {
   uplink: Uplink
   summary: string
+  /** longer explanation, shown in the card that opens when the badge is tapped */
+  detail?: string
   devices: { id: string; kind: 'camera' | 'edge' | 'router_5g' | 'switch_poe' | 'ap_wifi' | 'kiosk' | 'phone_dock'; pos: Pt; link: LinkKind; label: string; note?: string; covers?: string[] }[]
 }
 const specOf = (space: Space): NetSpec | null => (space as Space & { network?: NetSpec }).network ?? null
@@ -26,6 +28,10 @@ export interface NetDevice {
   /** data kind for 'other' devices: switch_poe, ap_wifi, kiosk, phone_dock */
   sub?: string
   label: string
+  /** 2-5 character tag drawn next to the icon (null: no text by default); the full label is in the tap card */
+  tag: string | null
+  /** who keeps its tag when two collide: lower wins (router 0, edge 1, cameras 3) */
+  prio: number
   pos: Pt
   /** height of the label anchor above the floor in 3D (m) */
   h: number
@@ -60,6 +66,8 @@ export interface Route {
 export interface NetLink {
   a: Pt
   b: Pt
+  /** Ethernet runs follow the walls: orthogonal points from a to b */
+  path?: Pt[]
   kind: 'eth' | 'cell' | 'wifi'
   tone: Tone
 }
@@ -67,6 +75,8 @@ export interface NetModel {
   frame: Frame
   uplink: Uplink
   summary: string
+  /** the longer explanation of the uplink, or null */
+  detail: string | null
   /** no `network` data on this floor: positions are suggestions */
   suggested: boolean
   devices: NetDevice[]
@@ -84,10 +94,15 @@ export interface NetModel {
   serverAt: Pt
   wifi: boolean
   uplinkTone: Tone
+  /** full sentence for the card */
   uplinkLabel: string
+  /** compact one for the stage: "5G · 40 ms" */
+  uplinkShort: string
 }
 
 const TONE_AMBER_TO_RED_S = 30
+/** Short tags for the small devices; kiosks and phones carry no text by default. */
+const OTHER_TAG: Record<string, string> = { switch_poe: 'PoE', ap_wifi: 'Wi-Fi' }
 
 export function buildNetModel(space: Space, frame: Frame, members: TeamMember[] | null): NetModel {
   const spec = specOf(space)
@@ -104,12 +119,12 @@ export function buildNetModel(space: Space, frame: Frame, members: TeamMember[] 
   const e = dev('edge')
   const r = dev('router_5g')
   const suggested = !spec
-  const hub: NetDevice = { id: e?.id ?? 'edge', kind: 'edge', label: e?.label ?? 'Edge box (counts only)', pos: e?.pos ?? derived.edge, h: 1.2, tone: 'ok', link: e?.link, note: e?.note }
+  const hub: NetDevice = { id: e?.id ?? 'edge', kind: 'edge', label: e?.label ?? 'Edge box (counts only)', tag: 'Edge', prio: 1, pos: e?.pos ?? derived.edge, h: 1.2, tone: 'ok', link: e?.link, note: e?.note }
   const router: NetDevice | null = r
-    ? { id: r.id, kind: 'router', label: r.label, pos: r.pos, h: 1.5, tone: uplink === 'wired+5g_backup' && !wifi ? 'idle' : uplinkTone, link: r.link, note: r.note }
+    ? { id: r.id, kind: 'router', label: r.label, tag: '5G', prio: 0, pos: r.pos, h: 1.5, tone: uplink === 'wired+5g_backup' && !wifi ? 'idle' : uplinkTone, link: r.link, note: r.note }
     : spec
       ? null
-      : { id: 'router', kind: 'router', label: 'U Mobile 5G router', pos: derived.router, h: 1.5, tone: uplinkTone }
+      : { id: 'router', kind: 'router', label: 'U Mobile 5G router', tag: '5G', prio: 0, pos: derived.router, h: 1.5, tone: uplinkTone }
 
   const zoneName = (id: string) => space.zones.find((z) => z.id === id)?.label ?? id
   const cams: CamInfo[] = space.cameras.map((c, i) => {
@@ -126,7 +141,7 @@ export function buildNetModel(space: Space, frame: Frame, members: TeamMember[] 
     const problem = recs.some((rec) => rec.status !== 'ok')
     const tone: Tone = !problem ? 'ok' : staleS >= TONE_AMBER_TO_RED_S ? 'red' : 'amber'
     return {
-      dev: { id: `cam:${c.id}`, kind: 'camera', label: d?.label ?? `Camera ${i + 1}`, pos: c.pos, h: 2.8, tone, link: d?.link ?? 'ethernet', note: d?.note },
+      dev: { id: `cam:${c.id}`, kind: 'camera', label: d?.label ?? `Camera ${i + 1}`, tag: `Cam ${i + 1}`, prio: 3, pos: c.pos, h: 2.8, tone, link: d?.link ?? 'ethernet', note: d?.note },
       dir_deg: c.dir_deg,
       wedge: wedgePoints(c, W, D),
       zones,
@@ -139,7 +154,7 @@ export function buildNetModel(space: Space, frame: Frame, members: TeamMember[] 
 
   const others: NetDevice[] = sd
     .filter((d) => d.kind === 'switch_poe' || d.kind === 'ap_wifi' || d.kind === 'kiosk' || d.kind === 'phone_dock')
-    .map((d) => ({ id: d.id, kind: 'other' as const, sub: d.kind, label: d.label, pos: d.pos, h: 1.1, tone: (d.link === 'wifi' && wifi ? 'amber' : 'ok') as Tone, link: d.link, note: d.note }))
+    .map((d) => ({ id: d.id, kind: 'other' as const, sub: d.kind, label: d.label, tag: OTHER_TAG[d.kind] ?? null, prio: d.kind === 'ap_wifi' ? 2 : 4, pos: d.pos, h: 1.1, tone: (d.link === 'wifi' && wifi ? 'amber' : 'ok') as Tone, link: d.link, note: d.note }))
 
   // staff phones are on 5G (cellular), so crowded Wi-Fi does not touch them
   const phones: PhoneInfo[] = (members ?? [])
@@ -147,14 +162,14 @@ export function buildNetModel(space: Space, frame: Frame, members: TeamMember[] 
     .map((m) => {
       const mine = frame.tasks.filter((t) => String(t.assignee ?? '') === String(m.id))
       const task = mine.length ? mine.reduce((a, b) => (b.id > a.id ? b : a)) : null
-      return { dev: { id: `phone:${m.id}`, kind: 'phone' as const, label: m.name, pos: [m.location!.x, m.location!.y] as Pt, h: 1.0, tone: (m.status === 'offline' ? 'idle' : 'ok') as Tone, link: '5g' as LinkKind }, member: m, task }
+      return { dev: { id: `phone:${m.id}`, kind: 'phone' as const, label: m.name, tag: null, prio: 9, pos: [m.location!.x, m.location!.y] as Pt, h: 1.0, tone: (m.status === 'offline' ? 'idle' : 'ok') as Tone, link: '5g' as LinkKind }, member: m, task }
     })
 
   // a floor without network data, on the pop-up site: its checkout counter has no wired line
   let counter: NetDevice | null = null
   if (!spec && frame.site_id === 'demo-concourse') {
     const c = space.fixtures.find((f) => f.kind === 'counter')
-    if (c) counter = { id: 'counter', kind: 'counter', label: `${c.label} · on 5G (no wired network)`, pos: zoneCentre(c.poly), h: 1.0, tone: 'ok', link: '5g' }
+    if (c) counter = { id: 'counter', kind: 'counter', label: `${c.label} · on 5G (no wired network)`, tag: '5G', prio: 2, pos: zoneCentre(c.poly), h: 1.0, tone: 'ok', link: '5g' }
   }
 
   // routes out of the building
@@ -173,11 +188,12 @@ export function buildNetModel(space: Space, frame: Frame, members: TeamMember[] 
 
   const phoneSrc: Pt = router?.pos ?? exit
   const links: NetLink[] = []
-  for (const c of cams) links.push({ a: c.dev.pos, b: hub.pos, kind: 'eth', tone: c.dev.tone })
+  const eth = (a: Pt, tone: Tone): NetLink => ({ a, b: hub.pos, kind: 'eth', tone, path: wallRoute(a, hub.pos, W, D) })
+  for (const c of cams) links.push(eth(c.dev.pos, c.dev.tone))
   for (const o of others) {
-    if (o.link === 'ethernet') links.push({ a: o.pos, b: hub.pos, kind: 'eth', tone: 'ok' })
+    if (o.link === 'ethernet') links.push(eth(o.pos, 'ok'))
     else if (o.link === 'wifi') links.push({ a: o.pos, b: others.find((x) => x.sub === 'ap_wifi' && x.id !== o.id)?.pos ?? hub.pos, kind: 'wifi', tone: o.tone })
-    else links.push({ a: phoneSrc, b: o.pos, kind: 'cell', tone: 'ok' })
+    else if (o.sub !== 'kiosk') links.push({ a: phoneSrc, b: o.pos, kind: 'cell', tone: 'ok' }) // a kiosk has its own modem: no line to our router
   }
   for (const p of phones) links.push({ a: phoneSrc, b: p.dev.pos, kind: 'cell', tone: p.dev.tone })
   if (counter) links.push({ a: phoneSrc, b: counter.pos, kind: 'cell', tone: 'ok' })
@@ -189,11 +205,12 @@ export function buildNetModel(space: Space, frame: Frame, members: TeamMember[] 
     : uplink === 'wired+5g_backup'
       ? `${base} · ${delay} (simulated) · 5G backup idle`
       : `${base} · ${delay} (simulated)`
-  const raw = spec?.summary ?? '5G uplink · staff phones on 5G (suggested layout)'
-  const summary = /simulated/i.test(raw) ? raw : `${raw} (simulated)`
+  const uplinkShort = wifi ? `Crowded Wi-Fi · ${delay}` : uplink === 'wired+5g_backup' ? `Wired · ${delay} · 5G backup` : `${base} · ${delay}`
+  const summary = (spec?.summary ?? '5G uplink · staff phones on 5G · suggested layout').replace(/\s*\(simulated\)/gi, '')
+  const detail = spec?.detail ?? null
 
   const devices = [...cams.map((c) => c.dev), hub, ...(router ? [router] : []), ...others, ...phones.map((p) => p.dev), ...(counter ? [counter] : [])]
-  return { frame, uplink, summary, suggested, devices, cams, phones, hub, router, others, counter, routes, links, pulsePath, serverAt, wifi, uplinkTone, uplinkLabel }
+  return { frame, uplink, summary, detail, suggested, devices, cams, phones, hub, router, others, counter, routes, links, pulsePath, serverAt, wifi, uplinkTone, uplinkLabel, uplinkShort }
 }
 
 /** The model for the floor shown; null while the layer is off or the frame is not there yet. */

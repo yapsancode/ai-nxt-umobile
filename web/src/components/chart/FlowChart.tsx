@@ -63,7 +63,15 @@ export interface FlowChartProps {
   pos?: number
   onSeek?: (t: number) => void
   /** 'elapsed': minutes from the start. 'ago': minutes before now (live trend). */
-  xKind?: 'elapsed' | 'ago'
+  xKind?: 'elapsed' | 'ago' | 'clock'
+  /** xKind 'clock': seconds of the day at t = 0, so the axis reads as clock time. */
+  clockBase?: number
+  /** Live graph: seconds where "now" is. Left of it is drawn solid (measured), right of it dashed and lighter (forecast). */
+  nowAt?: number
+  /** Live graph: a thin line in the walkway panel (people/m²), e.g. the alert grade. */
+  densityRef?: { value: number; label: string }
+  /** extra legend entries after the standard ones */
+  legendExtra?: ReactNode
   startClock?: string
   /** names shown in the tooltip */
   afterName?: string
@@ -74,12 +82,18 @@ export interface FlowChartProps {
   minHeight?: number
 }
 
+/** Split a run at "now": the part up to it, and the part from it on. Both include the point at now. */
+function splitRun(run: ChartRun, nowAt: number | undefined): [ChartRun, ChartRun | null] {
+  if (nowAt === undefined) return [run, null]
+  return [{ ...run, points: run.points.filter((p) => p.t <= nowAt) }, { ...run, points: run.points.filter((p) => p.t >= nowAt) }]
+}
+
 function linePath(run: ChartRun, x: (t: number) => number, y: (p: ChartRun['points'][number]) => number): string {
   return run.points.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p).toFixed(1)}`).join(' ')
 }
 
 export function FlowChart(props: FlowChartProps) {
-  const { after, before = null, clear = null, markers = [], mode, pos, onSeek, xKind = 'elapsed', startClock, afterName = 'After', beforeName = 'Before' } = props
+  const { after, before = null, clear = null, markers = [], mode, pos, onSeek, xKind = 'elapsed', startClock, afterName = 'After', beforeName = 'Before', nowAt, clockBase = 0, densityRef } = props
   const P = useTheme().palette
   const wrap = useRef<HTMLDivElement | null>(null)
   const [size, setSize] = useState({ w: 640, h: 300 })
@@ -129,9 +143,16 @@ export function FlowChart(props: FlowChartProps) {
 
   // ticks as {minute from the start, label}; 'ago' counts back from the right edge
   const ticks = useMemo(() => {
+    if (xKind === 'clock') {
+      const step = [5, 10, 15, 30].find((k) => tMax / 60 / k <= 9) ?? 60
+      const first = Math.ceil(clockBase / 60 / step) * step
+      const out: { m: number; label: string }[] = []
+      for (let c = first; c * 60 <= clockBase + tMax + 1e-6; c += step) out.push({ m: c - clockBase / 60, label: `${String(Math.floor(c / 60) % 24).padStart(2, '0')}:${String(c % 60).padStart(2, '0')}` })
+      return out
+    }
     const k = minuteTicks(tMax)
     return xKind === 'ago' ? k.map((a) => ({ m: tMax / 60 - a, label: a === 0 ? 'now' : `−${a}` })) : k.map((m) => ({ m, label: String(m) }))
-  }, [tMax, xKind])
+  }, [tMax, xKind, clockBase])
 
   const blocked = useMemo(() => blockedRanges(after), [after])
   const blockedBefore = useMemo(() => (before ? blockedRanges(before) : []), [before])
@@ -155,6 +176,7 @@ export function FlowChart(props: FlowChartProps) {
   const hb = hover !== null && before ? before.points[nearest(before.points, hover)] : null
 
   const lineW = 2.2
+  const [afterNow, afterFc] = splitRun(after, nowAt)
   const axisText = { fill: P.sub, fontFamily: 'IBM Plex Mono, ui-monospace, monospace', fontSize: 11 }
   const titleText = { fill: P.sub, fontFamily: 'Inter, system-ui, sans-serif', fontSize: 11.5 }
   const halo = { stroke: P.halo, strokeWidth: 3, paintOrder: 'stroke' as const, strokeLinejoin: 'round' as const }
@@ -208,6 +230,7 @@ export function FlowChart(props: FlowChartProps) {
             else if (e.key === 'ArrowLeft') onSeek(Math.max(0, (pos ?? 0) - step))
           }}
         >
+          {nowAt !== undefined && <rect x={x(nowAt)} y={T} width={Math.max(0, L + pw - x(nowAt))} height={inner} fill={P.ink} fillOpacity={0.045} />}
           {/* walkway blocked band (After), full height of both panels */}
           {blocked.map(([a, b], i) => (
             <rect key={`b${i}`} x={x(a)} y={T} width={Math.max(2, x(b) - x(a))} height={inner} fill={P.red} fillOpacity={0.14} />
@@ -300,7 +323,7 @@ export function FlowChart(props: FlowChartProps) {
             </g>
           ))}
           <text x={L + pw / 2} y={h - 5} textAnchor="middle" {...titleText}>
-            {xKind === 'ago' ? 'Minutes ago (now on the right)' : `Minutes from the start${startClock ? ` (0 = ${startClock})` : ''}`}
+            {xKind === 'clock' ? 'Clock time (floor clock)' : xKind === 'ago' ? 'Minutes ago (now on the right)' : `Minutes from the start${startClock ? ` (0 = ${startClock})` : ''}`}
           </text>
 
           {/* clears at */}
@@ -335,8 +358,29 @@ export function FlowChart(props: FlowChartProps) {
             </>
           )}
           {det && hasWait && <path d={linePath(after, x, (p) => yw((p.wait_s ?? 0) / 60))} fill="none" stroke={P.ink} strokeWidth={1.6} strokeOpacity={0.85} strokeLinejoin="round" />}
-          {det && <path d={linePath(after, x, (p) => yd(p.density))} fill="none" stroke={P.ink} strokeWidth={1.8} strokeLinejoin="round" />}
-          <path d={linePath(after, x, (p) => yq(p.queue))} fill="none" stroke={P.link} strokeWidth={lineW} strokeLinejoin="round" />
+          {det && <path d={linePath(afterNow, x, (p) => yd(p.density))} fill="none" stroke={P.ink} strokeWidth={1.8} strokeLinejoin="round" />}
+          {det && afterFc && <path d={linePath(afterFc, x, (p) => yd(p.density))} fill="none" stroke={P.ink} strokeWidth={1.6} strokeDasharray="5 4" strokeOpacity={0.55} strokeLinejoin="round" />}
+          <path d={linePath(afterNow, x, (p) => yq(p.queue))} fill="none" stroke={P.link} strokeWidth={lineW} strokeLinejoin="round" />
+          {afterFc && <path d={linePath(afterFc, x, (p) => yq(p.queue))} fill="none" stroke={P.link} strokeWidth={lineW} strokeDasharray="6 4" strokeOpacity={0.6} strokeLinejoin="round" />}
+          {nowAt !== undefined && (
+            <g pointerEvents="none">
+              <line x1={x(nowAt)} x2={x(nowAt)} y1={T} y2={plotBottom} stroke={P.ink} strokeWidth={1.2} strokeOpacity={0.8} />
+              <text x={x(nowAt) - 5} y={T + 11} textAnchor="end" {...axisText} {...halo}>
+                now
+              </text>
+              <text x={x(nowAt) + 5} y={T + 11} {...axisText} {...halo}>
+                forecast →
+              </text>
+            </g>
+          )}
+          {det && densityRef && densityRef.value <= dAxis.max && (
+            <g pointerEvents="none">
+              <line x1={L} x2={L + pw} y1={yd(densityRef.value)} y2={yd(densityRef.value)} stroke={P.red} strokeWidth={1} strokeOpacity={0.9} />
+              <text x={L + 4} y={yd(densityRef.value) - 3} fill={P.red} fontFamily="IBM Plex Mono, ui-monospace, monospace" fontSize={10} {...halo}>
+                {densityRef.label}
+              </text>
+            </g>
+          )}
 
           {/* peak (detailed) */}
           {det && peak && peak.queue > 0 && (
@@ -394,7 +438,7 @@ export function FlowChart(props: FlowChartProps) {
         {hp && (
           <div className="fc-tip" style={{ left: x(hp.t) > w * 0.62 ? undefined : x(hp.t) + 14, right: x(hp.t) > w * 0.62 ? w - x(hp.t) + 14 : undefined, top: T + 4 }} role="status">
             <div className="fc-tip-h mono">
-              {hp.clock} · {xKind === 'ago' ? `${mmss(tMax - hp.t)} ago` : `minute ${Math.floor(hp.t / 60)}:${String(Math.round(hp.t % 60)).padStart(2, '0')}`}
+              {hp.clock} · {xKind === 'clock' ? (nowAt !== undefined && hp.t > nowAt ? 'forecast' : 'measured') : xKind === 'ago' ? `${mmss(tMax - hp.t)} ago` : `minute ${Math.floor(hp.t / 60)}:${String(Math.round(hp.t % 60)).padStart(2, '0')}`}
             </div>
             <table>
               <thead>
@@ -470,6 +514,7 @@ export function FlowChart(props: FlowChartProps) {
             Event
           </span>
         )}
+        {props.legendExtra}
       </div>
     </div>
   )

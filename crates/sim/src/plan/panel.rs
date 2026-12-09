@@ -115,24 +115,35 @@ pub(super) fn plan_panel(
     // steady demand at the end of the run decides whether anything can drain (a short tour group does not)
     let end_demand = spec.panel.as_ref().map_or(0.0, |p| p.customers_at(minutes * 60.0));
     let freed = start.lanes_open().saturating_sub(after.lanes_open());
-    let verdict = panel_verdict(&baseline.summary, &mine, changed, minutes, end_demand, cap_end, freed);
+    let verdict = start.layout.reword(&panel_verdict(
+        &baseline.summary,
+        &mine,
+        changed,
+        minutes,
+        end_demand,
+        cap_end,
+        freed,
+    ));
+    let noun = start.layout.lane_noun();
     let n_open = start.lanes_open().max(1);
     let n_self = start.layout.kinds.len() - start.layout.n_staffed;
     let lanes_txt = {
-        let c = format!("{n_open} checkout{}", if n_open == 1 { "" } else { "s" });
+        let c = format!("{n_open} {noun}{}", if n_open == 1 { "" } else { "s" });
         if n_self == 0 {
             c
-        } else {
+        } else if noun == "checkout" {
             format!("{c} + {n_self} self-checkouts")
+        } else {
+            format!("{c} + {n_self} self-service")
         }
     };
     let demand_note = if (hi - lo).abs() < 0.5 {
         format!(
-            "About {hi:.0} customers a minute head to the checkouts; {lanes_txt} can serve about {cap_now:.0} a minute."
+            "About {hi:.0} customers a minute head to the {noun}s; {lanes_txt} can serve about {cap_now:.0} a minute."
         )
     } else {
         format!(
-            "Customers heading to the checkouts: {lo:.0} to {hi:.0} a minute; {lanes_txt} can serve about {cap_now:.0} a minute."
+            "Customers heading to the {noun}s: {lo:.0} to {hi:.0} a minute; {lanes_txt} can serve about {cap_now:.0} a minute."
         )
     };
     let extra = events

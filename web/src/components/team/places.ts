@@ -1,5 +1,6 @@
-import type { Place, Space, Task } from '../../api/types'
+import { isSelfService, type Place, type Space, type Task } from '../../api/types'
 import { bbox } from '../../util'
+import { venueWords } from '../../venueWords'
 
 const centre = (poly: [number, number][]): { x: number; y: number } => {
   const b = bbox(poly)
@@ -10,13 +11,14 @@ const centre = (poly: [number, number][]): { x: number; y: number } => {
 export function namedPlaces(space: Space | null): Place[] {
   if (!space) return []
   const out: Place[] = []
+  const w = venueWords(space)
   let n = 0
   let self = 0
   for (const sp of space.service_points) {
     for (const l of sp.lanes) {
-      if (l.kind === 'self_checkout') self++
+      if (isSelfService(l.kind)) self++
       else n++
-      const label = l.label ?? (l.kind === 'self_checkout' ? `Self-checkout ${self}` : `Checkout ${n}`)
+      const label = l.label ?? (l.kind === 'self_checkout' ? `Self-checkout ${self}` : l.kind === 'kiosk' ? `Kiosk ${self}` : `${w.Lane} ${n}`)
       out.push({ label, x: l.pos[0], y: l.pos[1] })
     }
   }

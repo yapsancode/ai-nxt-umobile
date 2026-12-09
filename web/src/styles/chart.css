@@ -45,3 +45,13 @@
 .fc-legend i.mk { width: 0; height: 11px; border-left: 1px dashed var(--text); display: inline-block; }
 /* Live: the trend in the details drawer */
 .trendcard .flowchart { height: 380px; flex: none; }
+/* Live: last hour (measured) + next 15 min (forecast) strip under the floor */
+.chartcard.livegraph.open { height: 262px; }
+.chartcard.livegraph.open.detailed { height: 340px; }
+.livegraph .cc-body { min-height: 0; }
+.livegraph .lg-sel { min-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.livegraph .lg-sel b { color: var(--text); font-weight: 600; }
+.livegraph .lg-empty { flex: 1; display: flex; align-items: center; justify-content: center; }
+.livegraph .fc-legend { gap: 2px 14px; font-size: 11.5px; }
+@media (max-width: 900px) { .chartcard.livegraph.open { height: 280px; } .chartcard.livegraph.open.detailed { height: 360px; } }
+@media (max-width: 520px) { .livegraph .cc-toggle .muted, .livegraph .cc-head .pill { display: none; } .livegraph .cc-head .seg { flex: none; } }

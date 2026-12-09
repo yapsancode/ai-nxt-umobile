@@ -181,7 +181,11 @@ fn network() -> Network {
     }
     Network {
         uplink: Uplink::WiredFiveGBackup,
-        summary: "Wired broadband · 5G backup · every kiosk on its own 5G modem · cameras on ethernet to the edge box (simulated 5G)".into(),
+        summary: "Wired + 5G backup · kiosks on own 5G modems · staff phones on 5G".into(),
+        detail: Some(
+            "Building broadband is the main uplink with a 5G router as backup. Every kiosk has its own 5G modem, and the cameras are wired (PoE) to the edge box in the staff room. Staff phones use 5G. The 5G links are simulated."
+                .into(),
+        ),
         devices,
     }
 }

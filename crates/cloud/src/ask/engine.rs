@@ -219,7 +219,8 @@ pub fn compute(space: &Space, store: Option<&HistoryStore>, it: &Intent) -> Resu
         "scaled_to_people": it.expected_people,
         "note": c.note,
     });
-    let site = json!({ "id": space.id, "name": space.name });
+    let noun = SimLayout::try_for_space(space).map_or("checkout", |l| l.lane_noun());
+    let site = json!({ "id": space.id, "name": space.name, "lane_noun": noun });
     let mut result = json!({
         "kind": it.kind,
         "site": site,

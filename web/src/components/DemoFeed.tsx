@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type ScenarioPatch } from '../api/client'
 import type { LineMode, PlanEventKind, Preset, ScenarioControls, ScenarioEvent } from '../api/types'
 import { useApp } from '../util'
+import { venueText, venueWords } from '../venueWords'
 import { ControlPanel } from './ControlPanel'
 import { Icon } from './Icon'
 import { EVENT_WORD, NO_EDITS, checkoutRows, legacyLine, lineOf, liveCheckoutPatch, type PanelStart } from './panelState'
@@ -21,7 +22,8 @@ const LIVE_EVENT: Record<Exclude<PlanEventKind, 'lunch_rush'>, ScenarioEvent> = 
 /** Top-bar button and popover that steer the simulated camera feed (the demo's stand-in for a real camera).
  * The same panel as Simulate, applied to the live floor straight away, plus a few demo-only controls. */
 export function DemoFeed() {
-  const { frame } = useApp()
+  const { frame, space } = useApp()
+  const vw = venueWords(space)
   const [open, setOpen] = useState(false)
   const [c, setC] = useState<ScenarioControls | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -85,7 +87,7 @@ export function DemoFeed() {
     }, 250)
   }
 
-  const rows = checkoutRows(c, frame)
+  const rows = checkoutRows(c, frame, vw)
   const start: PanelStart = {
     clock: (frame?.clock ?? '').slice(0, 5),
     customers: pend.customers ?? Math.round(c?.checkout_per_min ?? 6),
@@ -138,7 +140,7 @@ export function DemoFeed() {
             <div className="demo-presets">
               {PRESETS.map((p) => (
                 <button key={p.v} type="button" className={`chipbtn ${preset === p.v ? 'on' : ''}`} onClick={() => { setPreset(p.v); send({ preset: p.v }) }}>
-                  {p.t}
+                  {venueText(p.t, vw)}
                 </button>
               ))}
             </div>

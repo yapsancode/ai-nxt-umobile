@@ -25,6 +25,8 @@ export interface Network {
   uplink: NetUplink
   /** One plain line for the owner. */
   summary: string
+  /** Longer explanation shown when the owner taps the summary. */
+  detail?: string
   devices: NetDevice[]
 }
 

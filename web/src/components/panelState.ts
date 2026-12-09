@@ -1,5 +1,7 @@
 import type { CheckoutPatch, CheckoutPlan, CheckoutState, Frame, LineMode, PlanEvent, PlanEventKind, PlanStart, ScenarioControls } from '../api/types'
 import type { ScenarioPatch } from '../api/client'
+import { isSelfService } from '../api/types'
+import { CHECKOUT_WORDS, type VenueWords } from '../venueWords'
 
 /** What the owner has changed in the Simulate panel, on top of the starting point. */
 export interface CheckoutEdit {
@@ -77,7 +79,7 @@ export function editCheckout(edits: PanelEdits, start: PanelStart, id: string, p
 
 export function effectiveCheckout(edits: PanelEdits, c: CheckoutState): CheckoutState & { changed: boolean; at_s: number } {
   const e = hasOwn(edits.checkouts, c.id) ? edits.checkouts[c.id] : undefined
-  return { ...c, open: c.kind === 'self_checkout' ? true : (e?.open ?? c.open), service_s: e?.service_s ?? c.service_s, changed: e?.open !== undefined, at_s: e?.at_s ?? 0 }
+  return { ...c, open: isSelfService(c.kind) ? true : (e?.open ?? c.open), service_s: e?.service_s ?? c.service_s, changed: e?.open !== undefined, at_s: e?.at_s ?? 0 }
 }
 
 export const editsActive = (e: PanelEdits) => Object.keys(e.checkouts).length > 0 || e.line !== null
@@ -105,8 +107,8 @@ export function sendActions(edits: PanelEdits, start: PanelStart): { actions: (S
     const e = hasOwn(edits.checkouts, c.id) ? edits.checkouts[c.id] : undefined
     if (!e || e.open === undefined) continue
     if (e.at_s !== 0) later = true
-    else if (e.open && c.kind === 'staffed') actions.push('open_lane_2')
-    else if (!e.open && c.kind === 'staffed') actions.push('close_checkout')
+    else if (e.open && !isSelfService(c.kind)) actions.push('open_lane_2')
+    else if (!e.open && !isSelfService(c.kind)) actions.push('close_checkout')
     else unsendable = true
   }
   if (edits.line !== null && edits.line !== start.line) {
@@ -123,20 +125,20 @@ export function sendActions(edits: PanelEdits, start: PanelStart): { actions: (S
 // ---------------------------------------------------------------- starting point from the live floor
 
 /** Checkout rows for the live floor: the server's list, or (older server) made from the frame's lanes. */
-export function checkoutRows(c: ScenarioControls | null, frame: Frame | null): CheckoutState[] {
+export function checkoutRows(c: ScenarioControls | null, frame: Frame | null, w: VenueWords = CHECKOUT_WORDS): CheckoutState[] {
   if (c?.checkouts && c.checkouts.length > 0) return c.checkouts
   const lanes = frame?.lanes ?? []
   const svc = c?.service_s ?? 10
   let staffed = 0
   let self = 0
   return lanes.map((l, i) => {
-    const kind = l.kind === 'self_checkout' ? 'self_checkout' : 'staffed'
-    const n = kind === 'self_checkout' ? ++self : ++staffed
+    const kind = l.kind ?? 'staffed'
+    const n = isSelfService(kind) ? ++self : ++staffed
     return {
       id: l.id && l.label ? l.id : `c${i + 1}`,
-      label: l.label ?? (kind === 'self_checkout' ? `Self-checkout ${n}` : `Checkout ${n}`),
+      label: l.label ?? (kind === 'self_checkout' ? `Self-checkout ${n}` : kind === 'kiosk' ? `Kiosk ${n}` : `${w.Lane} ${n}`),
       kind,
-      open: kind === 'self_checkout' ? true : l.open,
+      open: isSelfService(kind) ? true : l.open,
       service_s: l.service_s ?? svc,
     } as CheckoutState
   })
@@ -154,12 +156,12 @@ export const legacyLine = (m: LineMode): ScenarioPatch => ({ single_line: m === 
 
 export const fromPlanStart = (s: PlanStart): PanelStart => ({ clock: s.clock.slice(0, 5), customers: Math.round(s.customers_per_min), passers: Math.round(s.passers_per_min), checkouts: s.checkouts, line: s.line })
 
-export function startFromLive(c: ScenarioControls | null, frame: Frame | null): PanelStart {
+export function startFromLive(c: ScenarioControls | null, frame: Frame | null, w: VenueWords = CHECKOUT_WORDS): PanelStart {
   return {
     clock: (frame?.clock ?? '').slice(0, 5),
     customers: Math.round(c?.checkout_per_min ?? frame?.forecast.arrivals_per_min ?? 6),
     passers: Math.round(c?.passers_per_min ?? 12),
-    checkouts: checkoutRows(c, frame),
+    checkouts: checkoutRows(c, frame, w),
     line: lineOf(c),
   }
 }
@@ -168,7 +170,7 @@ export function startFromLive(c: ScenarioControls | null, frame: Frame | null): 
 export function liveCheckoutPatch(c: ScenarioControls, rows: CheckoutState[], id: string, patch: Omit<CheckoutPatch, 'id'>): ScenarioPatch {
   if (c.checkouts) return { checkouts: [{ id, ...patch }] }
   if (patch.open === undefined) return { service_s: patch.service_s }
-  const staffed = rows.filter((r) => r.kind === 'staffed')
+  const staffed = rows.filter((r) => !isSelfService(r.kind))
   const open = staffed.filter((r) => (r.id === id ? patch.open : r.open)).length
   return { tills: Math.max(1, open) }
 }

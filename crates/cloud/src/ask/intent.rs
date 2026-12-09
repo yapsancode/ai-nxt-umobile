@@ -326,7 +326,7 @@ pub fn fallback(question: &str, today: &str) -> Intent {
         "close at",
     ]) {
         Kind::Closing
-    } else if has(&["checkout", "cashier", "staff", "till", "lanes", "counters"]) {
+    } else if has(&["checkout", "cashier", "staff", "till", "lanes", "counters", "gates"]) {
         Kind::Staffing
     } else if has(&[
         "expect",

@@ -53,7 +53,8 @@ impl Sim {
                 AlertLevel::Review,
                 "Stationary group in the passage".into(),
                 format!(
-                    "{group_n} people standing still near x = {group_x:.0} m for {group_s:.0} s, not connected to the checkout line. Check on site before acting."
+                    "{group_n} people standing still near x = {group_x:.0} m for {group_s:.0} s, not connected to the {} line. Check on site before acting.",
+                    self.layout.lane_noun()
                 ),
                 0.7,
             )
@@ -84,7 +85,10 @@ impl Sim {
             (
                 AlertLevel::Watch,
                 "Passage busy".into(),
-                format!("Passage {los_txt}; the checkout line is inside its zone, so this is through-traffic."),
+                format!(
+                    "Passage {los_txt}; the {} line is inside its zone, so this is through-traffic.",
+                    self.layout.lane_noun()
+                ),
                 0.85,
             )
         } else {

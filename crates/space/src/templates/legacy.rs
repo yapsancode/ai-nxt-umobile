@@ -6,7 +6,11 @@ use crate::{DeviceKind as K, LinkKind as L, NetDevice, Network, Uplink};
 pub(crate) fn concourse_network() -> Network {
     Network {
         uplink: Uplink::FiveG,
-        summary: "Pop-up: no wired line, uplink on U Mobile 5G · staff phones on 5G (simulated)".into(),
+        summary: "Pop-up on 5G · no wired line · staff phones on 5G".into(),
+        detail: Some(
+            "A pop-up has no wired line, so the uplink is U Mobile 5G and staff phones use 5G too. The 5G links are simulated."
+                .into(),
+        ),
         devices: vec![
             NetDevice::new(
                 "cam1",
@@ -42,7 +46,11 @@ pub(crate) fn concourse_network() -> Network {
 pub(crate) fn supermarket_network() -> Network {
     Network {
         uplink: Uplink::WiredFiveGBackup,
-        summary: "Wired broadband · 5G backup · staff phones on 5G (simulated)".into(),
+        summary: "Wired broadband · 5G backup · staff phones on 5G".into(),
+        detail: Some(
+            "Building broadband is the main uplink and a 5G modem takes over if it drops. Staff phones use 5G. The 5G links are simulated."
+                .into(),
+        ),
         devices: vec![
             NetDevice::new(
                 "cam1",

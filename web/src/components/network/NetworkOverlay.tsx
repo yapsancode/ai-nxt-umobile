@@ -12,6 +12,7 @@ const Row = ({ k, children }: { k: string; children: ReactNode }) => (
     <span className="nc-v">{children}</span>
   </div>
 )
+const SUMMARY = '__summary'
 const LINK_WORD = { ethernet: 'wired (Ethernet, PoE)', '5g': '5G (cellular)', wifi: 'Wi-Fi' } as const
 
 export function NetworkOverlay({ m }: { m: NetModel }) {
@@ -99,6 +100,7 @@ export function NetworkOverlay({ m }: { m: NetModel }) {
     title = other.label
     body = (
       <>
+        <Row k="Status">{other.link === 'wifi' && m.wifi ? 'Crowded Wi-Fi: data arrives late' : 'Connected'} <span className="muted">(simulated)</span></Row>
         <Row k="Link">{LINK_WORD[other.link ?? 'ethernet']}</Row>
         {other.note && <Row k="Note">{other.note}</Row>}
         <Row k="Source">
@@ -118,6 +120,20 @@ export function NetworkOverlay({ m }: { m: NetModel }) {
         </Row>
       </>
     )
+  } else if (sel === SUMMARY) {
+    title = 'Network'
+    body = (
+      <>
+        <Row k="Setup">{m.summary}</Row>
+        <Row k="Uplink">{m.uplinkLabel}</Row>
+        {m.detail && <Row k="Why">{m.detail}</Row>}
+        {!m.detail && <Row k="Uplink">{m.uplink === 'wired' ? 'Wired shop broadband.' : m.uplink === '5g' ? '5G router (no wired line here).' : 'Wired shop broadband, with a 5G backup that takes over if it goes down.'}</Row>}
+        <Row k="Privacy">Counts only leave the building: no video, no images.</Row>
+        <Row k="Source">
+          The devices and links are modelled in this demo. <Tag real={false} />
+        </Row>
+      </>
+    )
   } else if (m.counter && sel === m.counter.id) {
     title = m.counter.label
     body = (
@@ -131,7 +147,10 @@ export function NetworkOverlay({ m }: { m: NetModel }) {
   }
   return (
     <>
-      <span className="net-badge mono" title="The devices and links are modelled in this demo">Network: {m.summary}</span>
+      <button type="button" data-net-hit className="net-badge" aria-expanded={sel === SUMMARY} onClick={() => selectDevice(sel === SUMMARY ? null : SUMMARY)}>
+        <span className="nb-txt">Network · {m.summary}</span>
+        <span className="tag sim">simulated</span>
+      </button>
       {title && (
         <div className="net-card" role="dialog" aria-label={title}>
           <div className="nc-head">

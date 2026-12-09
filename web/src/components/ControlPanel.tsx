@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
-import type { LineMode, PlanEventKind } from '../api/types'
+import { isSelfService, type LineMode, type PlanEventKind } from '../api/types'
 import { hasBarriers, lineHint, lineWord } from '../barriers'
 import { useApp } from '../util'
+import { venueText, venueWords } from '../venueWords'
 import { AT_CHOICES, EVENT_AT_CHOICES, EVENT_HINT, EVENT_WORD, effectiveCheckout, type PanelEdits, type PanelStart } from './panelState'
 
 const EVENT_ORDER: PlanEventKind[] = ['tour_group', 'lunch_rush', 'cashier_break', 'group_in_walkway']
@@ -93,7 +94,9 @@ export function ControlPanel(p: ControlPanelProps) {
   const lineChanged = line !== start.line
   const events = p.events ?? EVENT_ORDER
   const staffedAll = start.checkouts.length
-  const barriers = hasBarriers(useApp().space)
+  const space = useApp().space
+  const barriers = hasBarriers(space)
+  const vw = venueWords(space)
   // a shared line needs posts: hide it when the floor has none (unless it is somehow already on)
   const showShared = (barriers && staffedAll >= 3) || line === 'shared' || start.line === 'shared'
 
@@ -103,7 +106,7 @@ export function ControlPanel(p: ControlPanelProps) {
 
       <section className="cp-sec">
         <h4>Customers</h4>
-        <Slider id={`cp-${mode}-cust`} label="Customers to checkout" unit="/min" value={customers} now={start.customers} min={0} max={30} onChange={p.onCustomers} showNow={plan} />
+        <Slider id={`cp-${mode}-cust`} label={vw.lane === 'checkout' ? 'Customers to checkout' : `Customers to ${vw.lanes}`} unit="/min" value={customers} now={start.customers} min={0} max={30} onChange={p.onCustomers} showNow={plan} />
         <Slider id={`cp-${mode}-pass`} label="People walking past" unit="/min" value={passers} now={start.passers} min={0} max={40} onChange={p.onPassers} showNow={plan} />
         {plan && p.onBehaviourPreset && (
           <label className="cp-preset">
@@ -123,7 +126,7 @@ export function ControlPanel(p: ControlPanelProps) {
             const ev = edits.events.find((e) => e.kind === k)
             return (
               <div key={k} className={`cp-ev ${ev ? 'on' : ''}`}>
-                <button type="button" onClick={() => p.onEvent(k)} aria-pressed={plan ? !!ev : undefined} title={EVENT_HINT[k]}>
+                <button type="button" onClick={() => p.onEvent(k)} aria-pressed={plan ? !!ev : undefined} title={venueText(EVENT_HINT[k], vw)}>
                   {EVENT_WORD[k]}
                 </button>
                 {plan && ev && <AtSelect value={ev.at_s} label={`${EVENT_WORD[k]}: when`} choices={EVENT_AT_CHOICES} onChange={(v) => p.onEventAt?.(k, v)} />}
@@ -136,12 +139,12 @@ export function ControlPanel(p: ControlPanelProps) {
 
       <section className="cp-sec">
         <h4>
-          Checkouts <span className="h4-sub">{plan ? 'open or close · seconds per customer' : 'open or close now · seconds per customer'}</span>
+          {vw.Lanes} <span className="h4-sub">{plan ? 'open or close · seconds per customer' : 'open or close now · seconds per customer'}</span>
         </h4>
         <div className="cp-list" role="list">
-          {rows.length === 0 && <div className="muted small">Waiting for the checkouts…</div>}
+          {rows.length === 0 && <div className="muted small">Waiting for the {vw.lanes}…</div>}
           {rows.map((c) => {
-            const self = c.kind === 'self_checkout'
+            const self = isSelfService(c.kind)
             return (
               <div key={c.id} role="listitem" className={`cp-row ${c.open ? '' : 'off'}`}>
                 <span className="cp-name" title={c.label}>
@@ -175,7 +178,7 @@ export function ControlPanel(p: ControlPanelProps) {
         <div className="cp-line">
           <div className="seg fill" role="group" aria-label="Line layout">
             {LINES.filter((m) => m !== 'shared' || showShared).map((m) => (
-              <button key={m} type="button" className={line === m ? 'on' : ''} onClick={() => p.onLine(m)} onMouseEnter={() => p.onPreview?.(m)} onFocus={() => p.onPreview?.(m)} onMouseLeave={() => p.onPreview?.(null)} onBlur={() => p.onPreview?.(null)} title={lineHint(m, barriers)}>
+              <button key={m} type="button" className={line === m ? 'on' : ''} onClick={() => p.onLine(m)} onMouseEnter={() => p.onPreview?.(m)} onFocus={() => p.onPreview?.(m)} onMouseLeave={() => p.onPreview?.(null)} onBlur={() => p.onPreview?.(null)} title={lineHint(m, barriers, vw.lane)}>
                 {lineWord(m, barriers)}
               </button>
             ))}

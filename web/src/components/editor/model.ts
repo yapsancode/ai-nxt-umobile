@@ -107,21 +107,22 @@ export function blankSpace(name: string, w: number, d: number): Space {
 
 export const allLanes = (s: Space): Lane[] => s.service_points.flatMap((p) => p.lanes)
 export const laneKind = (l: Lane): CheckoutKind => l.kind ?? 'staffed'
+const LANE_KINDS: string[] = ['staffed', 'self_checkout', 'kiosk', 'registration', 'ticket_check', 'clinic_desk', 'food_stall']
 const DEFAULT_LABEL = /^(Checkout|Self-checkout) \d+$/
 
 export const defaultLaneLabel = (kind: CheckoutKind, n: number): string => `${kind === 'self_checkout' ? 'Self-checkout' : 'Checkout'} ${n}`
 
 /** Number default-named checkouts in order (Checkout 1.., Self-checkout 1..); custom names stay. */
 export function relabelLanes(s: Space): Space {
-  const count: Record<CheckoutKind, number> = { staffed: 0, self_checkout: 0 }
+  const count: Partial<Record<CheckoutKind, number>> = {}
   return {
     ...s,
     service_points: s.service_points.map((p) => ({
       ...p,
       lanes: p.lanes.map((l) => {
         const k = laneKind(l)
-        count[k] += 1
-        return !l.label || DEFAULT_LABEL.test(l.label) ? { ...l, label: defaultLaneLabel(k, count[k]) } : l
+        const n = (count[k] = (count[k] ?? 0) + 1)
+        return !l.label || DEFAULT_LABEL.test(l.label) ? { ...l, label: defaultLaneLabel(k, n) } : l
       }),
     })),
   }
@@ -519,7 +520,7 @@ export function normaliseSpace(raw: unknown): { space: Space } | { error: string
         id = `c${n}`
       }
       usedL.add(id)
-      lanes.push({ id, pos: rpt(l.pos), ...(l.kind === 'self_checkout' || l.kind === 'staffed' ? { kind: l.kind } : {}), ...(typeof l.label === 'string' && l.label ? { label: l.label } : {}) })
+      lanes.push({ id, pos: rpt(l.pos), ...(typeof l.kind === 'string' && LANE_KINDS.includes(l.kind) ? { kind: l.kind as CheckoutKind } : {}), ...(typeof l.label === 'string' && l.label ? { label: l.label } : {}) })
     }
     const id = typeof q.id === 'string' && q.id ? q.id : CHECKOUTS_ID
     sps.push({ id, label: typeof q.label === 'string' && q.label ? q.label : id, lanes })

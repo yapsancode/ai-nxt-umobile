@@ -24,6 +24,8 @@ import {
   type PanelStart,
 } from '../components/panelState'
 import { hasBarriers, moveLabel, moveShort } from '../barriers'
+import { venueText, venueWords } from '../venueWords'
+import { isSelfService } from '../api/types'
 import { ACTION_LABEL, LEVEL_WORD, SHORT_LABEL, mmss, owner, useApp, type Tone } from '../util'
 
 const num = (n: number) => (Math.abs(n - Math.round(n)) < 0.05 ? String(Math.round(n)) : n.toFixed(1))
@@ -54,6 +56,7 @@ const ROWS: { label: string; f: (s: PlanSummary) => string }[] = [
 
 export function Simulate() {
   const { frame, space, online } = useApp()
+  const vw = venueWords(space)
   const [from, setFrom] = useState<'live' | 'fresh'>('live')
   /** The fresh start came from the measured clip ("Simulate from this clip"). */
   const [viaVideo, setViaVideo] = useState(false)
@@ -113,10 +116,10 @@ export function Simulate() {
   const start: PanelStart | null = useMemo(() => {
     if (res?.start && resFrom === from) return fromPlanStart(res.start)
     if (!snap) return null
-    const live = startFromLive(snap.c, snap.frame)
+    const live = startFromLive(snap.c, snap.frame, vw)
     if (from === 'live') return live
-    const firstStaffed = live.checkouts.findIndex((c) => c.kind === 'staffed')
-    return { ...live, clock: '12:00', line: 'normal', checkouts: live.checkouts.map((c, i) => (c.kind === 'self_checkout' ? c : { ...c, open: i === firstStaffed })) }
+    const firstStaffed = live.checkouts.findIndex((c) => !isSelfService(c.kind))
+    return { ...live, clock: '12:00', line: 'normal', checkouts: live.checkouts.map((c, i) => (isSelfService(c.kind) ? c : { ...c, open: i === firstStaffed })) }
   }, [res, resFrom, from, snap])
   const startRef = useRef<PanelStart | null>(null)
   startRef.current = start
@@ -215,7 +218,7 @@ export function Simulate() {
   const tryStock = (a: WhatIfId) => {
     if (!start) return
     if (a === 'open_lane_2') {
-      const next = start.checkouts.find((c) => c.kind === 'staffed' && !c.open && edits.checkouts[c.id]?.open === undefined)
+      const next = start.checkouts.find((c) => !isSelfService(c.kind) && !c.open && edits.checkouts[c.id]?.open === undefined)
       if (next) set((e) => editCheckout(e, start, next.id, { open: true, at_s: 0 }))
     } else if (a === 'fold_line') setLine('folded')
     else if (a === 'reroute') setLine('into_aisle')
@@ -268,7 +271,7 @@ export function Simulate() {
   const startText = s0
     ? from === 'live'
       ? `Copied from live at ${s0.clock.slice(0, 5)} · ${s0.queue} in line · walkway ${LEVEL_WORD[s0.walkway_level].toLowerCase()}`
-      : `${viaVideo ? 'From the clip' : 'Empty shop'} at ${s0.clock.slice(0, 5)} · ${openNow} ${openNow === 1 ? 'checkout' : 'checkouts'} open${viaVideo && edits.customers !== null ? ` · ${edits.customers} customers a minute` : ''}`
+      : `${viaVideo ? 'From the clip' : 'Empty shop'} at ${s0.clock.slice(0, 5)} · ${openNow} ${openNow === 1 ? vw.lane : vw.lanes} open${viaVideo && edits.customers !== null ? ` · ${edits.customers} customers a minute` : ''}`
     : from === 'live'
       ? 'Copying the live floor…'
       : 'Setting up an empty shop…'
@@ -279,7 +282,7 @@ export function Simulate() {
   const changed = editsActive(edits)
   const doNothing = !changed
   const closeId = start ? Object.keys(edits.checkouts).find((id) => edits.checkouts[id].open === false) : undefined
-  const closeName = start?.checkouts.find((c) => c.id === closeId)?.label ?? 'a checkout'
+  const closeName = start?.checkouts.find((c) => c.id === closeId)?.label ?? `a ${vw.lane}`
   const canSend = from === 'live' && !sendPlan.later && sendPlan.actions.length > 0
 
   const above = (
@@ -356,12 +359,12 @@ export function Simulate() {
                   <div className="muted small">Takes a fresh copy of the live floor and clears your changes.</div>
                   <VideoStart
                     siteId={frame?.site_id ?? space?.id ?? ''}
-                    serviceS={start.checkouts.find((c) => c.kind === 'staffed')?.service_s ?? 10}
+                    serviceS={start.checkouts.find((c) => !isSelfService(c.kind))?.service_s ?? 10}
                     onUse={(n, svc) => {
                       // one checkout open, as in the clip; customers and time per customer from the clip when measured
                       restart('fresh')
                       let next: PanelEdits = { ...NO_EDITS, customers: n }
-                      if (svc !== null) for (const c of start.checkouts) if (c.kind === 'staffed') next = editCheckout(next, start, c.id, { service_s: svc })
+                      if (svc !== null) for (const c of start.checkouts) if (!isSelfService(c.kind)) next = editCheckout(next, start, c.id, { service_s: svc })
                       setEdits(next)
                       setViaVideo(true)
                     }}
@@ -406,7 +409,7 @@ export function Simulate() {
                   <tbody>
                     {ROWS.map((r) => (
                       <tr key={r.label}>
-                        <td>{r.label}</td>
+                        <td>{venueText(r.label, vw)}</td>
                         {!doNothing && <td className="n">{r.f(res.baseline.summary)}</td>}
                         <td className="y">{r.f(res.suggested.summary)}</td>
                       </tr>
@@ -419,15 +422,15 @@ export function Simulate() {
                     {res.others.filter((o) => o.action !== 'single_line' || hasBarriers(space)).map((o) => {
                       const c = clearWords(o.summary, end, 'plain')
                       return (
-                        <button key={o.action} type="button" className="orow" onClick={() => tryStock(o.action)} title={`Try: ${moveLabel(o.action, hasBarriers(space), ACTION_LABEL[o.action], owner(o.label))}`}>
-                          <span>{moveShort(o.action, hasBarriers(space), SHORT_LABEL[o.action], owner(o.label))}</span>
+                        <button key={o.action} type="button" className="orow" onClick={() => tryStock(o.action)} title={`Try: ${moveLabel(o.action, hasBarriers(space), venueText(ACTION_LABEL[o.action] ?? '', vw) || undefined, owner(o.label, vw))}`}>
+                          <span>{moveShort(o.action, hasBarriers(space), venueText(SHORT_LABEL[o.action] ?? '', vw) || undefined, owner(o.label, vw))}</span>
                           <span className="muted">{c.text} · blocked {num(o.summary.blocked_min)} min</span>
                         </button>
                       )
                     })}
                   </div>
                 )}
-                <div className="verdict-s muted">{owner(res.verdict)}</div>
+                <div className="verdict-s muted">{owner(res.verdict, vw)}</div>
                 <CompareFixes base={res ? lastReq.current : null} checkouts={start?.checkouts ?? []} />
               </>
             )}
@@ -447,7 +450,7 @@ export function Simulate() {
               </>
             ) : (
               <span className="muted small">
-                {sendPlan.later ? 'Choose "now" for each change to send it to the team.' : 'Changing how fast a checkout serves is not a task for the team.'}
+                {sendPlan.later ? 'Choose "now" for each change to send it to the team.' : `Changing how fast a ${vw.lane} serves is not a task for the team.`}
               </span>
             )}
           </footer>

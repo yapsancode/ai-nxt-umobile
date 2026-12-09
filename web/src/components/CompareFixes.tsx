@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api/client'
 import { WAGE_NOTE, staffCostText } from '../money'
-import type { CheckoutState, PlanRequest, PlanResult, TimedMove } from '../api/types'
+import { isSelfService, type CheckoutState, type PlanRequest, type PlanResult, type TimedMove } from '../api/types'
 
 export interface CompareFixesProps {
   /** The current Simulate request; every candidate starts from these same conditions. */
@@ -38,9 +38,9 @@ const TARGET_BLOCKED_MIN = 1
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`
 
 function candidates(checkouts: CheckoutState[]): Candidate[] {
-  const openStaffed = checkouts.find((c) => c.kind === 'staffed' && c.open)
-  const closedStaffed = checkouts.find((c) => c.kind === 'staffed' && !c.open)
-  const self = checkouts.some((c) => c.kind === 'self_checkout')
+  const openStaffed = checkouts.find((c) => !isSelfService(c.kind) && c.open)
+  const closedStaffed = checkouts.find((c) => !isSelfService(c.kind) && !c.open)
+  const self = checkouts.some((c) => isSelfService(c.kind))
   const lane = openStaffed?.id ?? checkouts[0]?.id
   const out: Candidate[] = [
     { id: 'nothing', label: 'Do nothing', note: 'No extra staff' },

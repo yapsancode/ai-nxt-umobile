@@ -361,12 +361,14 @@ pub fn try_plan(space: &Space, live: Option<&Sim>, req: &PlanRequest) -> Result<
         }
     };
 
+    let noun = site_layout.lane_noun();
     let n_open = start.lanes_open().max(1);
     let lanes_txt = {
-        let checkouts = format!("{n_open} checkout{}", if n_open == 1 { "" } else { "s" });
+        let checkouts = format!("{n_open} {noun}{}", if n_open == 1 { "" } else { "s" });
         match site_layout.kinds.len() - site_layout.n_staffed {
             0 => checkouts,
-            n => format!("{checkouts} + {n} self-checkouts"),
+            n if noun == "checkout" => format!("{checkouts} + {n} self-checkouts"),
+            n => format!("{checkouts} + {n} self-service"),
         }
     };
     let busy = if req.crowd_pct.abs() < 1.0 {
@@ -381,12 +383,10 @@ pub fn try_plan(space: &Space, live: Option<&Sim>, req: &PlanRequest) -> Result<
         .fold((f64::MAX, 0.0_f64), |(lo, hi), v| (lo.min(v), hi.max(v)));
     let cap = start.nominal_capacity_per_min();
     let demand_note = if (hi - lo).abs() < 0.5 {
-        format!(
-            "About {hi:.0} customers a minute head to the checkouts; {lanes_txt} can serve about {cap:.0} a minute."
-        )
+        format!("About {hi:.0} customers a minute head to the {noun}s; {lanes_txt} can serve about {cap:.0} a minute.")
     } else {
         format!(
-            "Customers heading to the checkouts: {lo:.0} to {hi:.0} a minute; {lanes_txt} can serve about {cap:.0} a minute."
+            "Customers heading to the {noun}s: {lo:.0} to {hi:.0} a minute; {lanes_txt} can serve about {cap:.0} a minute."
         )
     };
     let b = &baseline.summary;
@@ -470,7 +470,7 @@ pub fn try_plan(space: &Space, live: Option<&Sim>, req: &PlanRequest) -> Result<
         baseline,
         suggested,
         others,
-        verdict,
+        verdict: site_layout.reword(&verdict),
         computed_ms: (started.elapsed().as_secs_f64() * 1000.0).round(),
         start: start_state,
     })

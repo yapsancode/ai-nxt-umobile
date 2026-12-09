@@ -9,13 +9,16 @@ import { standingInWalkway } from '../components/Owner'
 import { AlertCard, DataKept, ForecastLine, Measures, RecordsTable } from '../components/Widgets'
 import { hasBarriers, moveLabel, moveShort } from '../barriers'
 import { AskBox } from '../components/AskBox'
+import { LiveGraph } from '../components/livegraph/LiveGraph'
 import { SendTo, type Assignee } from '../components/team/SendTo'
 import { teamView } from '../components/team/teamView'
 import { useTeam } from '../components/team/useTeam'
 import { LiveTrend } from '../components/chart/LiveTrend'
 import { useTheme } from '../theme'
 import { WAGE_NOTE, decideBy, staffCostText } from '../money'
-import { ACTION_LABEL, LEVEL_TONE, LEVEL_WORD, clockSecs, levelOf, minutes, mmss, owner, taskLine, useApp } from '../util'
+import { ACTION_LABEL, LEVEL_TONE, LEVEL_WORD, clockSecs, levelOf, minutes, mmss, owner, taskLine, useApp, useVenue } from '../util'
+import { venueText, venueWords } from '../venueWords'
+import { isSelfService } from '../api/types'
 
 const SOURCE: Record<Recommendation['source'], string> = { hy4: 'HY4', cli: 'HY4 (WorkBuddy CLI)', fallback: 'Built-in advice' }
 
@@ -120,6 +123,7 @@ function useToday(online: boolean, frame: Frame | null) {
 }
 
 function TaskRow({ t, nowS, onResend, busy }: { t: Task; nowS: number | null; onResend: (t: Task) => void; busy: boolean }) {
+  const vw = useVenue()
   const created = secs(t.created)
   const silent = t.status === 'sent' && nowS !== null && created !== null ? nowS - created : 0
   const noReply = silent > 60
@@ -128,7 +132,7 @@ function TaskRow({ t, nowS, onResend, busy }: { t: Task; nowS: number | null; on
   return (
     <li className={`trow ${noReply ? 'amber' : tone}`}>
       <div className="trow-top">
-        <b>{owner(t.title)}</b>
+        <b>{owner(t.title, vw)}</b>
         <span className={`zchip ${noReply ? 'amber' : tone}`}>
           <i />
           {noReply ? `No reply ${mmss(silent)}` : label}
@@ -228,22 +232,23 @@ export function Now() {
   const lineLevel: Level = level === 'alert' || level === 'critical' ? 'blocked' : level === 'review' ? 'crowded' : level === 'watch' || q.length >= 4 ? 'busy' : 'clear'
   const f = frame.forecast
   const open = frame.lanes_open
-  const checkouts = open >= 2 ? `Checkouts 1–${open}` : 'Checkout 1'
+  const vw = venueWords(space)
+  const checkouts = open >= 2 ? `${vw.Lanes} 1–${open}` : `${vw.Lane} 1`
   const blocking = level === 'alert' || level === 'critical' || level === 'review'
 
   let strip: string
   if (level === 'ok') strip = 'All clear · line fits its area'
   else if (blocking) strip = `${level === 'review' ? 'Review · people standing in walkway' : 'Line blocking walkway'} · ${standing} in walkway${a.overlap_s > 0 ? ` · ${Math.round(a.overlap_s)} s` : ''}`
-  else strip = f.spill_in_s !== null && f.spill_in_s >= 5 ? `Getting busy · line reaches walkway in ~${mmss(f.spill_in_s)}` : 'Getting busy · arrivals above checkout capacity'
+  else strip = f.spill_in_s !== null && f.spill_in_s >= 5 ? `Getting busy · line reaches walkway in ~${mmss(f.spill_in_s)}` : `Getting busy · arrivals above ${vw.lane} capacity`
   const stripTone = level === 'ok' ? 'green' : level === 'watch' ? 'amber' : level === 'review' ? 'amber' : 'red'
 
   let fc: string
   if (blocking) fc = 'Line is in the walkway now'
   else if (f.spill_in_s !== null) fc = f.spill_in_s < 5 ? 'Line is reaching the walkway now' : `Line reaches walkway in ~${mmss(f.spill_in_s)}`
-  else fc = 'Steady: checkouts keep up'
+  else fc = `Steady: ${vw.lanes} keep up`
 
   // resource use: how busy each open staffed checkout is (an older server sends no busy_pct)
-  const staffedOpen = frame.lanes.filter((l) => l.kind === 'staffed' && l.serving && l.busy_pct !== undefined)
+  const staffedOpen = frame.lanes.filter((l) => !isSelfService(l.kind) && l.serving && l.busy_pct !== undefined)
   const busyText = staffedOpen.length > 0 ? staffedOpen.map((l) => `${Math.round(l.busy_pct ?? 0)}%`).join(' / ') : null
   const quiet = !needsAction ? (frame.staffing ?? null) : null
 
@@ -277,6 +282,7 @@ export function Now() {
           <FloorLegend netScope="live" />
         </div>
       </section>
+      <LiveGraph />
       </div>
 
       <aside className="rpanel">
@@ -308,8 +314,8 @@ export function Now() {
           <div className="fc">{fc}</div>
           <div className="muted small">Arrivals {Math.round(f.arrivals_per_min)}/min · capacity {Math.round(f.capacity_per_min)}/min</div>
           {busyText && (
-            <div className="muted small" title="Share of the last 5 minutes each open staffed checkout spent serving">
-              Checkouts busy {busyText}
+            <div className="muted small" title={`Share of the last 5 minutes each open staffed ${vw.lane} spent serving`}>
+              {vw.Lanes} busy {busyText}
             </div>
           )}
         </section>
@@ -338,7 +344,7 @@ export function Now() {
           {needsAction && !best && !wErr && <div className="muted">Working out the best move…</div>}
           {needsAction && best && (
             <>
-              <div className="rec-title">{moveLabel(best.id, hasBarriers(space), ACTION_LABEL[best.id], owner(best.label))}</div>
+              <div className="rec-title">{moveLabel(best.id, hasBarriers(space), venueText(ACTION_LABEL[best.id] ?? '', vw) || undefined, owner(best.label, vw))}</div>
               <div className="muted small">{effect(best, dn, w?.horizon_s ?? 600)}</div>
               {decide && (
                 <div className="decide-by" role="status">
@@ -361,8 +367,8 @@ export function Now() {
                   <span className="mono olbl">Other options</span>
                   <div className="seg">
                     {others.filter((o) => o.id !== 'single_line' || hasBarriers(space)).map((o) => (
-                      <button key={o.id} type="button" disabled={busy !== null || active(o.id)} onClick={() => dispatch(o.id)} title={`Send: ${moveLabel(o.id, hasBarriers(space), ACTION_LABEL[o.id], owner(o.label))}`}>
-                        {o.id === 'fold_line' ? moveShort('fold_line', hasBarriers(space), 'Fold line', '') : o.id === 'reroute' ? 'Into aisle' : o.id === 'open_lane_2' ? 'Another checkout' : o.id === 'single_line' ? 'Shared line' : owner(o.label)} · {minutes(o.blocked_s / 60)}
+                      <button key={o.id} type="button" disabled={busy !== null || active(o.id)} onClick={() => dispatch(o.id)} title={`Send: ${moveLabel(o.id, hasBarriers(space), venueText(ACTION_LABEL[o.id] ?? '', vw) || undefined, owner(o.label, vw))}`}>
+                        {o.id === 'fold_line' ? moveShort('fold_line', hasBarriers(space), 'Fold line', '') : o.id === 'reroute' ? 'Into aisle' : o.id === 'open_lane_2' ? `Another ${vw.lane}` : o.id === 'single_line' ? 'Shared line' : owner(o.label, vw)} · {minutes(o.blocked_s / 60)}
                       </button>
                     ))}
                   </div>
@@ -383,8 +389,8 @@ export function Now() {
               {recErr && <div className="err">{recErr}</div>}
               {rec && !recBusy && (
                 <>
-                  <b>{moveLabel(rec.move, hasBarriers(space), ACTION_LABEL[rec.move], owner(rec.title))}</b>
-                  <p>{owner(rec.reason)}</p>
+                  <b>{moveLabel(rec.move, hasBarriers(space), venueText(ACTION_LABEL[rec.move] ?? '', vw) || undefined, owner(rec.title, vw))}</b>
+                  <p>{owner(rec.reason, vw)}</p>
                   {rec.source !== 'fallback' && rec.latency_ms > 0 && (
                     <div className="muted small">
                       {rec.source === 'cli' ? 'HY4 (WorkBuddy CLI)' : (rec.model ?? 'HY4')} · {(rec.latency_ms / 1000).toFixed(1)} s · confidence {Math.round(rec.confidence * 100)}%

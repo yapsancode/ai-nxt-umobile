@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError, api } from '../api/client'
 import type { AskAnswer } from '../api/types'
 import { Icon } from './Icon'
-import { askToSimulate } from './askInputs'
+import { askToSimulate, toLoad } from './askInputs'
+import { useVenue } from '../util'
 
-const EXAMPLES = ['I expect 500 people today', 'How many checkouts at 12:30?', 'When should we close the line tonight?']
+const examples = (lanes: string) => ['I expect 500 people today', `How many ${lanes} at 12:30?`, 'When should we close the line tonight?']
 
 // does this server have /api/ask? asked once per page load
 let probe: Promise<boolean> | null = null
@@ -34,6 +35,13 @@ export function basedOn(a: AskAnswer): string {
   return `based on ${n} past ${weekday}${n === 1 ? '' : 's'}${syn}`
 }
 
+/** Only for answers about an expected crowd or staffing, and only when the server's own numbers (never the prose) give Simulate something to load. */
+function canTry(a: AskAnswer): boolean {
+  const kind = a.intent?.kind
+  if (kind !== 'expected_crowd' && kind !== 'staffing' && kind !== 'closing') return false
+  return toLoad('', a).peak_per_min !== null
+}
+
 /** A few scalar numbers from `result`, as small facts under the answer (labels in plain words). */
 function facts(result: Record<string, unknown> | undefined): { k: string; v: string }[] {
   if (!result) return []
@@ -48,6 +56,7 @@ function facts(result: Record<string, unknown> | undefined): { k: string; v: str
 
 /** Ask HY4 a question in plain words. Hides itself when the server has no /api/ask. */
 export function AskBox({ onOpened }: { onOpened?: () => void }) {
+  const venue = useVenue()
   const [ok, setOk] = useState<boolean | null>(null)
   const [q, setQ] = useState('')
   const [since, setSince] = useState<number | null>(null)
@@ -117,7 +126,7 @@ export function AskBox({ onOpened }: { onOpened?: () => void }) {
         </button>
       </form>
       <div className="ask-chips" role="group" aria-label="Example questions">
-        {EXAMPLES.map((x) => (
+        {examples(venue.lanes).map((x) => (
           <button key={x} type="button" className="ask-chip" disabled={waiting} onClick={() => ask(x)}>
             {x}
           </button>
@@ -155,18 +164,21 @@ export function AskBox({ onOpened }: { onOpened?: () => void }) {
                   {basedOn(ans)}
                   {ans.source === 'template' ? ' · built-in wording' : ''}
                 </span>
-                <button
-                  type="button"
-                  className="btn small primary"
-                  onClick={() => {
-                    askToSimulate(q, ans)
-                    setOpen(false)
-                    onOpened?.()
-                  }}
-                >
-                  <Icon name="play" size={14} />
-                  Open in Simulate
-                </button>
+                {canTry(ans) && (
+                  <button
+                    type="button"
+                    className="btn small primary"
+                    title="Opens Simulate with the customers per minute from this answer's numbers"
+                    onClick={() => {
+                      askToSimulate(q, ans)
+                      setOpen(false)
+                      onOpened?.()
+                    }}
+                  >
+                    <Icon name="play" size={14} />
+                    Try this in Simulate
+                  </button>
+                )}
               </div>
             </>
           )}

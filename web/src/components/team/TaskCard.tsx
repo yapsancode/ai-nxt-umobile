@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { Frame, Place, Space, Task, WhatIfId } from '../../api/types'
 import { LevelChip } from '../Owner'
 import { levelOf, owner, taskLine } from '../../util'
+import { venueText, venueWords } from '../../venueWords'
 import { MiniMap } from './MiniMap'
 import { cardState, taskPin } from './places'
 
@@ -63,12 +64,12 @@ export function TaskCard({ t, space, me, frame, busy, onAct }: { t: Task; space:
         <span className="muted">Task {t.id}</span>
         <span className="muted small">{forWho}</span>
       </div>
-      <h2>{owner(t.title)}</h2>
+      <h2>{owner(t.title, venueWords(space))}</h2>
       {pin?.label && <div className="goto">Go to: <b>{pin.label}</b></div>}
       {space && pin && open && <MiniMap space={space} pin={pin} me={me} />}
       <div className="mono muted small who">{taskLine(t)}</div>
       <Steps state={st} />
-      {open && BEFORE_YOU_ACT[t.action] && <p className="before-act">{BEFORE_YOU_ACT[t.action]}</p>}
+      {open && BEFORE_YOU_ACT[t.action] && <p className="before-act">{venueText(BEFORE_YOU_ACT[t.action] ?? '', venueWords(space))}</p>}
 
       {!cant && st === 'sent' && (
         <div className="task-actions">

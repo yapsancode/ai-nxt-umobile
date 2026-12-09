@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react'
 import type { Frame, Level, Los, Me, Pt, Space, Task, ZoneRecord } from './api/types'
+import { CHECKOUT_WORDS, venueText, venueWords, type VenueWords } from './venueWords'
 
 export interface AppState {
   frame: Frame | null
@@ -8,6 +9,8 @@ export interface AppState {
 }
 export const AppCtx = createContext<AppState>({ frame: null, online: false, space: null })
 export const useApp = () => useContext(AppCtx)
+/** The nouns (checkout / counter / gate / kiosk / till) of the floor on screen. */
+export const useVenue = (): VenueWords => venueWords(useApp().space)
 
 /** Who is signed in (null while open/local) and how to leave. */
 export interface Session {
@@ -130,18 +133,16 @@ export const ACTION_DONE: Record<string, string> = {
 }
 
 /** Owner words for server text: lane -> checkout, passage -> walkway, queue -> line (and an older server's "till" -> checkout). */
-export function owner(text: string): string {
-  return text
-    .replace(/\blane (\d)/gi, (_m, n: string) => `checkout ${n}`)
-    .replace(/\bLane (\d)/g, 'Checkout $1')
+export function owner(text: string, w: VenueWords = CHECKOUT_WORDS): string {
+  const t = text
+    .replace(/\blane (\d)/gi, (_m, n: string) => `${w.lane} ${n}`)
+    .replace(/\bLane (\d)/g, `${w.Lane} $1`)
     .replace(/\bpassage\b/g, 'walkway')
     .replace(/\bPassage\b/g, 'Walkway')
     .replace(/\bqueue\b/g, 'line')
     .replace(/\bQueue\b/g, 'Line')
-    .replace(/\btills\b/g, 'checkouts')
-    .replace(/\bTills\b/g, 'Checkouts')
-    .replace(/\btill\b/g, 'checkout')
-    .replace(/\bTill\b/g, 'Checkout')
+  // an older server says "till" for a checkout; a venue with its own word keeps it
+  return venueText(t.replace(/\btills\b/g, w.lanes).replace(/\bTills\b/g, w.Lanes).replace(/\btill\b/g, w.lane).replace(/\bTill\b/g, w.Lane), w)
 }
 
 export function levelOf(l: Los): Level {

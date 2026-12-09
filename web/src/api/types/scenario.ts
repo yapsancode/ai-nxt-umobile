@@ -20,7 +20,11 @@ export interface ScenarioControls {
   checkouts: CheckoutState[]
 }
 
-export type CheckoutKind = 'staffed' | 'self_checkout'
+/** Same list as the Rust `LaneKind`. Self-service: self_checkout and kiosk (always open); the rest are staffed. */
+export type CheckoutKind = 'staffed' | 'self_checkout' | 'kiosk' | 'registration' | 'ticket_check' | 'clinic_desk' | 'food_stall'
+
+/** People serve themselves here: always open, nobody opens or closes it. */
+export const isSelfService = (k: CheckoutKind | undefined): boolean => k === 'self_checkout' || k === 'kiosk'
 
 /** One checkout as the owner sees it. service_s = average seconds per customer at this checkout. */
 export interface CheckoutState {

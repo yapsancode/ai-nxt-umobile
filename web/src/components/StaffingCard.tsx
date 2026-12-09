@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import type { DayOutcome, StaffingPlan } from '../api/types'
-import { mmss } from '../util'
+import { mmss, useVenue } from '../util'
+import { venueText, type VenueWords } from '../venueWords'
 
 const DAYS: { v: string; t: string }[] = [
   { v: 'sat', t: 'Saturday' },
@@ -31,7 +32,7 @@ const ROWS: { t: string; u: string; f: (o: DayOutcome) => string }[] = [
 ]
 
 /** Checkouts open per 15 min (bars) over the day, with axes and units. */
-function PlanChart({ p }: { p: StaffingPlan['plan'] }) {
+function PlanChart({ p, vw }: { p: StaffingPlan['plan']; vw: VenueWords }) {
   const W = 640
   const H = 150
   const L = 34
@@ -44,7 +45,7 @@ function PlanChart({ p }: { p: StaffingPlan['plan'] }) {
   const maxRate = Math.max(0.1, ...p.blocks.map((b) => b.customers_per_min))
   const ry = (r: number) => T + (H - T - B) * (1 - r / maxRate)
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="staff-chart" role="img" aria-label="Checkouts open per 15 minutes over the day">
+    <svg viewBox={`0 0 ${W} ${H}`} className="staff-chart" role="img" aria-label={`${vw.Lanes} open per 15 minutes over the day`}>
       {Array.from({ length: maxC + 1 }, (_, c) => (
         <g key={c}>
           <line x1={L} x2={W - 2} y1={y(c)} y2={y(c)} className="grid" />
@@ -67,7 +68,7 @@ function PlanChart({ p }: { p: StaffingPlan['plan'] }) {
         ) : null,
       )}
       <text x={4} y={T + 2} className="axis" transform={`rotate(90 4 ${T + 2})`}>
-        checkouts
+        {vw.lanes}
       </text>
     </svg>
   )
@@ -76,6 +77,7 @@ function PlanChart({ p }: { p: StaffingPlan['plan'] }) {
 /** Resource utilisation over a whole day: open just in time, close when demand drops, against
  *  staffing for the peak all day, both simulated on the same customers. */
 export function StaffingCard() {
+  const vw = useVenue()
   const [day, setDay] = useState('sat')
   const [target, setTarget] = useState(60)
   const [res, setRes] = useState<StaffingPlan | null>(null)
@@ -98,7 +100,7 @@ export function StaffingCard() {
   const p = res?.plan
   return (
     <div className="card staffing">
-      <div className="kicker">Staffing a whole day: open checkouts when it gets busy, close them when it gets quiet</div>
+      <div className="kicker">Staffing a whole day: open {vw.lanes} when it gets busy, close them when it gets quiet</div>
       <div className="fr tight">
         <div className="seg" role="group" aria-label="Day">
           {DAYS.map((d) => (
@@ -130,9 +132,9 @@ export function StaffingCard() {
               · average wait {mmss(p.fixed.avg_wait_s)} → {mmss(p.adaptive.avg_wait_s)}
             </span>
           </div>
-          <PlanChart p={p} />
+          <PlanChart p={p} vw={vw} />
           <div className="muted small">
-            Bars: staffed checkouts open per 15 min (left axis). Line: customers per minute (peak {Math.max(...p.blocks.map((b) => b.customers_per_min)).toFixed(1)}/min). From {res.days_used} past {dayName(res.weekday)} days{res.synthetic ? ' (synthetic history)' : ''}.
+            Bars: staffed {vw.lanes} open per 15 min (left axis). Line: customers per minute (peak {Math.max(...p.blocks.map((b) => b.customers_per_min)).toFixed(1)}/min). From {res.days_used} past {dayName(res.weekday)} days{res.synthetic ? ' (synthetic history)' : ''}.
           </div>
           <table className="tbl compact">
             <thead>
@@ -146,7 +148,7 @@ export function StaffingCard() {
               {ROWS.map((r) => (
                 <tr key={r.t}>
                   <td>
-                    {r.t} <span className="muted">({r.u})</span>
+                    {venueText(r.t, vw)} <span className="muted">({r.u})</span>
                   </td>
                   <td className="num">{r.f(p.fixed)}</td>
                   <td className="num">{r.f(p.adaptive)}</td>

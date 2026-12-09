@@ -62,7 +62,10 @@ pub(super) async fn dispatch(
     if b.action == WhatIfId::CloseLane && closing.is_none() {
         return Err(ApiError(
             StatusCode::CONFLICT,
-            "Only one checkout is open (or the others just opened), so there is none to close.".into(),
+            format!(
+                "Only one {} is open (or the others just opened), so there is none to close.",
+                inner.sim.layout.lane_noun()
+            ),
         ));
     }
     inner.note_dispatch();

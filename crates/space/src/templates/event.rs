@@ -103,9 +103,11 @@ impl Space {
 fn network() -> Network {
     Network {
         uplink: Uplink::FiveG,
-        summary: "Pole cameras on a portable PoE switch (site power) → edge box in the site office container → 5G uplink with \
-                  ULTRA5G Reserve priority, as thousands of visitor phones share the cell (simulated)"
-            .into(),
+        summary: "5G Reserve priority · portable PoE switch · staff phones on 5G".into(),
+        detail: Some(
+            "Pole cameras sit on a portable PoE switch (site power), wired to an edge box in the site office container, then out on a 5G uplink with ULTRA5G Reserve priority because thousands of visitor phones share the cell. All of this is simulated in the demo."
+                .into(),
+        ),
         devices: vec![
             NetDevice::new("cam1", K::Camera, [10.5, 11.0], L::Ethernet, "Pole camera 1 · pen and gates")
                 .note("Pole at the fence line; PoE")

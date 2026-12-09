@@ -7,6 +7,7 @@ import * as THREE from 'three'
 import type { Pt } from '../../api/types'
 import { useTheme } from '../../theme'
 import { along, pieces } from './netGeometry'
+import { clampInto, placeLabels, type Dot, type LabelReq, type Rect } from './netLabels'
 import { toneColour, type NetDevice, type NetModel } from './netModel'
 import { selectDevice, useSelected, usePulse } from './netStore'
 
@@ -121,9 +122,13 @@ export function NetworkLayer3D({ m, rootRef }: { m: NetModel; rootRef: MutableRe
 
       {m.links.map((l, i) =>
         l.kind === 'eth' ? (
-          <Line key={i} a={l.a} b={l.b} color={l.tone === 'ok' ? GREY : col(l.tone)} w={0.06} />
+          <group key={i}>
+            {(l.path ?? [l.a, l.b]).slice(1).map((q, j) => (
+              <Line key={j} a={(l.path ?? [l.a, l.b])[j]} b={q} color={l.tone === 'ok' ? GREY : col(l.tone)} w={0.035} opacity={l.tone === 'ok' ? 0.5 : 0.85} />
+            ))}
+          </group>
         ) : (
-          <Line key={i} a={l.a} b={l.b} color={l.kind === 'wifi' ? col(l.tone === 'ok' ? 'idle' : l.tone) : P.link} on={0.06} off={0.2} w={0.1} />
+          <Line key={i} a={l.a} b={l.b} color={l.kind === 'wifi' ? col(l.tone === 'ok' ? 'idle' : l.tone) : P.link} on={0.06} off={0.2} w={0.08} opacity={0.5} />
         ),
       )}
 
@@ -223,7 +228,8 @@ export function NetworkLayer3D({ m, rootRef }: { m: NetModel; rootRef: MutableRe
   )
 }
 
-/** Moves the DOM tap targets to where their devices are on screen (same idea as the label projector). */
+/** Moves the DOM tap targets to where their devices are on screen, then places the tags so that none overlap
+ * (router, then edge, then the rest) and keeps the uplink label inside the stage. */
 function HitProjector({ rootRef }: { rootRef: MutableRefObject<HTMLElement | null> }) {
   const v = useMemo(() => new THREE.Vector3(), [])
   useFrame((s) => {
@@ -231,6 +237,8 @@ function HitProjector({ rootRef }: { rootRef: MutableRefObject<HTMLElement | nul
     if (!root) return
     const w = s.size.width
     const h = s.size.height
+    const pins: { id: string; x: number; y: number; el: HTMLElement; tag: HTMLElement | null; prio: number }[] = []
+    let uplink: { x: number; y: number; el: HTMLElement } | null = null
     root.querySelectorAll<HTMLElement>('.net-pins [data-px]').forEach((el) => {
       v.set(Number(el.dataset.px), Number(el.dataset.ph), Number(el.dataset.py)).project(s.camera)
       const x = (v.x * 0.5 + 0.5) * w
@@ -239,18 +247,62 @@ function HitProjector({ rootRef }: { rootRef: MutableRefObject<HTMLElement | nul
       el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`
       el.style.opacity = on ? '1' : '0'
       el.style.pointerEvents = on ? 'auto' : 'none'
+      if (!on) return
+      const up = el.querySelector<HTMLElement>('.net-uplink')
+      if (up) uplink = { x, y, el: up }
+      else pins.push({ id: el.dataset.id ?? '', x, y, el, tag: el.querySelector<HTMLElement>('.nt'), prio: Number(el.dataset.prio ?? 5) })
     })
+
+    // everything that must stay free of tags: controls, the badge and the scene's own floor labels
+    const base = root.getBoundingClientRect()
+    const blocks: Rect[] = []
+    const take = (el: Element | null) => {
+      if (!el || (el as HTMLElement).style.opacity === '0') return
+      const r = el.getBoundingClientRect()
+      if (r.width > 0) blocks.push({ x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height })
+    }
+    take(root.querySelector('.net-badge'))
+    take(root.querySelector('.f3d-ui'))
+    root.querySelectorAll('.f3d-labels .lbl').forEach((l) => take(l.querySelector('.lbl-tag')))
+    const bounds: Rect = { x: 4, y: 4, w: w - 8, h: h - 8 }
+
+    // the uplink label never leaves the stage
+    const u = uplink as { x: number; y: number; el: HTMLElement } | null
+    if (u) {
+      u.el.style.maxWidth = `${Math.max(80, w - 16)}px`
+      const uw = u.el.offsetWidth
+      const uh = u.el.offsetHeight
+      // beside its arrow if that is free of the controls and floor labels, otherwise the nearest free spot; always inside the stage
+      const spot = placeLabels([{ id: '__uplink', prio: 0, w: uw, h: uh, cx: u.x, cy: u.y, r: 4, scan: true }], [], blocks, bounds, 3).get('__uplink')
+      const r = spot ?? clampInto({ x: u.x + 10, y: u.y - uh / 2, w: uw, h: uh }, bounds)
+      u.el.style.transform = `translate(${(r.x - u.x).toFixed(1)}px, ${(r.y - u.y).toFixed(1)}px)`
+      blocks.push(r)
+    }
+
+    const dots: Dot[] = pins.map((p) => ({ id: p.id, x: p.x, y: p.y, r: 9 }))
+    const reqs: LabelReq[] = pins
+      .filter((p) => p.tag)
+      .map((p) => ({ id: p.id, prio: p.prio, w: (p.tag as HTMLElement).offsetWidth, h: (p.tag as HTMLElement).offsetHeight, cx: p.x, cy: p.y, r: 9 }))
+    const placed = placeLabels(reqs, dots, blocks, bounds, 3)
+    for (const p of pins) {
+      if (!p.tag) continue
+      const r = placed.get(p.id)
+      if (!r) p.tag.style.visibility = 'hidden'
+      else {
+        p.tag.style.visibility = 'visible'
+        p.tag.style.transform = `translate(${(r.x - p.x).toFixed(1)}px, ${(r.y - p.y).toFixed(1)}px)`
+      }
+    }
   })
   return null
 }
 
-/** DOM tap targets with a short name, one per device, plus the label at the end of the uplink arrow. */
+/** DOM tap targets (one per device, icon only) with a short tag where it helps, plus the label at the end of the uplink arrow. */
 export function NetworkHits3D({ m }: { m: NetModel }) {
   const sel = useSelected()
   const { palette: P } = useTheme()
-  const sug = m.suggested ? ' (suggested position)' : ''
-  const pin = (d: NetDevice, text: string | null, extra?: string) => (
-    <div key={d.id} className="net-pin-pos" data-px={d.pos[0]} data-py={d.pos[1]} data-ph={d.h} style={{ opacity: 0 }}>
+  const pin = (d: NetDevice, extra?: string) => (
+    <div key={d.id} className="net-pin-pos" data-id={d.id} data-prio={d.prio} data-px={d.pos[0]} data-py={d.pos[1]} data-ph={d.h} style={{ opacity: 0 }}>
       <button
         type="button"
         data-net-hit
@@ -262,21 +314,21 @@ export function NetworkHits3D({ m }: { m: NetModel }) {
         onPointerEnter={(e) => e.pointerType === 'mouse' && selectDevice(d.id)}
       >
         <i />
-        {text && <span>{text}</span>}
+        {d.tag && <span className="nt">{d.tag}</span>}
       </button>
     </div>
   )
   return (
     <div className="net-pins">
-      {m.cams.map((c) => pin(c.dev, c.dev.label))}
-      {pin(m.hub, m.hub.label + sug)}
-      {m.router && pin(m.router, m.router.label + sug)}
-      {m.others.map((o) => pin(o, o.label))}
-      {m.phones.map((p) => pin(p.dev, null, 'phone'))}
-      {m.counter && pin(m.counter, 'on 5G (no wired network)')}
-      <div className="net-pin-pos" data-px={m.serverAt[0]} data-py={m.serverAt[1]} data-ph={0.3} style={{ opacity: 0 }}>
+      {m.cams.map((c) => pin(c.dev))}
+      {pin(m.hub)}
+      {m.router && pin(m.router)}
+      {m.others.map((o) => pin(o, o.sub === 'kiosk' ? 'kiosk' : undefined))}
+      {m.phones.map((p) => pin(p.dev, 'phone'))}
+      {m.counter && pin(m.counter)}
+      <div className="net-pin-pos" data-id="__uplink" data-px={m.serverAt[0]} data-py={m.serverAt[1]} data-ph={0.3} style={{ opacity: 0 }}>
         <span className={`net-uplink ${m.uplinkTone}`} style={{ ['--tone' as string]: toneColour(m.uplinkTone, P) }}>
-          {m.uplinkLabel} → to Flowline server
+          {m.uplinkShort} · to Flowline (simulated)
         </span>
       </div>
     </div>

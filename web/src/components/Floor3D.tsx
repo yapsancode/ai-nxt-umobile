@@ -5,6 +5,7 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState, type Reac
 import { Canvas } from '@react-three/fiber/legacy'
 import type { Level, Space } from '../api/types'
 import { pointInPoly } from '../util'
+import { venueWords } from '../venueWords'
 import { FloorPlan, type Dot, type FloorView } from './FloorPlan'
 import { Scene } from './floor3d/Scene'
 import { NetworkHits3D } from './network/NetworkLayer3D'
@@ -282,6 +283,7 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
     const out: LabelDef[] = []
     const entry = space.zones.find((z) => z.kind === 'entry')
     const queues = space.zones.filter((z) => z.kind === 'queue')
+    const vw = venueWords(space)
     const lw = LEVEL_WORD[view.walkway]
     const worst = view.walkway === 'crowded' || view.walkway === 'blocked'
     if (passage) {
@@ -308,7 +310,7 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
       const waiting = dots.filter((d) => d.k === 'waiting' && pointInPoly([d.x, d.y], q.poly)).length
       out.push({
         id: `line${i}`,
-        text: `0${i === 0 ? 2 : 4} Line · Checkout ${i + 1}`,
+        text: `0${i === 0 ? 2 : 4} Line · ${vw.Lane} ${i + 1}`,
         x: c.x,
         y: c.y,
         tone: 'blue',

@@ -113,9 +113,11 @@ impl Space {
 fn network() -> Network {
     Network {
         uplink: Uplink::FiveG,
-        summary: "Flowline runs on its own 5G link, separate from the clinical network (OFF the hospital LAN) · \
-                  cameras PoE to an edge box in the back office · counts only, no faces stored (simulated)"
-            .into(),
+        summary: "Own 5G link · off the hospital LAN · staff phones on 5G".into(),
+        detail: Some(
+            "Flowline runs on its own 5G link, separate from the clinical network (OFF the hospital LAN). Cameras are wired (PoE) to an edge box in the back office; counts only, no faces stored. All of this is simulated in the demo."
+                .into(),
+        ),
         devices: vec![
             NetDevice::new(
                 "cam1",

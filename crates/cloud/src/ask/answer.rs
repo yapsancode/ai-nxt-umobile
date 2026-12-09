@@ -91,8 +91,8 @@ fn day_word(w: &str) -> String {
     .to_string()
 }
 
-fn checkouts(n: &Value) -> String {
-    format!("{} checkout{}", num(n), if n.as_u64() == Some(1) { "" } else { "s" })
+fn checkouts(n: &Value, noun: &str) -> String {
+    format!("{} {noun}{}", num(n), if n.as_u64() == Some(1) { "" } else { "s" })
 }
 
 fn basis_sentence(r: &Value) -> String {
@@ -127,6 +127,7 @@ pub fn template(r: &Value) -> String {
         num(&r["peak"]["customers_per_min"]),
     );
     let rows = r["staffing"].as_array().cloned().unwrap_or_default();
+    let noun = r["site"]["lane_noun"].as_str().unwrap_or("checkout");
     let n = &r["recommended_checkouts"];
     let row = rows
         .iter()
@@ -147,7 +148,7 @@ pub fn template(r: &Value) -> String {
         if r["meets_target"] == true {
             out.push(format!(
                 "Opening {} keeps the simulated average wait to {} ({} s), within your {target} minute target, with a peak line of {} people and the walkway blocked for {} minutes.",
-                checkouts(n),
+                checkouts(n, noun),
                 s(&row["avg_wait"]),
                 num(&row["avg_wait_s"]),
                 num(&row["peak_queue"]),
@@ -156,7 +157,7 @@ pub fn template(r: &Value) -> String {
         } else {
             out.push(format!(
                 "Even with {} open the simulated average wait is {} ({} s) with the walkway blocked for {} minutes, so your {target} minute target is not met.",
-                checkouts(n),
+                checkouts(n, noun),
                 s(&row["avg_wait"]),
                 num(&row["avg_wait_s"]),
                 num(&row["walkway_blocked_min"]),

@@ -135,7 +135,11 @@ impl Space {
 fn network() -> Network {
     Network {
         uplink: Uplink::Wired,
-        summary: "Shop broadband · staff phones on 5G (simulated) · 5G optional".into(),
+        summary: "Shop broadband · 5G optional · staff phones on 5G".into(),
+        detail: Some(
+            "Shop broadband carries the counts to Flowline; a 5G router is optional. Cameras are wired to the edge box, and staff phones use 5G so crowded Wi-Fi does not touch them. The 5G links are simulated."
+                .into(),
+        ),
         devices: vec![
             NetDevice::new(
                 "cam1",

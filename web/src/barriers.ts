@@ -17,12 +17,12 @@ export function hasBarriers(space: Space | null | undefined): boolean {
 export const lineWord = (m: LineMode, barriers: boolean): string =>
   ({ normal: 'Normal', folded: barriers ? 'Folded' : 'Staff guide', into_aisle: 'Into aisle', shared: 'Shared' })[m]
 
-export const lineHint = (m: LineMode, barriers: boolean): string =>
+export const lineHint = (m: LineMode, barriers: boolean, lane = 'checkout'): string =>
   ({
     normal: 'Straight line, nothing special',
     folded: barriers ? 'Fold the line inside the barriers' : 'Staff guide the line',
     into_aisle: 'Send the line into the shop aisle',
-    shared: 'One shared line for every open checkout',
+    shared: `One shared line for every open ${lane}`,
   })[m]
 
 /** Long and short names of a stock move, without "barriers" when there are none. */

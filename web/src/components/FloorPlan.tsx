@@ -1,7 +1,8 @@
 import { useMemo } from 'react'
-import type { Frame, Level, Los, PlanSample, Pt, Space } from '../api/types'
+import { isSelfService, type Frame, type Level, type Los, type PlanSample, type Pt, type Space } from '../api/types'
 import { bbox, losOf, pointInPoly } from '../util'
 import { useTheme, type Palette } from '../theme'
+import { venueWords } from '../venueWords'
 import { NetworkLayer2D } from './network/NetworkLayer2D'
 import type { NetModel } from './network/netModel'
 
@@ -75,7 +76,7 @@ export function laneOpenFlags(space: Space, view: Pick<FloorView, 'lanesOpen' | 
   return lanes.map((l) => {
     const known = view.openById?.[l.id]
     if (known !== undefined) return known
-    if (l.kind === 'self_checkout') return true
+    if (isSelfService(l.kind)) return true
     return staffed++ < view.lanesOpen
   })
 }
@@ -191,10 +192,11 @@ export function FloorPlan({ space, view, className, network }: { space: Space; v
   // label layout: checkouts first, then areas, then the spill callout; each avoids what is already placed
   const layout = useMemo(() => {
     const taken: Box[] = []
+    const vw = venueWords(space)
     for (const f of space.fixtures) if (f.kind !== 'barrier') taken.push(bbox(f.poly))
     const tillBadges = lanes.map((l, i) => {
       const open = laneOpen[i]
-      const text = `${l.label ?? `${l.kind === 'self_checkout' ? 'Self-checkout' : 'Checkout'} ${i + 1}`} · ${open ? 'open' : 'closed'}`
+      const text = `${l.label ?? `${l.kind === 'self_checkout' ? 'Self-checkout' : l.kind === 'kiosk' ? 'Kiosk' : vw.Lane} ${i + 1}`} · ${open ? 'open' : 'closed'}`
       const near = counters
         .map((c) => ({ c, b: bbox(c.poly) }))
         .sort((a, b) => Math.hypot(l.pos[0] - (a.b.x0 + a.b.x1) / 2, l.pos[1] - (a.b.y0 + a.b.y1) / 2) - Math.hypot(l.pos[0] - (b.b.x0 + b.b.x1) / 2, l.pos[1] - (b.b.y0 + b.b.y1) / 2))[0]
@@ -207,7 +209,7 @@ export function FloorPlan({ space, view, className, network }: { space: Space; v
     const areas: Placed[] = []
     const fs = 0.42
     if (passage) areas.push(place('Walkway', fs, C.ink, zoneCands(bbox(passage.poly), fs), taken, bounds))
-    queues.forEach((q, i) => areas.push(place(`Line for checkout ${i + 1}`, fs, C.ink, zoneCands(bbox(q.poly), fs), taken, bounds)))
+    queues.forEach((q, i) => areas.push(place(`Line for ${vw.lane} ${i + 1}`, fs, C.ink, zoneCands(bbox(q.poly), fs), taken, bounds)))
     if (entry) areas.push(place('Entrance', fs, C.ink, zoneCands(bbox(entry.poly), fs), taken, bounds))
     let spillLbl: Placed | null = null
     let br: Box | null = null

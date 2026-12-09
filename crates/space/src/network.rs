@@ -67,6 +67,9 @@ pub struct Network {
     pub uplink: Uplink,
     /// One plain line for the owner, e.g. "Shop broadband · staff phones on 5G (simulated)".
     pub summary: String,
+    /// Longer explanation shown when the owner taps the summary (optional).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
     pub devices: Vec<NetDevice>,
 }
 
@@ -103,6 +106,7 @@ mod tests {
         let n = Network {
             uplink: Uplink::WiredFiveGBackup,
             summary: "x".into(),
+            detail: None,
             devices: vec![
                 NetDevice::new("r", DeviceKind::Router5g, [1.0, 2.0], LinkKind::FiveG, "Router").covers(&["q"]),
                 NetDevice::new("s", DeviceKind::SwitchPoe, [1.0, 2.0], LinkKind::Ethernet, "Switch"),
