@@ -2,6 +2,8 @@ import { useMemo } from 'react'
 import type { Frame, Level, Los, PlanSample, Pt, Space } from '../api/types'
 import { bbox, losOf, pointInPoly } from '../util'
 import { useTheme, type Palette } from '../theme'
+import { NetworkLayer2D } from './network/NetworkLayer2D'
+import type { NetModel } from './network/netModel'
 
 export type DotKind = 'shopper' | 'passer' | 'staff' | 'group' | 'waiting'
 export interface Dot {
@@ -162,7 +164,7 @@ function zoneCands(b: Box, fs: number): Cand[] {
   ]
 }
 
-export function FloorPlan({ space, view, className }: { space: Space; view: FloorView; className?: string }) {
+export function FloorPlan({ space, view, className, network }: { space: Space; view: FloorView; className?: string; network?: NetModel | null }) {
   const { palette: P } = useTheme()
   const C = { wall: P.wall, ink: P.ink, sub: P.sub, dim: P.dim, fix: P.fix, fixL: P.fixL, link: P.link, blue: P.blue, red: P.red, amber: P.amber, green: P.green, bg: P.planBg }
   const DOT_COLOR = dotColors(P)
@@ -346,6 +348,8 @@ export function FloorPlan({ space, view, className }: { space: Space; view: Floo
           </g>
         )
       })}
+
+      {network && <NetworkLayer2D space={space} m={network} />}
 
       {/* labels, one each */}
       {layout.areas.map((a) => (

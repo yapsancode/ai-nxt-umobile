@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { dotColors } from './FloorPlan'
 import { rgbOf } from './floor3d/shared'
 import { useTheme, type Palette } from '../theme'
+import { setNetOn, useNetOn, type NetScope } from './network/netStore'
 
 const KEY = 'flowline.legend.open'
 const read = () => {
@@ -36,7 +37,7 @@ const rgba = (hex: string, a: number) => `rgba(${parseInt(hex.slice(1, 3), 16)},
 
 /** Collapsible colour key. Lives in the bar under a floor view (`.stage-foot`), never over the floor.
  * Closed (default): a small "Key" chip. Open: a compact key in the same bar; the floor shrinks to make room. */
-export function FloorLegend() {
+export function FloorLegend({ netScope }: { netScope?: NetScope }) {
   const { palette: P } = useTheme()
   const [open, setOpen] = useState(read)
   const set = (v: boolean) => {
@@ -47,15 +48,27 @@ export function FloorLegend() {
       /* private mode */
     }
   }
+  const net = useNetOn(netScope ?? 'live')
+  const netBtn = netScope && (
+    <button type="button" className={`fkey net-toggle ${net ? 'on' : ''}`} onClick={() => setNetOn(netScope, !net)} aria-pressed={net} title="Show the cameras, edge box, 5G router, staff phones and the links between them">
+      <i className="fk-ico" aria-hidden="true" />
+      Network
+    </button>
+  )
   if (!open) {
     return (
+      <>
       <button type="button" className="fkey closed" onClick={() => set(true)} aria-expanded={false} title="Show what the colours and dots mean">
         <i className="fk-ico" aria-hidden="true" />
         Key
       </button>
+      {netBtn}
+      </>
     )
   }
   return (
+    <>
+    {netBtn}
     <div className="fkey open" role="group" aria-label="Key">
       <button type="button" className="fk-head" onClick={() => set(false)} aria-expanded={true} title="Hide the key">
         <span>Key</span>
@@ -88,5 +101,6 @@ export function FloorLegend() {
         </div>
       </div>
     </div>
+    </>
   )
 }

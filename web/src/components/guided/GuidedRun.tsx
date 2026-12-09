@@ -3,22 +3,26 @@ import { api } from '../../api/client'
 import type { Frame } from '../../api/types'
 import { useApp } from '../../util'
 import { Icon } from '../Icon'
+import { setNetOn } from '../network/netStore'
 import { getGuided, setGuided, useGuided } from './guidedStore'
 
 const go = (hash: string) => {
   if (window.location.hash !== hash) window.location.hash = hash
 }
 
-/** Fixed script. Same preset sequence, speeds and timings every time (about 70-85 s). The floor is
+/** Fixed script. Same preset sequence, speeds and timings every time (about 70-90 s). The floor is
  *  restarted from 12:00 with the same seed first, so the simulated customers are the same each run. */
 const WATCH_S = 12
 const SPOT_MIN_S = 10
-const SPOT_MAX_S = 30
-const TEST_S = 20
+const SPOT_MAX_S = 24
+const TEST_S = 16
 const SEND_ACK_S = 4
 const SEND_DONE_S = 9
 const SEND_END_S = 12
-const VERIFY_S = 16
+const VERIFY_S = 14
+const CONNECT_5G_S = 3
+const CONNECT_WIFI_S = 9
+const CONNECT_END_S = 2
 
 /** Top-bar button: Guided run / Stop. Runs the script against the live floor through the scenario API. */
 export function GuidedRun() {
@@ -35,7 +39,7 @@ export function GuidedRun() {
     }
     abort.current = null
     // never leave the floor frozen if we stopped during the paused Test step
-    if (!finished) void api.setScenario({ paused: false, speed: 1 }).catch(() => undefined)
+    if (!finished) void api.setScenario({ paused: false, speed: 1, link: '5g' }).catch(() => undefined)
     setGuided({ running: false, finished })
   }, [])
 
@@ -82,6 +86,8 @@ export function GuidedRun() {
         // 4 Send: back on Live, the supervisor sends Open Checkout 2; the team's replies are scripted
         step(3)
         go('#/')
+        // show the Network layer so the task is seen reaching the phones over 5G
+        setNetOn('live', true)
         await api.setScenario({ paused: false, speed: 2 })
         const task = await api.dispatch('open_lane_2')
         await wait(SEND_ACK_S)
@@ -96,6 +102,18 @@ export function GuidedRun() {
         step(4)
         await api.setScenario({ speed: 5 })
         await wait(VERIFY_S)
+        if (run.stop) return
+        // 6 Connect: the uplink goes to crowded Wi-Fi for a few seconds, then back to 5G
+        step(5)
+        setNetOn('live', true)
+        await api.setScenario({ speed: 2 })
+        await wait(CONNECT_5G_S)
+        if (run.stop) return
+        await api.setScenario({ link: 'wifi' })
+        await wait(CONNECT_WIFI_S)
+        await api.setScenario({ link: '5g' })
+        if (run.stop) return
+        await wait(CONNECT_END_S)
         if (run.stop) return
         await api.setScenario({ speed: 1 })
         stop(true)
@@ -129,7 +147,7 @@ export function GuidedRun() {
       type="button"
       className={`btn small guided-btn ${running ? 'on' : ''}`}
       onClick={() => (running ? stop() : start())}
-      title={running ? 'Stop the guided run (Esc)' : 'Play a 75 s scripted demo: watch, spot, test, send, verify'}
+      title={running ? 'Stop the guided run (Esc)' : 'Play a 75 s scripted demo: watch, spot, test, send, verify, connect'}
     >
       <Icon name={running ? 'close' : 'play'} size={14} />
       {running ? 'Stop' : 'Guided run'}

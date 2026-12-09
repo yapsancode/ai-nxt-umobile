@@ -17,6 +17,7 @@ export const STEPS: { name: string; line: string }[] = [
   { name: 'Test', line: 'Flowline tests the options on the same customers' },
   { name: 'Send', line: 'The supervisor sends Open Checkout 2 to the team' },
   { name: 'Verify', line: 'Walkway and entrance are clear again' },
+  { name: 'Connect', line: 'The team gets tasks over 5G; on crowded Wi-Fi the data arrives late and shows its age' },
 ]
 
 let state: GuidedState = { running: false, step: -1, finished: false, error: null }

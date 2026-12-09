@@ -7,6 +7,10 @@ import type { Level, Space } from '../api/types'
 import { pointInPoly } from '../util'
 import { FloorPlan, type Dot, type FloorView } from './FloorPlan'
 import { Scene } from './floor3d/Scene'
+import { NetworkHits3D } from './network/NetworkLayer3D'
+import { NetworkOverlay } from './network/NetworkOverlay'
+import { useNetModel, type NetModel } from './network/netModel'
+import { useNetOn, type NetScope } from './network/netStore'
 import { ISO_AZ, ISO_EL, bboxOf, newCtl, type Ctl, type LabelDef, type Rect } from './floor3d/shared'
 
 // ---------------------------------------------------------------- 3D / Plan choice, remembered and shared between views
@@ -144,16 +148,21 @@ export interface Floor3DProps {
   className?: string
   /** Escape hatch when the WebGPU canvas draws nothing on this device. */
   onFlat?: () => void
+  /** Show the Network layer (devices and links) when its toggle is on: 'live' starts on, 'sim' starts off. */
+  netScope?: NetScope
 }
 
 export function Floor3D(props: Floor3DProps) {
   const { space, view } = props
   const [flatFirst, setFlat] = useFlatPreference()
-  const flat = <FloorPlan space={space} view={{ ...view, dots: props.dots ?? view.dots, smooth: props.smooth ?? view.smooth }} className={props.className} />
+  const netOn = useNetOn(props.netScope ?? 'live')
+  const network = useNetModel(space, !!props.netScope && netOn)
+  const flat = <FloorPlan space={space} view={{ ...view, dots: props.dots ?? view.dots, smooth: props.smooth ?? view.smooth }} className={props.className} network={network} />
   if (flatFirst || !canRender3D()) {
     return (
       <div className={`f3d-flat ${props.className ?? ''}`}>
         {flat}
+        {network && <NetworkOverlay m={network} />}
         <button
           type="button"
           className="f3d-try"
@@ -167,12 +176,12 @@ export function Floor3D(props: Floor3DProps) {
   }
   return (
     <Boundary fallback={flat}>
-      <Floor3DInner {...props} onFlat={() => setFlat(true)} />
+      <Floor3DInner {...props} network={network} onFlat={() => setFlat(true)} />
     </Boundary>
   )
 }
 
-function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp, className, onFlat }: Floor3DProps) {
+function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp, className, onFlat, network }: Floor3DProps & { network: NetModel | null }) {
   const dots = dotsProp ?? view.dots
   const smooth = smoothProp ?? view.smooth ?? false
   const [mode, setMode] = useViewMode()
@@ -196,7 +205,7 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
     const c = ctl.current
     let drag: { x: number; y: number } | null = null
     const down = (e: PointerEvent) => {
-      if ((e.target as HTMLElement).closest('.f3d-ui')) return
+      if ((e.target as HTMLElement).closest('.f3d-ui, .net-pin-pos, .net-card')) return
       drag = { x: e.clientX, y: e.clientY }
       el.setPointerCapture(e.pointerId)
       el.classList.add('drag')
@@ -332,7 +341,7 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
         camera={{ position: [-30, 40, 40], zoom: 20, near: 1, far: 300 }}
         onCreated={() => setRenderer('webgl2')}
       >
-        <Scene space={space} ctl={ctl.current} dots={dots} smooth={smooth} walkway={view.walkway} entrance={view.entrance} lanesOpen={view.lanesOpen} openById={view.openById} hatch={hatch} defsRef={defsRef} rootRef={rootRef} preview={view.preview} />
+        <Scene space={space} ctl={ctl.current} dots={dots} smooth={smooth} walkway={view.walkway} entrance={view.entrance} lanesOpen={view.lanesOpen} openById={view.openById} hatch={hatch} defsRef={defsRef} rootRef={rootRef} preview={view.preview} network={network} />
       </Canvas>
 
       <div className="f3d-labels" aria-hidden="true">
@@ -344,6 +353,9 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
           </div>
         ))}
       </div>
+
+      {network && <NetworkHits3D m={network} />}
+      {network && <NetworkOverlay m={network} />}
 
       <div className="f3d-ui" data-block>
         <div className="f3d-seg" role="group" aria-label="View">

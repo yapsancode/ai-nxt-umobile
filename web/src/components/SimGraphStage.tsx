@@ -42,7 +42,7 @@ function Pane({ title, run, space, pos, preview }: { title: string; run: PlanRun
   return (
     <div className="pane">
       <div className="pane-floor">
-        <Floor3D space={space} view={view} density={s.walkway} smooth={false} />
+        <Floor3D space={space} view={view} density={s.walkway} smooth={false} netScope="sim" />
       </div>
       <div className="strip pane-cap" role="status">
         <b>{title}</b>
@@ -181,7 +181,7 @@ export function SimGraphStage({ res, space, markers, above, noDoNothing, preview
           </div>
         </div>
         <div className="stage-foot">
-          <FloorLegend />
+          <FloorLegend netScope="sim" />
           {playBar}
         </div>
       </section>

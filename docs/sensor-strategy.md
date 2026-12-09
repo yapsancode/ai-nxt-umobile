@@ -7,6 +7,7 @@ trip and update age (§18). Everything else here is still unbuilt.
 
 **In one line for the pitch:** 5G is not built into Flowline; it is the connection we recommend
 deploying it on. Flowline runs the same on Wi-Fi or 5G and says so when data goes stale (§17.5).
+**Why U Mobile ULTRA5G specifically — the full justification, with the limits stated: §17.6.**
 **Why this file exists:** some venues will not accept a camera — staff rooms, prayer rooms,
 washrooms, changing rooms, unionised workplaces, or a shop owner who simply does not want one.
 Today Flowline assumes a camera per coverage area. This explores what else could feed the same
@@ -692,14 +693,20 @@ stale state — which undermines the claim the product is built on.
 
 ### 17.2 Link lag has a measurable cost
 
-The Results page reports **obs→alert = 8 s** for Flowline, and the brief explicitly asks for
-"time from obstruction to alert". `crates/cloud/src/link.rs` models crowded Wi-Fi as ~2.5 s stale
-with 8% loss.
+The committed evaluation baseline (`docs/specs/eval-baseline-w0.txt`, 20 seeded runs per policy)
+reports **obs→alert = 10 s** for Flowline, and the brief explicitly asks for "time from obstruction
+to alert". `crates/cloud/src/link.rs` models crowded Wi-Fi as **2.5–3.2 s stale with 8% loss**
+(asserted in its own test at line 126).
 
-A degraded link would therefore push that headline metric from **8 s to ~10.5 s** — roughly a 30%
-degradation on a number judges are told to look at.
+A degraded link would therefore push that headline metric from **10 s to roughly 12.5–13.2 s** —
+a **25–30% degradation on a number judges are told to look at.**
 
 **This is the honest business case, and it is Flowline's own, not U Mobile's marketing.**
+
+> **Corrected 9 Dec:** this section previously said "obs→alert = 8 s" and "~10.5 s". Those figures
+> were from an earlier build. The current baseline is **10 s**, so the degraded figure is
+> **~12.5–13.2 s**. Live single-run numbers drift by a few seconds between runs, so quote the
+> committed baseline, not a one-off run.
 
 ### 17.3 Where slicing becomes essential later
 
@@ -785,6 +792,119 @@ Wi-Fi-congestion and no-wired-network cases, just without the priority. See §19
 **Summary:** the understanding is right, but the order of strength is — **event spaces (5G is the
 only option) > congested venue Wi-Fi (5G bypasses it, free) > congested cellular (Reserve,
 best-effort).** Reserve's priority is the cherry on top, not the foundation.
+
+### 17.6 Why U Mobile ULTRA5G — the justification
+
+The sections above describe what Reserve *is*. This one makes the case, because the honest
+argument is strong and does not need inflating.
+
+**The one-sentence case:** a U Mobile SIM gives Flowline a link that does not depend on the venue's
+own network, is available where no wired network exists, and — with Reserve — keeps the human action
+loop responsive at the moment it matters. Flowline behaves correctly on any of them; this one is
+simply the best transport to recommend.
+
+#### Reason 1 — It bypasses the venue's Wi-Fi, which fails exactly when the alert matters
+
+This is the strongest reason and it costs nothing extra. In a packed mall the venue's Wi-Fi is
+congested by shoppers' phones — which is precisely the moment a spillover alert is worth having. A
+U Mobile SIM never touches that Wi-Fi at all.
+
+`crates/cloud/src/link.rs` already models the gap: crowded Wi-Fi is **2.2–3.0 s stale with 8% loss**,
+against 5G at **18–25 ms**. That is not a marketing comparison; it is the simulator's own model of
+the two links.
+
+**This reason needs plain ULTRA5G, not Reserve.** Remember that — it matters at the end.
+
+#### Reason 2 — In event spaces it is not an upgrade, it is the only option
+
+Pop-ups, kiosk fields, event grounds, temporary installations: there is no wired network to plug
+into. 5G is not a performance improvement there — it is the only way the system gets a link at all.
+
+This is also where Reserve is easiest to justify, because there is no free alternative to compare
+against. A site that has no network does not ask whether the priority is guaranteed; it asks
+whether anything works.
+
+#### Reason 3 — Reserve protects the control path, which is where latency actually hurts
+
+Telemetry does not need a slice. The **human action loop** does (§17.1):
+
+| Step | Why a stale link hurts it |
+|---|---|
+| Dispatch → phone | The instruction arrives late, after the floor has already moved |
+| Phone → ack / done | The supervisor cannot tell who is already acting |
+| **Post-action verify** | **The strongest case — see below** |
+
+**The post-action verify is the real argument.** Verification re-grades the passage *after* staff
+act, to prove the walkway cleared. If the link delivers 2.5-second-old frames, the system is
+verifying against stale state — which quietly undermines the exact claim the product is built on.
+
+#### Reason 4 — The cost of a bad link lands on a metric the brief asks for
+
+The committed evaluation baseline reports **obs→alert = 10 s**, and the challenge brief explicitly
+asks for "time from obstruction to alert". A degraded link pushes that to **~12.5–13.2 s** (§17.2)
+— a **25–30% degradation on a number judges are told to look at.**
+
+That is Flowline's own measurement, not U Mobile's marketing. It is the cleanest way to explain why
+the link is worth paying attention to.
+
+#### Why U Mobile specifically, and not any 5G SIM
+
+Any 5G SIM bypasses venue Wi-Fi. These are the reasons the choice is not arbitrary:
+
+| Reason | Evidence |
+|---|---|
+| **5G SA from day one** | Reserve *requires* SA, and clause 3.3 removes priority entirely if the device drops to 4G or 5G NSA. An operator without broad SA cannot deliver the product at all. |
+| **Coverage already there** | 80% population coverage by end March 2026 — three months early, ~6,737 sites |
+| **Uplink is the number that matters** | Measured **147 Mbps up** at Berjaya Times Square. 1,000 sensors need 7.25 Mbps — about **5% of it** (§14.2). Uplink is what an edge box needs, and public material is mostly downlink. |
+| **Fastest 5G in Malaysia** | Ookla, H2 2025 |
+| **The enterprise plumbing exists** | ULTRA IoT: pooled data to 4 TB across **2,000 SIMs**, Fixed Public IP, Private APN — the things a site gateway actually needs (§13.4) |
+| **A real reference in our exact scenario** | **Berjaya Times Square** — Malaysia's first fully 5G-covered mall. U Mobile's own demo there used slicing for merchants' e-payments, online ordering and **real-time monitoring**. |
+| **Venue-scale precedent** | Exchange 106 (TRX, 454 m tower, 900+ antennas), Pavilion REIT malls, Asia OneHealthcare (15 hospitals) |
+
+#### What it does **not** buy you — say this before a judge does
+
+- **No SLA, no guaranteed bandwidth, no availability commitment.** Clause 1.3 excludes a dedicated
+  network, leased line, guaranteed bandwidth and SLA; clause 6.1 provides the service "as-is" and
+  "as-available" with all liability disclaimed.
+- **Priority vanishes off 5G SA** (clause 3.3). In a packed stadium the cellular network is
+  congested too, so "5G solves congestion" is too strong.
+- **Reserve may not be available on IoT SIMs at all** — it is sold as mobile postpaid today (§19).
+
+#### Why the case survives the open question
+
+This is the part worth remembering. **The two strongest reasons — Wi-Fi bypass and no-wired-network
+— need only plain ULTRA5G, not Reserve.** If U Mobile confirms that Reserve is unavailable on IoT
+SIMs, the justification loses its third tier and **nothing else changes**. The site still avoids the
+venue's congested Wi-Fi; the event space still gets a link.
+
+A recommendation that does not collapse when one feature turns out to be unavailable is a better
+recommendation than one that depends on it.
+
+#### The cost, stated plainly
+
+Reserve Pro **RM108/month**, Reserve Elite **RM138/month**. Against a product whose measured effect
+on the committed baseline is **892 s of blocked walkway with no system down to 133 s with
+Flowline** — and 31.2 customers abandoning versus 7.4 — a single avoided spillover period is
+plausibly worth more than a month of the plan.
+
+**But we have no venue revenue data, so that comparison is the owner's to make, not ours to
+invent.** Do not put a ringgit figure on a blocked walkway in the pitch unless the owner supplies
+one. Quote the seconds, which are measured, not the ringgit, which is not.
+
+#### The pitch version
+
+> "We recommend deploying Flowline on U Mobile ULTRA5G for three reasons. First, it bypasses the
+> venue's own Wi-Fi — which is congested by shoppers exactly when a spillover alert matters — and
+> our simulator models that gap: 2.2 to 3 seconds stale with 8% loss on crowded Wi-Fi, against 18 to
+> 25 milliseconds on 5G. Second, in event spaces and pop-ups there is no wired network, so 5G is not
+> an upgrade, it is the only option. Third, Reserve keeps the human loop responsive: dispatch to
+> phone, the acknowledgement back, and the post-action check that proves the walkway actually
+> cleared — a check that is meaningless if it runs on 2.5-second-old data. U Mobile is the specific
+> choice because their network is 5G SA from day one, which Reserve requires, with 80% population
+> coverage reached three months early and 147 Mbps of measured uplink. We are not claiming a
+> guaranteed slice — their terms exclude that, and we say so. Flowline's reliability comes from its
+> own degradation logic: when data goes stale, the screen says so. That works on any link, and it is
+> the part most competitors will not have."
 
 ---
 

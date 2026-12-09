@@ -41,7 +41,7 @@ export function LinkChip({ frame }: { frame: Frame }) {
   )
 }
 
-function LinkPanel({ frame }: { frame: Frame }) {
+export function LinkPanel({ frame }: { frame: Frame }) {
   const { ageS, ms } = useLiveLink(frame)
   // only measured while the panel is open; JSON byte length of the frame this browser last received
   const bytes = useMemo(() => new TextEncoder().encode(JSON.stringify(frame)).length, [frame])

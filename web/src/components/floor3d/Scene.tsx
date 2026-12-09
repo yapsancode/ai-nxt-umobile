@@ -5,6 +5,8 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import type { Level, Pt, Space } from '../../api/types'
 import { counterOpenFlags, laneOpenFlags, type Dot } from '../FloorPlan'
 import { People } from './People'
+import { NetworkLayer3D } from '../network/NetworkLayer3D'
+import type { NetModel } from '../network/netModel'
 import { useTheme } from '../../theme'
 import {
   CUT_WALL_H,
@@ -684,6 +686,8 @@ export interface SceneProps {
   rootRef: MutableRefObject<HTMLElement | null>
   /** Where the line would stand under a line option the owner is looking at (metres, head first). */
   preview?: [number, number][] | null
+  /** The Network layer (devices and links), or null when it is off. */
+  network?: NetModel | null
 }
 
 /** The previewed line path: a translucent green band on the floor, one flat strip per segment. */
@@ -711,7 +715,7 @@ function LinePreview({ path }: { path: [number, number][] }) {
   )
 }
 
-export function Scene({ space, ctl, dots, smooth, walkway, entrance, lanesOpen, openById, hatch, defsRef, rootRef, preview }: SceneProps) {
+export function Scene({ space, ctl, dots, smooth, walkway, entrance, lanesOpen, openById, hatch, defsRef, rootRef, preview, network }: SceneProps) {
   const passage = useMemo(() => space.zones.find((z) => z.kind === 'passage')?.poly ?? null, [space])
   const gl = useThree((s) => s.gl)
   const { theme, palette } = useTheme()
@@ -733,6 +737,7 @@ export function Scene({ space, ctl, dots, smooth, walkway, entrance, lanesOpen, 
       <Walls space={space} ctl={ctl} />
       {preview && preview.length > 1 && <LinePreview path={preview} />}
       <People dots={dots} smooth={smooth} passage={passage} ctl={ctl} />
+      {network && <NetworkLayer3D m={network} rootRef={rootRef} />}
       <Projector defsRef={defsRef} rootRef={rootRef} ctl={ctl} />
     </>
   )

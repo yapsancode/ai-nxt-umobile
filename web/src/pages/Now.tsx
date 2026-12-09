@@ -17,7 +17,7 @@ import { useTheme } from '../theme'
 import { WAGE_NOTE, decideBy, staffCostText } from '../money'
 import { ACTION_LABEL, LEVEL_TONE, LEVEL_WORD, clockSecs, levelOf, minutes, mmss, owner, taskLine, useApp } from '../util'
 
-const SOURCE: Record<Recommendation['source'], string> = { hy4: 'HY4', fallback: 'Built-in advice' }
+const SOURCE: Record<Recommendation['source'], string> = { hy4: 'HY4', cli: 'HY4 (WorkBuddy CLI)', fallback: 'Built-in advice' }
 
 /** Seconds since the AI request went out: the model usually answers in a few seconds. */
 function Waiting() {
@@ -261,7 +261,7 @@ export function Now() {
       <AskBox />
       <section className="stage">
         <div className="stage-view">
-          {space ? <Floor3D space={space} view={{ ...viewFromFrame(frame), ...teamView(members, frame.tasks) }} density={frame.passage.density} /> : <div className="empty">Loading floor plan</div>}
+          {space ? <Floor3D space={space} view={{ ...viewFromFrame(frame), ...teamView(members, frame.tasks) }} density={frame.passage.density} netScope="live" /> : <div className="empty">Loading floor plan</div>}
           <span className="feedlabel mono">Simulated camera feed</span>
           {space?.assumed_dimensions && <span className="assumed mono">Floor size assumed · {space.width_m} × {space.depth_m} m</span>}
         </div>
@@ -274,7 +274,7 @@ export function Now() {
             <span>{strip}</span>
             {stale && <span className="muted">· some counts stale</span>}
           </div>
-          <FloorLegend />
+          <FloorLegend netScope="live" />
         </div>
       </section>
       </div>
@@ -387,7 +387,7 @@ export function Now() {
                   <p>{owner(rec.reason)}</p>
                   {rec.source !== 'fallback' && rec.latency_ms > 0 && (
                     <div className="muted small">
-                      {rec.model ?? 'HY4'} · {(rec.latency_ms / 1000).toFixed(1)} s · confidence {Math.round(rec.confidence * 100)}%
+                      {rec.source === 'cli' ? 'HY4 (WorkBuddy CLI)' : (rec.model ?? 'HY4')} · {(rec.latency_ms / 1000).toFixed(1)} s · confidence {Math.round(rec.confidence * 100)}%
                     </div>
                   )}
                   {rec.source === 'fallback' && rec.error && (
