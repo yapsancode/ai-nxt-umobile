@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type MutableRefObject } from 'react'
-import { useFrame, useThree } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber/legacy'
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import type { Level, Pt, Space } from '../../api/types'

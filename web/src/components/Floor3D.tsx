@@ -1,5 +1,8 @@
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Canvas } from '@react-three/fiber'
+// fiber 10 beta's main entry is WebGPU-only (async renderer.init() that hangs in embedded/headless
+// panes). The /legacy entry provides a synchronous classic WebGLRenderer, which is what this scene
+// (plain three materials) needs. Both builds share the same store/context module.
+import { Canvas } from '@react-three/fiber/legacy'
 import type { Level, Space } from '../api/types'
 import { pointInPoly } from '../util'
 import { FloorPlan, type Dot, type FloorView } from './FloorPlan'
@@ -12,6 +15,7 @@ const KEY = 'flowline.floor.view'
 const OPT3D = 'flowline.floor.3d'
 type Mode = '3d' | 'plan'
 const subs = new Set<() => void>()
+const optSubs = new Set<() => void>()
 
 /** On a public link we cannot trust WebGPU: it can report a working adapter and still draw nothing.
  * Start with the flat SVG plan (always renders) and let the visitor opt into 3D. On localhost,
@@ -55,19 +59,36 @@ export function useViewMode(): [Mode, (m: Mode) => void] {
     try {
       localStorage.setItem(KEY, v)
     } catch {
-      /* private mode: keep going */
+      /* private mode */
     }
     subs.forEach((f) => f())
   }, [])
   return [m, set]
 }
 
+/** Every Floor3D on the page shares the 3D/flat choice (there can be two panes side by side). */
+function choose3d(on: boolean): void {
+  setOpt3d(on)
+  if (on) drop2d()
+  optSubs.forEach((f) => f())
+}
+function useFlatPreference(): [boolean, (flat: boolean) => void] {
+  const [flat, setFlat] = useState(preferFlat)
+  useEffect(() => {
+    const f = () => setFlat(preferFlat())
+    optSubs.add(f)
+    return () => void optSubs.delete(f)
+  }, [])
+  const set = useCallback((v: boolean) => choose3d(!v), [])
+  return [flat, set]
+}
+
 // ---------------------------------------------------------------- capability + failure fallback to the SVG plan
 
 let gpuOk: boolean | null = null
 function canRender3D(): boolean {
-  // '?2d' forces the flat plan: useful on machines without a real GPU and for automated checks.
-  if (new URLSearchParams(window.location.search).has('2d')) return false
+  // `?2d` only sets the INITIAL view (see preferFlat); it must not block the "View in 3D" button,
+  // otherwise clicking the button on a ?2d link silently does nothing.
   if (gpuOk !== null) return gpuOk
   try {
     const c = document.createElement('canvas')
@@ -76,6 +97,18 @@ function canRender3D(): boolean {
     gpuOk = false
   }
   return gpuOk
+}
+
+/** Drop a `?2d` override once the visitor explicitly chooses 3D, so a reload keeps their choice. */
+function drop2d(): void {
+  try {
+    const u = new URL(window.location.href)
+    if (!u.searchParams.has('2d')) return
+    u.searchParams.delete('2d')
+    window.history.replaceState(null, '', `${u.pathname}${u.search}${u.hash}`)
+  } catch {
+    /* some embedded browsers disallow replaceState: localStorage still remembers the choice */
+  }
 }
 
 class Boundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
@@ -115,7 +148,7 @@ export interface Floor3DProps {
 
 export function Floor3D(props: Floor3DProps) {
   const { space, view } = props
-  const [flatFirst, setFlatFirst] = useState(preferFlat)
+  const [flatFirst, setFlat] = useFlatPreference()
   const flat = <FloorPlan space={space} view={{ ...view, dots: props.dots ?? view.dots, smooth: props.smooth ?? view.smooth }} className={props.className} />
   if (flatFirst || !canRender3D()) {
     return (
@@ -124,11 +157,8 @@ export function Floor3D(props: Floor3DProps) {
         <button
           type="button"
           className="f3d-try"
-          title="Needs WebGPU. If the 3D floor stays blank, use the flat plan."
-          onClick={() => {
-            setOpt3d(true)
-            setFlatFirst(false)
-          }}
+          title="Needs WebGL2 or WebGPU. If the 3D floor stays blank, use the flat plan."
+          onClick={() => setFlat(false)}
         >
           View in 3D
         </button>
@@ -137,7 +167,7 @@ export function Floor3D(props: Floor3DProps) {
   }
   return (
     <Boundary fallback={flat}>
-      <Floor3DInner {...props} onFlat={() => { setOpt3d(false); setFlatFirst(true) }} />
+      <Floor3DInner {...props} onFlat={() => setFlat(true)} />
     </Boundary>
   )
 }
@@ -152,26 +182,12 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
 
   const rootRef = useRef<HTMLDivElement | null>(null)
   const defsRef = useRef<LabelDef[]>([])
-  const [visible, setVisible] = useState(true)
   const [renderer, setRenderer] = useState('')
 
-  // only animate while on screen and the tab is visible
-  useEffect(() => {
-    const el = rootRef.current
-    if (!el) return
-    let inView = true
-    const apply = () => setVisible(inView && !document.hidden)
-    const io = new IntersectionObserver((e) => {
-      inView = e[0]?.isIntersecting ?? true
-      apply()
-    })
-    io.observe(el)
-    document.addEventListener('visibilitychange', apply)
-    return () => {
-      io.disconnect()
-      document.removeEventListener('visibilitychange', apply)
-    }
-  }, [])
+  // NOTE: no visibility/frameloop gating here. `document.hidden` is permanently true in some
+  // embedded and headless browsers, and IntersectionObserver can also report the pane as
+  // off-screen there. Either one used to set frameloop="never", so the 3D floor never drew a
+  // single frame (blank black canvas). The scene is cheap; always render it.
 
   // pointer input: orbit (3D) or pan (Plan), wheel zoom
   useEffect(() => {
@@ -302,16 +318,19 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
   }
 
   return (
+    // Uses fiber's /legacy (classic WebGLRenderer) entry — see the import at the top. The main
+    // entry is WebGPU-only with an async init() that never resolves in embedded panes. The 3D floor
+    // therefore paints everywhere, without waiting on a GPU adapter that may never appear.
     <div ref={rootRef} className={`f3d ${className ?? ''}`} data-renderer={renderer} data-mode={mode} role="img" aria-label={`3D floor view of ${space.name}`}>
       <Canvas
         orthographic
-        frameloop={visible ? 'always' : 'never'}
+        frameloop="always"
         dpr={[1, 2]}
+        // Classic WebGLRenderer: no async WebGPU init() to hang in embedded/headless panes.
+        // The scene only uses standard three materials, so nothing is lost.
+        gl={{ antialias: true, alpha: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' }}
         camera={{ position: [-30, 40, 40], zoom: 20, near: 1, far: 300 }}
-        onCreated={(s) => {
-          const r = s.renderer as unknown as { backend?: { isWebGPUBackend?: boolean; isWebGLBackend?: boolean } }
-          setRenderer(r.backend?.isWebGPUBackend ? 'webgpu' : r.backend?.isWebGLBackend ? 'webgl2 (WebGPURenderer fallback backend)' : 'unknown')
-        }}
+        onCreated={() => setRenderer('webgl2')}
       >
         <Scene space={space} ctl={ctl.current} dots={dots} smooth={smooth} walkway={view.walkway} entrance={view.entrance} lanesOpen={view.lanesOpen} openById={view.openById} hatch={hatch} defsRef={defsRef} rootRef={rootRef} />
       </Canvas>
