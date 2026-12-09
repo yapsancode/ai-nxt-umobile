@@ -28,6 +28,8 @@ export interface FloorView {
   team?: TeamMarker[]
   /** Where open tasks want someone to go. */
   pins?: TaskPin[]
+  /** A line option's path in metres (head first), drawn faintly: the Simulate preview. */
+  preview?: [number, number][] | null
 }
 export interface TeamMarker {
   id: string
@@ -366,6 +368,15 @@ export function FloorPlan({ space, view, className }: { space: Space; view: Floo
         <text x={layout.spillLbl.x} y={layout.spillLbl.y} textAnchor={layout.spillLbl.anchor} fontFamily="Inter, sans-serif" fontSize={layout.spillLbl.fs} fontWeight={600} fill={C.red} {...halo}>
           {layout.spillLbl.text}
         </text>
+      )}
+      {view.preview && view.preview.length > 1 && (
+        <g className="line-preview" pointerEvents="none">
+          <polyline points={view.preview.map((q) => q.join(',')).join(' ')} fill="none" stroke="#7ED79B" strokeOpacity={0.3} strokeWidth={0.7} strokeLinecap="round" strokeLinejoin="round" />
+          <polyline points={view.preview.map((q) => q.join(',')).join(' ')} fill="none" stroke="#7ED79B" strokeOpacity={0.9} strokeWidth={0.06} strokeDasharray="0.25 0.2" strokeLinecap="round" strokeLinejoin="round" />
+          <text x={view.preview[view.preview.length - 1][0]} y={view.preview[view.preview.length - 1][1] - 0.55} textAnchor="middle" fontFamily="Inter, sans-serif" fontSize={0.42} fontWeight={600} fill="#7ED79B" {...halo}>
+            line waits here
+          </text>
+        </g>
       )}
     </svg>
   )

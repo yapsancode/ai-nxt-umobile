@@ -11,6 +11,7 @@ import { LEVEL_TONE, LEVEL_WORD, mmss } from '../util'
 
 type Mode = 'mine' | 'nothing' | 'side'
 const SPEEDS = [1, 5, 20]
+const SPEED_HINT = 'Only changes how fast the replay plays, not how fast customers are served.'
 const OPEN_KEY = 'flowline.chart.open'
 
 /** Whether the graph under the floor is expanded. Remembered on this device. */
@@ -33,11 +34,11 @@ function useGraphOpen(): [boolean, (v: boolean) => void] {
   return [open, set]
 }
 
-function Pane({ title, run, space, pos }: { title: string; run: PlanRun; space: Space; pos: number }) {
+function Pane({ title, run, space, pos, preview }: { title: string; run: PlanRun; space: Space; pos: number; preview?: [number, number][] | null }) {
   const interp = useInterp(run)
   const i = Math.max(0, Math.min(run.samples.length - 1, Math.floor(pos)))
   const s = run.samples[i]
-  const view: FloorView = useMemo(() => ({ dots: interp(pos), lanesOpen: s.lanes_open, walkway: s.walkway_level, entrance: s.entrance_level }), [interp, pos, s])
+  const view: FloorView = useMemo(() => ({ dots: interp(pos), lanesOpen: s.lanes_open, walkway: s.walkway_level, entrance: s.entrance_level, preview }), [interp, pos, s, preview])
   return (
     <div className="pane">
       <div className="pane-floor">
@@ -68,7 +69,7 @@ function Pane({ title, run, space, pos }: { title: string; run: PlanRun; space: 
  * collapsible strip: expanded it shows the simple/detailed chart, collapsed it keeps the floor
  * big and shows one line of numbers. `above` is rendered on top (the Ask box).
  */
-export function SimGraphStage({ res, space, markers, above, noDoNothing }: { res: PlanResult; space: Space; markers: ChartMarker[]; above?: ReactNode; noDoNothing?: boolean }) {
+export function SimGraphStage({ res, space, markers, above, noDoNothing, previewPath }: { res: PlanResult; space: Space; markers: ChartMarker[]; above?: ReactNode; noDoNothing?: boolean; previewPath?: [number, number][] | null }) {
   const mine = res.suggested
   const nothing = res.baseline
   const n = Math.max(2, Math.min(mine.samples.length, nothing.samples.length))
@@ -141,7 +142,8 @@ export function SimGraphStage({ res, space, markers, above, noDoNothing }: { res
       <button type="button" className="btn primary round" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'}>
         <Icon name={playing ? 'pause' : 'play'} size={16} />
       </button>
-      <div className="seg" role="group" aria-label="Speed">
+      <span className="muted small" title={SPEED_HINT}>Watch speed</span>
+      <div className="seg" role="group" aria-label="Watch speed" title={SPEED_HINT}>
         {SPEEDS.map((s) => (
           <button key={s} type="button" className={speed === s ? 'on' : ''} onClick={() => setSpeed(s)}>
             {s}x
@@ -174,8 +176,8 @@ export function SimGraphStage({ res, space, markers, above, noDoNothing }: { res
         </div>
         <div className="stage-view">
           <div className={`panes ${mode === 'side' ? 'two' : ''}`}>
-            {mode !== 'mine' && <Pane title="Before · do nothing" run={nothing} space={space} pos={pos} />}
-            {mode !== 'nothing' && <Pane title="After · your change" run={mine} space={space} pos={pos} />}
+            {mode !== 'mine' && <Pane title="Before · do nothing" run={nothing} space={space} pos={pos} preview={previewPath} />}
+            {mode !== 'nothing' && <Pane title="After · your change" run={mine} space={space} pos={pos} preview={previewPath} />}
           </div>
         </div>
         <div className="stage-foot">
@@ -188,7 +190,7 @@ export function SimGraphStage({ res, space, markers, above, noDoNothing }: { res
         <div className="cc-head">
           <button type="button" className="cc-toggle" onClick={() => setGraphOpen(!graphOpen)} aria-expanded={graphOpen} aria-controls="sim-chart" title={graphOpen ? 'Collapse the graph to make the floor bigger' : 'Expand the graph'}>
             <Icon name="chevron" size={14} style={{ transform: graphOpen ? 'rotate(180deg)' : undefined }} />
-            <b>Line and walkway over time</b>
+            <b>Forecast replay · next {Math.round(((mine.samples.length - 1) * 2) / 60)} min</b>
             <span className="muted small">{graphOpen ? 'Collapse' : 'Expand'}</span>
           </button>
           {!graphOpen && <span className="muted small cc-summary">{short}</span>}

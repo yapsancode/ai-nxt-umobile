@@ -95,8 +95,10 @@ export function planCheckouts(edits: PanelEdits, start: PanelStart): CheckoutPla
 }
 
 /** Stock responses the panel can send to the floor team, for the changes made right away. */
-export function sendActions(edits: PanelEdits, start: PanelStart): { actions: ('open_lane_2' | 'fold_line' | 'reroute' | 'single_line')[]; later: boolean; unsendable: boolean } {
-  const actions: ('open_lane_2' | 'fold_line' | 'reroute' | 'single_line')[] = []
+export type SendAction = 'open_lane_2' | 'fold_line' | 'reroute' | 'single_line' | 'close_checkout'
+
+export function sendActions(edits: PanelEdits, start: PanelStart): { actions: (SendAction)[]; later: boolean; unsendable: boolean } {
+  const actions: (SendAction)[] = []
   let later = false
   let unsendable = false
   for (const c of start.checkouts) {
@@ -104,6 +106,7 @@ export function sendActions(edits: PanelEdits, start: PanelStart): { actions: ('
     if (!e || e.open === undefined) continue
     if (e.at_s !== 0) later = true
     else if (e.open && c.kind === 'staffed') actions.push('open_lane_2')
+    else if (!e.open && c.kind === 'staffed') actions.push('close_checkout')
     else unsendable = true
   }
   if (edits.line !== null && edits.line !== start.line) {

@@ -450,7 +450,7 @@ function Details({ frame, heat, setHeat }: { frame: Frame; heat: boolean; setHea
       <div className="grades">
         <div className="tile"><div className="tile-label">Walkway grade</div><div className="tile-value">LOS {frame.passage.los}<small>{frame.passage.density.toFixed(2)} p/m²</small></div></div>
         <div className="tile"><div className="tile-label">Entrance grade</div><div className="tile-value">LOS {frame.entrance.los}<small>{frame.entrance.density.toFixed(2)} p/m²</small></div></div>
-        <div className="tile"><div className="tile-label">Link (simulated)</div><div className="tile-value">{frame.link.mode === '5g' ? '5G slice' : 'Crowded Wi-Fi'}<small>{frame.link.latency_ms} ms · {frame.link.dropped_pct.toFixed(1)}% dropped · frame age {frame.link.frame_age_s.toFixed(1)} s</small></div></div>
+        <div className="tile"><div className="tile-label">Link (simulated)</div><div className="tile-value">{frame.link.mode === '5g' ? '5G' : 'Crowded Wi-Fi'}<small>{frame.link.latency_ms} ms · {frame.link.dropped_pct.toFixed(1)}% dropped · frame age {frame.link.frame_age_s.toFixed(1)} s</small></div></div>
       </div>
       <div className="below">
         <AlertCard alert={frame.alert} />

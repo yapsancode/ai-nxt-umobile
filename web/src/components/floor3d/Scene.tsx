@@ -682,9 +682,36 @@ export interface SceneProps {
   hatch: Rect | null
   defsRef: MutableRefObject<LabelDef[]>
   rootRef: MutableRefObject<HTMLElement | null>
+  /** Where the line would stand under a line option the owner is looking at (metres, head first). */
+  preview?: [number, number][] | null
 }
 
-export function Scene({ space, ctl, dots, smooth, walkway, entrance, lanesOpen, openById, hatch, defsRef, rootRef }: SceneProps) {
+/** The previewed line path: a translucent green band on the floor, one flat strip per segment. */
+function LinePreview({ path }: { path: [number, number][] }) {
+  const segs = useMemo(() => {
+    const out: { x: number; z: number; len: number; ang: number }[] = []
+    for (let i = 1; i < path.length; i++) {
+      const [ax, ay] = path[i - 1]
+      const [bx, by] = path[i]
+      const len = Math.hypot(bx - ax, by - ay)
+      if (len < 0.05) continue
+      out.push({ x: (ax + bx) / 2, z: (ay + by) / 2, len: len + 0.5, ang: Math.atan2(by - ay, bx - ax) })
+    }
+    return out
+  }, [path])
+  return (
+    <group position={[0, 0.03, 0]}>
+      {segs.map((s, i) => (
+        <mesh key={i} position={[s.x, 0, s.z]} rotation={[-Math.PI / 2, 0, -s.ang]} renderOrder={5}>
+          <planeGeometry args={[s.len, 0.55]} />
+          <meshBasicMaterial color="#7ED79B" transparent opacity={0.45} depthWrite={false} />
+        </mesh>
+      ))}
+    </group>
+  )
+}
+
+export function Scene({ space, ctl, dots, smooth, walkway, entrance, lanesOpen, openById, hatch, defsRef, rootRef, preview }: SceneProps) {
   const passage = useMemo(() => space.zones.find((z) => z.kind === 'passage')?.poly ?? null, [space])
   const gl = useThree((s) => s.gl)
   const { theme, palette } = useTheme()
@@ -704,6 +731,7 @@ export function Scene({ space, ctl, dots, smooth, walkway, entrance, lanesOpen, 
       <Fixtures space={space} ctl={ctl} lanesOpen={lanesOpen} openById={openById} />
       <Barriers space={space} ctl={ctl} />
       <Walls space={space} ctl={ctl} />
+      {preview && preview.length > 1 && <LinePreview path={preview} />}
       <People dots={dots} smooth={smooth} passage={passage} ctl={ctl} />
       <Projector defsRef={defsRef} rootRef={rootRef} ctl={ctl} />
     </>

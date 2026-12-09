@@ -97,7 +97,7 @@ impl Sim {
         }
         if c.link != old.link {
             let text = match c.link {
-                Link::FiveG => "Link: 5G slice (simulated), ~20 ms",
+                Link::FiveG => "Link: 5G (simulated), ~20 ms",
                 Link::Wifi => "Link: crowded Wi-Fi (simulated), 2-3 s delay",
             };
             self.log("link", text.to_string());

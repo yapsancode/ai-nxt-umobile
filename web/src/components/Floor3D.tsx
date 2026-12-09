@@ -332,7 +332,7 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
         camera={{ position: [-30, 40, 40], zoom: 20, near: 1, far: 300 }}
         onCreated={() => setRenderer('webgl2')}
       >
-        <Scene space={space} ctl={ctl.current} dots={dots} smooth={smooth} walkway={view.walkway} entrance={view.entrance} lanesOpen={view.lanesOpen} openById={view.openById} hatch={hatch} defsRef={defsRef} rootRef={rootRef} />
+        <Scene space={space} ctl={ctl.current} dots={dots} smooth={smooth} walkway={view.walkway} entrance={view.entrance} lanesOpen={view.lanesOpen} openById={view.openById} hatch={hatch} defsRef={defsRef} rootRef={rootRef} preview={view.preview} />
       </Canvas>
 
       <div className="f3d-labels" aria-hidden="true">

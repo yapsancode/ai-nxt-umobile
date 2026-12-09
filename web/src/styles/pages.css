@@ -83,3 +83,18 @@ input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border-radius
 .staff-chart .rate { stroke: var(--link); stroke-width: 1.5; }
 .staffing .tbl.compact td, .staffing .tbl.compact th { padding: 4px 8px; }
 .staffing .changes { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 2px; }
+
+/* Space-use card (Results) */
+.spaceuse .su-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+.su-svg { width: 100%; height: auto; max-height: 340px; display: block; border: 1px solid var(--line); border-radius: 6px; }
+.su-legend { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; font: 11px var(--mono); color: var(--sub); }
+.su-legend .sw { display: inline-block; width: 14px; height: 10px; margin-right: 6px; vertical-align: -1px; border-radius: 2px; }
+.su-legend .heat { background: #7FA2FF; }
+.su-legend .dash { border: 1.5px dashed var(--amber); }
+.su-legend .hatch { border: 1px solid var(--red); background: repeating-linear-gradient(45deg, var(--red) 0 2px, transparent 2px 5px); }
+.su-busy { margin-top: 16px; }
+.su-bar { display: grid; grid-template-columns: 120px 1fr 44px; gap: 8px; align-items: center; margin-top: 6px; font-size: 12px; }
+.su-ideas { margin-top: 16px; }
+.su-ideas ul { margin: 8px 0 12px; padding-left: 18px; font-size: 13px; }
+.su-ideas li { margin-bottom: 4px; }
+.spaceuse .tbl.plain td.num { white-space: normal; }

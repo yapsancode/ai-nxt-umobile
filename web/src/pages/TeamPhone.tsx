@@ -3,6 +3,7 @@ import { api } from '../api/client'
 import type { Place, Space } from '../api/types'
 import { LocationPicker } from '../components/team/LocationPicker'
 import { TaskCard } from '../components/team/TaskCard'
+import { LiveRow } from '../components/team/useLiveLink'
 import { useNewTaskAlert } from '../components/team/taskAlert'
 import { useApp } from '../util'
 
@@ -42,6 +43,7 @@ export function TeamPhone() {
           {frame && <span className="mono muted">{frame.clock}</span>}
         </span>
       </div>
+      <LiveRow data={frame} />
       <LocationPicker space={space} onChange={setMe} />
       {err && <div className="err">{err}</div>}
       {tasks.length === 0 && <div className="card empty">{online ? 'Nothing to do right now. New jobs show up here.' : 'Server offline. Retrying'}</div>}

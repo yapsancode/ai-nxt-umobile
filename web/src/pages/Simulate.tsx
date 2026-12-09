@@ -18,6 +18,7 @@ import {
   fromPlanStart,
   planCheckouts,
   sendActions,
+  type SendAction,
   startFromLive,
   type PanelEdits,
   type PanelStart,
@@ -140,7 +141,7 @@ export function Simulate() {
     setBusy(true)
     const t = window.setTimeout(() => {
       const st = startRef.current
-      const stock = st ? sendActions({ ...edits, checkouts: Object.fromEntries(Object.entries(edits.checkouts).map(([k, v]) => [k, { ...v, at_s: 0 }])) }, st).actions[0] : undefined
+      const stock = st ? sendActions({ ...edits, checkouts: Object.fromEntries(Object.entries(edits.checkouts).map(([k, v]) => [k, { ...v, at_s: 0 }])) }, st).actions.find((a): a is Exclude<SendAction, 'close_checkout'> => a !== 'close_checkout') : undefined
       const req: PlanRequest = {
         from,
         situation: from === 'live' ? 'as_now' : 'normal',
@@ -236,6 +237,30 @@ export function Simulate() {
     }
   }
 
+  // line option preview: hover/focus, or ~4 s after a pick
+  const [previews, setPreviews] = useState<Partial<Record<string, [number, number][]>> | null>(null)
+  const [hoverMode, setHoverMode] = useState<LineMode | null>(null)
+  const [pickedMode, setPickedMode] = useState<LineMode | null>(null)
+  const pickTimer = useRef<number | undefined>(undefined)
+  const siteKey = frame?.site_id ?? space?.id ?? ''
+  useEffect(() => {
+    let dead = false
+    setPreviews(null)
+    api.linePreview().then((p) => !dead && setPreviews(p ?? null)).catch(() => undefined)
+    return () => {
+      dead = true
+    }
+  }, [siteKey])
+  useEffect(() => () => window.clearTimeout(pickTimer.current), [])
+  const clickPreview = (m: LineMode) => {
+    setPickedMode(m)
+    window.clearTimeout(pickTimer.current)
+    pickTimer.current = window.setTimeout(() => setPickedMode(null), 4000)
+  }
+  const shownMode = hoverMode ?? pickedMode
+  const previewKey = shownMode === 'folded' ? 'folded' : shownMode === 'into_aisle' ? 'into_aisle' : shownMode === 'normal' ? 'normal' : null
+  const previewPath = previewKey ? (previews?.[previewKey] ?? null) : null
+
   if (!frame) return <div className="card empty">{online ? 'Waiting for the first update' : 'Server offline. Retrying'}</div>
 
   const s0 = res?.baseline.samples[0]
@@ -253,6 +278,8 @@ export function Simulate() {
   const nothing = res ? clearWords(res.baseline.summary, end, 'plain') : null
   const changed = editsActive(edits)
   const doNothing = !changed
+  const closeId = start ? Object.keys(edits.checkouts).find((id) => edits.checkouts[id].open === false) : undefined
+  const closeName = start?.checkouts.find((c) => c.id === closeId)?.label ?? 'a checkout'
   const canSend = from === 'live' && !sendPlan.later && sendPlan.actions.length > 0
 
   const above = (
@@ -276,7 +303,7 @@ export function Simulate() {
   return (
     <div className="ctl">
       {space && res ? (
-        <SimGraphStage res={res} space={space} markers={markersFromEdits(edits, start, res.suggested, hasBarriers(space))} noDoNothing={doNothing} above={above} />
+        <SimGraphStage res={res} space={space} markers={markersFromEdits(edits, start, res.suggested, hasBarriers(space))} previewPath={previewPath} noDoNothing={doNothing} above={above} />
       ) : (
         <div className="simleft">
           {above}
@@ -299,7 +326,11 @@ export function Simulate() {
               onBehaviourPreset={(v) => set((e) => ({ ...e, behaviourPreset: v }))}
               onCheckout={(id, patch) => set((e) => editCheckout(e, start, id, patch))}
               onCheckoutAt={(id, at_s) => set((e) => editCheckout(e, start, id, { at_s }))}
-              onLine={setLine}
+              onLine={(m) => {
+                setLine(m)
+                if (m !== 'normal') clickPreview(m)
+              }}
+              onPreview={setHoverMode}
               onLineAt={(v) => set((e) => ({ ...e, lineAt: v }))}
               onEvent={toggleEvent}
               onEventAt={(k, v) => set((e) => ({ ...e, events: e.events.map((x) => (x.kind === k ? { ...x, at_s: v } : x)) }))}
@@ -318,10 +349,11 @@ export function Simulate() {
                         Empty shop
                       </button>
                     </div>
-                    <button type="button" className="btn small" onClick={copyAgain}>
-                      Copy live again
+                    <button type="button" className="btn small" onClick={copyAgain} title="Takes a fresh copy of the live floor and clears your changes.">
+                      ↻ Start again from now
                     </button>
                   </div>
+                  <div className="muted small">Takes a fresh copy of the live floor and clears your changes.</div>
                   <VideoStart
                     siteId={frame?.site_id ?? space?.id ?? ''}
                     serviceS={start.checkouts.find((c) => c.kind === 'staffed')?.service_s ?? 10}
@@ -409,13 +441,13 @@ export function Simulate() {
                 <SendTo value={assignee} onChange={setAssignee} />
                 <button type="button" className="btn primary" disabled={sending || sent} onClick={send}>
                   <Icon name={sent ? 'check' : 'send'} size={14} />
-                  {sent ? 'Sent to the team' : sending ? 'Sending…' : sendPlan.actions.length > 1 ? `Send ${sendPlan.actions.length} tasks to the team` : 'Send to the team'}
+                  {sent ? 'Sent to the team' : sending ? 'Sending…' : sendPlan.actions.length > 1 ? `Send ${sendPlan.actions.length} tasks to the team` : sendPlan.actions[0] === 'close_checkout' ? `Send to team: close ${closeName}` : 'Send to the team'}
                 </button>
                 {sendErr && <span className="err-s">{sendErr}</span>}
               </>
             ) : (
               <span className="muted small">
-                {sendPlan.later ? 'Choose "now" for each change to send it to the team.' : 'Closing a checkout or changing speed is not a task for the team.'}
+                {sendPlan.later ? 'Choose "now" for each change to send it to the team.' : 'Changing how fast a checkout serves is not a task for the team.'}
               </span>
             )}
           </footer>

@@ -50,3 +50,8 @@
 .sendto select { flex: 1; min-width: 0; height: 32px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunk); color: var(--text); font: 400 12.5px var(--sans); padding: 0 6px; }
 .simfoot { flex-wrap: wrap; }
 .simfoot .sendto { width: 100%; margin: 0; }
+
+.live-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.live-row .mono { font-family: 'IBM Plex Mono', monospace; }
+.line-preview { animation: lp-in 0.25s ease-out; }
+@keyframes lp-in { from { opacity: 0; } to { opacity: 1; } }

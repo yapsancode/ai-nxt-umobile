@@ -53,6 +53,8 @@ export interface ControlPanelProps {
   onCheckout: (id: string, patch: { open?: boolean; service_s?: number }) => void
   onCheckoutAt?: (id: string, at_s: number) => void
   onLine: (m: LineMode) => void
+  /** Hover/focus a Line option: draw its path on the floor (null = stop). */
+  onPreview?: (m: LineMode | null) => void
   onLineAt?: (at_s: number) => void
   /** plan: add/remove an event; live: start it now */
   onEvent: (k: PlanEventKind) => void
@@ -173,7 +175,7 @@ export function ControlPanel(p: ControlPanelProps) {
         <div className="cp-line">
           <div className="seg fill" role="group" aria-label="Line layout">
             {LINES.filter((m) => m !== 'shared' || showShared).map((m) => (
-              <button key={m} type="button" className={line === m ? 'on' : ''} onClick={() => p.onLine(m)} title={lineHint(m, barriers)}>
+              <button key={m} type="button" className={line === m ? 'on' : ''} onClick={() => p.onLine(m)} onMouseEnter={() => p.onPreview?.(m)} onFocus={() => p.onPreview?.(m)} onMouseLeave={() => p.onPreview?.(null)} onBlur={() => p.onPreview?.(null)} title={lineHint(m, barriers)}>
                 {lineWord(m, barriers)}
               </button>
             ))}

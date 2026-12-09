@@ -217,7 +217,7 @@ function ManagerApp({ me, leave }: { me: Me; leave: () => void }) {
           {frame && (
             <>
               <Pill tone="neutral" title="The camera link is simulated in this demo" className="link-pill">
-                {frame.link.mode === '5g' ? '5G slice' : 'Crowded Wi-Fi'} · {frame.link.latency_ms} ms (simulated)
+                {frame.link.mode === '5g' ? '5G' : 'Crowded Wi-Fi'} · {frame.link.latency_ms} ms (simulated)
               </Pill>
               {frame.scenario && <Pill tone="amber">SCENARIO</Pill>}
               {frame.paused && <Pill tone="neutral">Paused</Pill>}
