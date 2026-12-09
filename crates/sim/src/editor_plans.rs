@@ -173,6 +173,7 @@ fn bottom_plan(rng: &mut Rng, w: f64, d: f64) -> Space {
         }],
         cameras: vec![],
         hours: None,
+        network: None,
     }
 }
 
@@ -332,6 +333,7 @@ fn base_hall(w: f64, d: f64) -> Space {
         service_points: vec![],
         cameras: vec![],
         hours: None,
+        network: None,
     }
 }
 

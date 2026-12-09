@@ -4,9 +4,19 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, isSolo } from '../api/client'
 import type { SiteInfo, Space } from '../api/types'
 import { FloorPlan, type FloorView } from '../components/FloorPlan'
-import { Icon } from '../components/Icon'
+import { Icon, type IconName } from '../components/Icon'
 import { VideoUpload } from '../components/VideoUpload'
 import { useApp } from '../util'
+
+/** One line per built-in venue type: what it is and what its queue spills into. Sizes are assumed. */
+const VENUES: Record<string, { icon: IconName; line: string }> = {
+  'demo-concourse': { icon: 'door', line: 'Pop-up shop on a mall concourse: one checkout near the entrance, a 2 m passage in front.' },
+  'mall-supermarket': { icon: 'till', line: 'Mall grocer with 6 checkouts and 4 self-checkouts; the line can spill onto the mall walkway.' },
+  'restaurant-qsr': { icon: 'cup', line: 'Quick-service restaurant: 3 tills, 2 self-order kiosks and a pickup counter on the mall walkway.' },
+  'clinic-outpatient': { icon: 'pulse', line: 'Outpatient clinic: 3 registration counters, pharmacy pickup and seated waiting beside a corridor.' },
+  'kiosk-hall': { icon: 'bus', line: 'Ticket hall: 7 self-service kiosks and 2 help counters off a concourse.' },
+  'event-entry': { icon: 'calendar', line: 'Outdoor event entry: 6 gates with bag check and a holding pen; the public footpath must stay clear.' },
+}
 
 const EMPTY: FloorView = { dots: [], lanesOpen: 1, walkway: 'clear', entrance: 'clear' }
 
@@ -81,11 +91,13 @@ export function FloorPlans() {
   const card = (s: SiteInfo) => {
     const on = s.id === activeId
     const n = s.tills + s.self_checkouts
+    const venue = s.custom ? undefined : VENUES[s.id]
     return (
       <li key={s.id} className={`fp-card ${on ? 'on' : ''}`}>
         <Preview id={s.id} />
         <div className="fp-meta">
           <div className="fp-name">
+            {venue && <Icon name={venue.icon} size={14} />}
             <b>{s.name}</b>
             {on && (
               <span className="chip ok">
@@ -93,6 +105,7 @@ export function FloorPlans() {
               </span>
             )}
           </div>
+          {venue && <div className="muted small">{venue.line}</div>}
           <div className="muted small">
             {s.tills} staffed{s.self_checkouts > 0 ? ` + ${s.self_checkouts} self-checkouts` : ''} · {n} {n === 1 ? 'checkout' : 'checkouts'} · {s.width_m} × {s.depth_m} m
             {!s.custom && ' · template'}

@@ -8,7 +8,10 @@ impl SimLayout {
     /// The layout for a plan whose lines run along y (the checkouts form a row along x).
     pub(super) fn build(space: &Space) -> Result<SimLayout, String> {
         let zone = |k: ZoneKind| space.first_zone(k).map(|z| z.poly.clone()).unwrap_or_default();
-        let builtin = Space::is_builtin(&space.id);
+        // the two original sites keep their hand-tuned paths; the venue templates are built like
+        // editor plans (people never stand inside a fixture) with their own rates
+        let builtin = matches!(space.id.as_str(), "demo-concourse" | "mall-supermarket");
+        let venue = venues::profile(&space.id);
         let order = space.checkouts();
         let n_staffed = order.iter().filter(|c| c.kind.is_staffed()).count();
         let lanes: Vec<Pt> = order.iter().map(|c| c.pos).collect();
@@ -273,7 +276,9 @@ impl SimLayout {
             }
             best
         };
-        let own_defaults = if builtin {
+        let own_defaults = if let Some(v) = &venue {
+            v.defaults.clone()
+        } else if builtin {
             SiteDefaults {
                 checkout_per_min: 4.0,
                 passers_per_min: 30.0,
@@ -284,7 +289,9 @@ impl SimLayout {
             custom_defaults(n_staffed, (px1 - px0).max(py1 - py0))
         };
         let shop_area = area(&store_zone);
-        let crowd = if builtin {
+        let crowd = if let Some(v) = &venue {
+            v.crowd
+        } else if builtin {
             (55, 5.0)
         } else {
             // a small shop holds fewer browsers
@@ -295,7 +302,9 @@ impl SimLayout {
             )
         };
         let tills = own_defaults.tills;
-        let presets = if builtin {
+        let presets = if let Some(v) = &venue {
+            v.presets.clone()
+        } else if builtin {
             builtin_presets()
         } else {
             custom_presets(&own_defaults, n_staffed)
@@ -381,7 +390,7 @@ impl SimLayout {
             queue_zone_id: ids(ZoneKind::Queue, "checkout_a"),
             passage_zone_id: ids(ZoneKind::Passage, "passage"),
             entry_zone_id: ids(ZoneKind::Entry, "entry"),
-            queue_name: "Checkout".into(),
+            queue_name: venue.as_ref().map_or("Checkout", |v| v.queue_name).into(),
             buyers_in_store: true,
             buyer_dwell_s: (1.0, 4.0),
             browse_dwell_s: (25.0, 70.0),
@@ -389,12 +398,12 @@ impl SimLayout {
             browse_ref_demand: 4.0,
             browse_hop_p: 0.93,
             initial_browsers: crowd.0,
-            self_share: 0.25,
-            self_factor: 2.0,
+            self_share: venue.as_ref().map_or(0.25, |v| v.self_share),
+            self_factor: venue.as_ref().map_or(2.0, |v| v.self_factor),
             abandon_fixed: None,
             defaults: SiteDefaults { tills, ..own_defaults },
             presets,
-            demand_scale: 1.0,
+            demand_scale: venue.as_ref().map_or(1.0, |v| v.demand_scale),
             single_line,
             lanes,
             kinds,

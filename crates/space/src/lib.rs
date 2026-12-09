@@ -4,10 +4,13 @@
 mod check;
 mod kiosk_field;
 mod lane;
+mod network;
 mod registry;
 mod supermarket;
+mod templates;
 
 pub use lane::{Checkout, Hours, Lane, LaneKind, LaneOpts, owner_word, parse_clock};
+pub use network::{DeviceKind, LinkKind, NetDevice, Network, Uplink};
 
 pub use check::{SpaceCheck, check, is_entry_label, is_exit_label};
 pub use registry::{custom_ids, custom_space, delete_custom, load_custom, save_custom};
@@ -106,6 +109,9 @@ pub struct Space {
     /// Opening hours (optional).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hours: Option<Hours>,
+    /// How the space is connected: sensors, edge box and uplink (optional; old plans have none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<Network>,
 }
 
 pub fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<Pt> {
@@ -248,13 +254,24 @@ impl Space {
     }
 
     /// Ids of the built-in sites; the first is the default.
-    pub const SITE_IDS: [&'static str; 2] = ["demo-concourse", "mall-supermarket"];
+    pub const SITE_IDS: [&'static str; 6] = [
+        "demo-concourse",
+        "mall-supermarket",
+        "restaurant-qsr",
+        "clinic-outpatient",
+        "kiosk-hall",
+        "event-entry",
+    ];
 
     /// A site by id: a built-in one, or a custom floor plan from the registry.
     pub fn by_id(id: &str) -> Option<Space> {
         match id {
             "demo-concourse" => Some(Space::demo_concourse()),
             "mall-supermarket" => Some(Space::demo_supermarket()),
+            "restaurant-qsr" => Some(Space::restaurant_qsr()),
+            "clinic-outpatient" => Some(Space::clinic_outpatient()),
+            "kiosk-hall" => Some(Space::kiosk_hall()),
+            "event-entry" => Some(Space::event_entry()),
             "kiosk-field" => Some(Space::kiosk_field()),
             _ => custom_space(id),
         }
@@ -465,6 +482,7 @@ impl Space {
                 },
             ],
             hours: None,
+            network: Some(templates::concourse_network()),
         }
     }
 }
@@ -514,6 +532,7 @@ mod tests {
         assert!(Space::by_id("nope").is_none());
         assert_eq!(Space::demo_concourse().till_counts(), (2, 0));
         assert_eq!(Space::demo_supermarket().till_counts(), (6, 4));
+        assert_eq!(Space::SITE_IDS[0], "demo-concourse");
     }
 
     #[test]

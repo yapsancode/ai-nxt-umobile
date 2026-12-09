@@ -11,7 +11,8 @@
 //! Staffed checkout ~45 s per customer (gamma, CV 0.5), self-checkout ~90 s; normally 3 checkouts open.
 
 use crate::{
-    Camera, Fixture, FixtureKind, Lane, LaneKind, Opening, OpeningKind, ServicePoint, Space, Wall, Zone, ZoneKind, rect,
+    Camera, Fixture, FixtureKind, Lane, LaneKind, Opening, OpeningKind, ServicePoint, Space, Wall, Zone, ZoneKind,
+    rect, templates,
 };
 
 /// Customer stand-point row (y) at the checkouts; the line extends from here toward smaller y.
@@ -231,6 +232,7 @@ impl Space {
                 },
             ],
             hours: None,
+            network: Some(templates::supermarket_network()),
         }
     }
 }

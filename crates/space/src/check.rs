@@ -247,6 +247,31 @@ pub fn check(space: &Space) -> SpaceCheck {
         }
     }
 
+    if let Some(net) = &space.network {
+        for (i, d) in net.devices.iter().enumerate() {
+            let name = if d.label.trim().is_empty() {
+                d.id.as_str()
+            } else {
+                d.label.as_str()
+            };
+            if d.id.trim().is_empty() {
+                errors.push(format!("Network device {} has no id.", i + 1));
+            } else if net.devices[..i].iter().any(|o| o.id == d.id) {
+                errors.push(format!("Two network devices share the id {}. Rename one.", d.id));
+            }
+            if !finite(d.pos) || !inside(space, d.pos) {
+                errors.push(format!("Network device \"{name}\" is outside the floor plan."));
+            }
+            for z in &d.covers {
+                if space.zone(z).is_none() {
+                    errors.push(format!(
+                        "Network device \"{name}\" covers a zone that does not exist ({z})."
+                    ));
+                }
+            }
+        }
+    }
+
     // advice
     for c in &checkouts {
         if !inside(space, c.pos) || space.solid_at(c.pos) {
@@ -357,6 +382,7 @@ mod tests {
             service_points: vec![],
             cameras: vec![],
             hours: None,
+            network: None,
         }
     }
 
@@ -419,6 +445,25 @@ mod tests {
         let mut s = Space::demo_concourse();
         s.walls[0].a = [f64::NAN, 0.0];
         assert!(!check(&s).ok);
+    }
+
+    #[test]
+    fn a_network_must_sit_inside_the_plan_with_unique_ids_and_real_zones() {
+        let mut s = Space::demo_concourse();
+        assert!(check(&s).ok);
+        let first = s.network.as_ref().unwrap().devices[0].clone();
+        let net = s.network.as_mut().unwrap();
+        net.devices.push(first); // same id again
+        net.devices[1].pos = [99.0, 1.0];
+        net.devices[2].covers = vec!["nowhere".into()];
+        let c = check(&s);
+        assert!(!c.ok);
+        let all = c.errors.join(" | ");
+        for want in ["share the id", "outside the floor plan", "does not exist (nowhere)"] {
+            assert!(all.contains(want), "{all}");
+        }
+        s.network = None;
+        assert!(check(&s).ok, "a plan without a network is still fine");
     }
 
     #[test]

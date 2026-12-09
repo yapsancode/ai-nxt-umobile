@@ -150,7 +150,7 @@ mod tests {
             .filter(|s| s["custom"] == false)
             .map(|s| s["id"].as_str().unwrap())
             .collect();
-        assert_eq!(ids, ["demo-concourse", "mall-supermarket"]);
+        assert_eq!(ids, space::Space::SITE_IDS);
         assert_eq!(v[0]["tills"], 2);
         assert_eq!(v[1]["tills"], 6);
         assert_eq!(v[1]["self_checkouts"], 4);
@@ -228,7 +228,7 @@ mod tests {
                 st,
                 v.as_array().map(|a| a.iter().filter(|s| s["custom"] == false).count())
             ),
-            (StatusCode::OK, Some(2))
+            (StatusCode::OK, Some(space::Space::SITE_IDS.len()))
         );
         let (st, _, _) = call_as(&app, "POST", "/api/site", Some(&boss), body, &[]).await;
         assert_eq!(st, StatusCode::OK);

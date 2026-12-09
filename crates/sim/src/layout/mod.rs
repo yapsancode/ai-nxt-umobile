@@ -12,6 +12,7 @@ mod generate;
 mod geometry;
 mod presets;
 mod sites;
+mod venues;
 
 use geometry::path;
 

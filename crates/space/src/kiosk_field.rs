@@ -73,6 +73,7 @@ impl Space {
             }],
             cameras: vec![],
             hours: None,
+            network: None,
         }
     }
 }
