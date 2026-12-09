@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { isSelfService, type LineMode, type PlanEventKind } from '../api/types'
 import { hasBarriers, lineHint, lineWord } from '../barriers'
 import { useApp } from '../util'
@@ -8,6 +8,38 @@ import { AT_CHOICES, EVENT_AT_CHOICES, EVENT_HINT, EVENT_WORD, effectiveCheckout
 const EVENT_ORDER: PlanEventKind[] = ['tour_group', 'lunch_rush', 'cashier_break', 'group_in_walkway']
 const LINES: LineMode[] = ['normal', 'folded', 'into_aisle', 'shared']
 
+
+/** Your own look-ahead, 5 to 30 minutes (what the simulator runs). Applied on Enter or when you leave the box. */
+function MinutesBox({ value, onChange }: { value: number; onChange: (m: number) => void }) {
+  const [text, setText] = useState(String(value))
+  useEffect(() => setText(String(value)), [value])
+  const commit = () => {
+    const n = Math.round(Number(text))
+    if (!Number.isFinite(n) || text.trim() === '') return setText(String(value))
+    const m = Math.min(30, Math.max(5, n))
+    setText(String(m))
+    if (m !== value) onChange(m)
+  }
+  return (
+    <label className="cp-mins" title="Type your own number of minutes, 5 to 30">
+      <input
+        className="cp-num"
+        type="number"
+        inputMode="numeric"
+        min={5}
+        max={30}
+        step={1}
+        value={text}
+        aria-label="Show the next: minutes, 5 to 30"
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === 'Enter' && commit()}
+      />
+      min
+    </label>
+  )
+}
 
 /** The most a typed number may be (people a minute); the simulator accepts up to this. */
 const TYPED_MAX = 500
@@ -225,6 +257,7 @@ export function ControlPanel(p: ControlPanelProps) {
                 </button>
               ))}
             </div>
+            <MinutesBox value={p.minutes} onChange={(m) => p.onMinutes?.(m)} />
           </div>
         </section>
       )}
