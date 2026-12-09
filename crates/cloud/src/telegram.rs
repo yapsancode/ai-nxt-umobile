@@ -1,5 +1,5 @@
 //! Optional, outbound-only notifications for supervisor dispatches.
-use crate::settings::read_dotenv;
+use crate::settings::{AiConfig, read_dotenv};
 use crate::staff_brief::StaffForecast;
 use crate::state::{Shared, Task, TaskStatus};
 use proto::RecordStatus;
@@ -100,10 +100,11 @@ pub struct DispatchNotice {
     header: String,
     fallback: String,
     fresh: Option<StaffForecast>,
+    config: AiConfig,
 }
 
 impl DispatchNotice {
-    pub fn new(task: &Task, sim: &Sim) -> Self {
+    pub fn new(task: &Task, sim: &Sim, config: AiConfig) -> Self {
         let snap = sim.snapshot();
         let record = snap.records.iter().find(|r| r.zone == task.zone);
         let mut fresh = None;
@@ -135,6 +136,7 @@ impl DispatchNotice {
             header,
             fallback,
             fresh,
+            config,
         }
     }
 
@@ -146,9 +148,9 @@ impl DispatchNotice {
 
     pub async fn deliver(self, state: Shared) {
         let Some(bot) = &state.telegram else { return };
-        let config = state.settings().ai_config();
+        let config = &self.config;
         let draft = match &self.fresh {
-            Some(facts) => facts.draft(&state.http, &config).await,
+            Some(facts) => facts.draft(&state.http, config).await,
             None => None,
         };
         // The floor team can close a task or the supervisor can reset the floor while HY4 drafts.

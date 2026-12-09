@@ -39,9 +39,13 @@ tuandev.app/flowline/ (always on)  --reads-->  flowline/live.json {url}  --Join-
 
 ## Telegram notifications for floor staff
 
+Signed-in managers and local host users can open **Settings → My AI connection**, pick a provider, enter a model ID and personal API key, and select **Test and connect**. The test makes one short provider request. Recommendations and Telegram briefs requested from that tab use its model and quota. Disconnecting, reloading the page or leaving the room clears the key. The browser keeps it in memory and sends it through the Flowline host for each request. Personal keys are never written to host settings or incident history. Enter a key over HTTPS or localhost.
+
+The presets cover Tencent TokenHub, Gemini, OpenRouter, DeepSeek and OpenAI. For another OpenAI-compatible Chat Completions service, configure its base URL under **Shared host settings** and enter the same URL under **My AI connection → Custom OpenAI-compatible**. Models used for advice must produce text and follow JSON instructions. Managers without a personal connection use the host configuration.
+
 On the shared server, **Send** creates a floor task and sends its details to the configured Telegram chat. Each message includes the site, simulated time, task number, approved action and queue forecast. When the queue observation is stale or missing, the message asks staff to check the floor. Staff use **Got it** and **Done** in the Flowline floor team view.
 
-With **Settings → AI provider** configured for TokenHub and the fast model set to `hy4-flash`, HY4 writes the queue briefing and can highlight walkway spillover or checkout capacity. The server supplies the approved action and inserts the figures from the moment of dispatch. The message credits the fast model when its wording is used. With AI off, missing credentials, stale data, an invalid reply or a draft taking more than four seconds, the message reads **Queue brief · built-in**. The floor team can see and acknowledge the task while the briefing is being written.
+With **Shared host settings** configured for TokenHub and the fast model set to `hy4-flash`, HY4 writes the default queue briefing and can highlight walkway spillover or checkout capacity. The server supplies the approved action and inserts the figures from the moment of dispatch. The message credits the model when its wording is used. With AI off for the selected connection, missing credentials, stale data, an invalid reply or a draft taking more than four seconds, the message reads **Queue brief · built-in**. The floor team can see and acknowledge the task while the briefing is being written.
 
 To preview a staff message, set `TOKENHUB_API_KEY` in the host environment or the repo’s ignored `.env` and run `cargo test -p cloud live_tokenhub_staff_brief -- --ignored --nocapture`. This calls TokenHub with a simulated checkout and prints the briefing in the terminal.
 

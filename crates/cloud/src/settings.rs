@@ -7,6 +7,39 @@ use std::path::{Path, PathBuf};
 
 pub const TOKENHUB_URL: &str = "https://tokenhub.tencentmaas.com/v1";
 
+/// Manager-selected connections are supplied with each AI request and never persisted.
+#[derive(Deserialize)]
+pub struct PersonalConnection {
+    pub base_url: String,
+    pub model: String,
+    pub api_key: String,
+}
+
+#[derive(Serialize)]
+pub struct ProviderPreset {
+    name: &'static str,
+    base_url: &'static str,
+    model: &'static str,
+}
+
+impl ProviderPreset {
+    const fn new(name: &'static str, base_url: &'static str, model: &'static str) -> Self {
+        Self { name, base_url, model }
+    }
+}
+
+pub const PRESETS: &[ProviderPreset] = &[
+    ProviderPreset::new("Tencent TokenHub", TOKENHUB_URL, "hy4-flash"),
+    ProviderPreset::new(
+        "Google Gemini",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        "gemini-3.1-flash-lite",
+    ),
+    ProviderPreset::new("OpenRouter", "https://openrouter.ai/api/v1", "tencent/hy4-flash"),
+    ProviderPreset::new("DeepSeek", "https://api.deepseek.com", "deepseek-flash"),
+    ProviderPreset::new("OpenAI", "https://api.openai.com/v1", "gpt-4.1-mini"),
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Provider {
@@ -151,7 +184,9 @@ impl SettingsStore {
         if !k.is_empty() {
             return Some(k);
         }
-        self.env_key.as_deref()
+        self.env_key
+            .as_deref()
+            .filter(|_| self.stored.base_url.trim_end_matches('/') == TOKENHUB_URL)
     }
 
     pub fn public(&self) -> Settings {
@@ -179,6 +214,49 @@ impl SettingsStore {
             codebuddy_cmd: self.stored.codebuddy_cmd.clone(),
             timeout_s: self.stored.timeout_s,
         }
+    }
+
+    pub fn for_request(&self, personal: Option<PersonalConnection>) -> Result<AiConfig, String> {
+        let Some(personal) = personal else {
+            return Ok(self.ai_config());
+        };
+        let base = personal.base_url.trim().trim_end_matches('/');
+        // Only a host administrator may introduce a new upstream destination.
+        if !PRESETS.iter().any(|p| p.base_url == base) && base != self.stored.base_url.trim_end_matches('/') {
+            return Err("Choose a listed provider or use the custom base URL configured by the host".into());
+        }
+        let url = reqwest::Url::parse(base).map_err(|_| "Invalid provider URL")?;
+        let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+        if (url.scheme() != "https" && !(url.scheme() == "http" && loopback))
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err("Use a plain HTTPS base URL, or HTTP on localhost".into());
+        }
+        let model = personal.model.trim();
+        if model.is_empty()
+            || model.len() > 180
+            || !model
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-._/:@".contains(&b))
+        {
+            return Err("Enter a valid model ID from your provider".into());
+        }
+        let key = personal.api_key.trim();
+        if key.is_empty() || key.len() > 4096 || !key.bytes().all(|b| b.is_ascii_graphic()) || model.contains(key) {
+            return Err("Enter a valid personal API key".into());
+        }
+        Ok(AiConfig {
+            base_url: base.into(),
+            api_key: Some(key.into()),
+            fast_model: model.into(),
+            deep_model: model.into(),
+            engine: Engine::Api,
+            codebuddy_cmd: String::new(),
+            timeout_s: self.stored.timeout_s,
+        })
     }
 
     /// Merge an update, persist, return the public view. `Err` carries a user-facing message.
@@ -214,6 +292,9 @@ impl SettingsStore {
         }
         if let Some(t) = u.timeout_s {
             next.timeout_s = t.clamp(1, 120);
+        }
+        if self.stored.base_url.trim_end_matches('/') != next.base_url.trim_end_matches('/') {
+            next.api_key.clear();
         }
         if u.clear_key == Some(true) {
             next.api_key.clear();
@@ -282,6 +363,24 @@ mod tests {
         s.update(upd(|u| u.api_key = Some("saved-key-0123456789-ABCD".into())))
             .unwrap();
         assert_eq!(s.ai_config().api_key.as_deref(), Some("saved-key-0123456789-ABCD"));
+    }
+
+    #[test]
+    fn changing_host_endpoint_never_reuses_another_providers_key() {
+        let mut store = SettingsStore::load(None, Some("tokenhub-host-key".into()));
+        store
+            .update(upd(|u| u.api_key = Some("first-saved-key".into())))
+            .unwrap();
+        store
+            .update(upd(|u| u.base_url = Some("https://example.org/v1".into())))
+            .unwrap();
+        assert!(store.ai_config().api_key.is_none());
+        store
+            .update(upd(|u| u.api_key = Some("replacement-key".into())))
+            .unwrap();
+        assert_eq!(store.ai_config().api_key.as_deref(), Some("replacement-key"));
+        store.update(upd(|u| u.base_url = Some(TOKENHUB_URL.into()))).unwrap();
+        assert_eq!(store.ai_config().api_key.as_deref(), Some("tokenhub-host-key"));
     }
 
     #[test]

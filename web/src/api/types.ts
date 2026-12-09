@@ -196,7 +196,7 @@ export interface Recommendation {
   evidence: string[]
   confidence: number
   caveats: string[]
-  source: 'hy4' | 'codebuddy' | 'fallback'
+  source: 'hy4' | 'api' | 'codebuddy' | 'fallback'
   model?: string | null
   latency_ms: number
   error?: string | null
@@ -250,6 +250,18 @@ export interface SettingsTest {
   message: string
 }
 
+export interface PersonalConnection {
+  base_url: string
+  model: string
+  api_key: string
+}
+
+export interface ProviderPreset {
+  name: string
+  base_url: string
+  model: string
+}
+
 export interface DataKept {
   stored: string[]
   never_stored: string[]
@@ -263,8 +275,10 @@ Endpoints (all JSON; dev server proxies /api to http://localhost:8080):
   GET  /api/scenario                      → ScenarioControls
   POST /api/scenario  Partial<ScenarioControls> & { preset?: Preset; event?: ScenarioEvent; reset?: boolean } → ScenarioControls
   GET  /api/whatif                        → WhatIf          (forks the live state, runs 10 min ahead)
-  POST /api/recommend                     → Recommendation  (HY4 / CodeBuddy / fallback)
-  POST /api/dispatch  { action: WhatIfId } → Task
+  GET  /api/ai/providers                  → ProviderPreset[]
+  POST /api/ai/test   PersonalConnection  → SettingsTest
+  POST /api/recommend { personal? }       → Recommendation
+  POST /api/dispatch  { action: WhatIfId, personal? } → Task
   POST /api/tasks/{id}/ack | /done | /decline → Task      (done applies the action to the floor)
   GET  /api/tasks                         → Task[]
   GET  /api/history                       → HistoryEvent[]

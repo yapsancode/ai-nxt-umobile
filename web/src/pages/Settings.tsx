@@ -1,11 +1,30 @@
 import { useEffect, useState } from 'react'
-import { ApiError, adminPin, api, type SettingsPatch } from '../api/client'
+import { ApiError, adminPin, api, isSolo, type SettingsPatch } from '../api/client'
 import type { Settings as S, SettingsTest } from '../api/types'
 import { DataKept, Pill } from '../components/Widgets'
+import { PersonalAI } from './PersonalAI'
 
 const TOKENHUB = 'https://tokenhub.tencentmaas.com/v1'
 
 export function Settings() {
+  return (
+    <div className="page settings">
+      <div className="page-head"><h1>AI settings</h1></div>
+      {isSolo() ? <p className="muted">Join a live Flowline session to connect an AI provider.</p> : (
+        <>
+          <PersonalAI />
+          <details className="card">
+            <summary>Shared host settings</summary>
+            <HostSettings />
+          </details>
+        </>
+      )}
+      <DataKept defaultOpen />
+    </div>
+  )
+}
+
+function HostSettings() {
   const [s, setS] = useState<S | null>(null)
   const [key, setKey] = useState('')
   const [err, setErr] = useState<string | null>(null)
@@ -40,10 +59,7 @@ export function Settings() {
 
   if (!s) {
     return (
-      <div className="page">
-        <div className="page-head">
-          <h1>Settings</h1>
-        </div>
+      <div>
         {needPin ? (
           <div className="card form">
             <label>
@@ -63,7 +79,6 @@ export function Settings() {
         ) : (
           <div className="card empty">Loading</div>
         )}
-        <DataKept defaultOpen />
       </div>
     )
   }
@@ -104,16 +119,8 @@ export function Settings() {
   }
 
   return (
-    <div className="page settings">
-      <div className="page-head">
-        <div>
-          <div className="kicker">Settings</div>
-          <h1>AI provider</h1>
-          <p className="muted">Save before testing: the test uses the saved settings.</p>
-        </div>
-      </div>
-
-      <div className="card form">
+      <div className="form">
+        <p className="muted">These settings apply to managers using the shared connection.</p>
         <label>
           Admin PIN (only on a shared demo)
           <input className="input mono" type="password" inputMode="numeric" autoComplete="off" value={pin} placeholder="Only needed when the host set one" onChange={(e) => { setPin(e.target.value); adminPin.set(e.target.value.trim()) }} />
@@ -125,6 +132,7 @@ export function Settings() {
             value={s.provider}
             onChange={(e) => {
               const provider = e.target.value as S['provider']
+              setKey('')
               up(provider === 'tokenhub' ? { provider, base_url: TOKENHUB } : { provider })
             }}
           >
@@ -135,12 +143,12 @@ export function Settings() {
         </label>
         <label>
           Base URL
-          <input className="input mono" value={s.base_url} onChange={(e) => up({ base_url: e.target.value })} spellCheck={false} />
+          <input className="input mono" value={s.base_url} onChange={(e) => { setKey(''); up({ base_url: e.target.value }) }} spellCheck={false} />
         </label>
         <label>
           API key
           <input className="input mono" type="password" autoComplete="new-password" value={key} placeholder={s.api_key_set ? 'Leave empty to keep the saved key' : 'Paste key'} onChange={(e) => setKey(e.target.value)} />
-          <span className="hint">{s.api_key_set ? `Key saved · ${s.api_key_hint}` : 'No key saved'}</span>
+          <span className="hint">{s.api_key_set ? `Saved key · ${s.api_key_hint}. Enter a new key when changing endpoints.` : 'No key saved'}</span>
         </label>
         <div className="two">
           <label>
@@ -195,7 +203,5 @@ export function Settings() {
         {err && <div className="err">{err}</div>}
       </div>
 
-      <DataKept defaultOpen />
-    </div>
   )
 }

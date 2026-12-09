@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     Hy4,
+    Api,
     Codebuddy,
     Fallback,
 }
@@ -33,7 +34,7 @@ pub struct Recommendation {
 }
 
 pub const SYSTEM_PROMPT: &str = "You are Flowline's operations advisor for a shared space where a service queue can block a \
-through-passage. HY4 recommends; the supervisor decides, so give one clear recommendation they can accept or reject. \
+through-passage. The supervisor decides, so give one clear recommendation they can accept or reject. \
 Choose exactly one move from: do_nothing, open_lane_2, fold_line, reroute. Ground every claim in the numbers in the \
 JSON context you are given; do not invent figures. Passage LOS D or worse counts as blocked. Mention that the passage \
 AND the entrance must be checked after acting. The data is simulated; say so in the caveats. Reply ONLY with a JSON \
@@ -218,7 +219,17 @@ pub async fn chat(
     let url = format!("{}/chat/completions", cfg.base_url.trim_end_matches('/'));
     let mut use_json_mode = json_mode;
     loop {
-        let mut body = json!({"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": 0.2});
+        let mut body = json!({"model": model, "messages": messages});
+        match cfg.base_url.trim_end_matches('/') {
+            "https://api.openai.com/v1" => body["max_completion_tokens"] = json!(max_tokens),
+            _ => {
+                body["max_tokens"] = json!(max_tokens);
+                body["temperature"] = json!(0.2);
+            }
+        }
+        if tier == ModelTier::Fast && cfg.base_url.trim_end_matches('/') == "https://api.deepseek.com" {
+            body["thinking"] = json!({"type": "disabled"});
+        }
         if tier == ModelTier::Fast
             && model == "hy4-flash"
             && cfg.base_url.trim_end_matches('/') == crate::settings::TOKENHUB_URL
@@ -275,17 +286,18 @@ pub async fn chat(
         return v
             .pointer("/choices/0/message/content")
             .and_then(Value::as_str)
-            .map(str::to_string)
+            .filter(|content| !content.trim().is_empty())
+            .map(|content| scrub(content, &key))
             .ok_or_else(|| "Provider reply had no message content".to_string());
     }
 }
 
-/// `POST /api/settings/test`: a 5-token round trip to the fast model.
+/// A short round trip to the configured fast model.
 pub async fn test_connection(client: &reqwest::Client, cfg: &AiConfig) -> crate::routes::SettingsTest {
     let model = cfg.fast_model.clone();
     let started = Instant::now();
     let msgs = json!([{"role": "user", "content": "Reply with OK."}]);
-    let res = chat(client, cfg, ModelTier::Fast, msgs, 5, false).await;
+    let res = chat(client, cfg, ModelTier::Fast, msgs, 64, false).await;
     let latency_ms = started.elapsed().as_millis() as u64;
     let (ok, message) = match res {
         Ok(_) => (true, format!("Connected. {model} replied in {latency_ms} ms.")),
@@ -441,7 +453,16 @@ pub async fn recommend(client: &reqwest::Client, cfg: &AiConfig, snap: &Snapshot
                 {"role": "user", "content": format!("Current state and what-if results:\n{context}")},
             ]);
             match chat(client, cfg, ModelTier::Deep, msgs, 700, true).await {
-                Ok(text) => parse_recommendation(&text).map(|p| (p, Source::Hy4)),
+                Ok(text) => parse_recommendation(&text).map(|p| {
+                    let source = if cfg.base_url.trim_end_matches('/') == crate::settings::TOKENHUB_URL
+                        && cfg.deep_model.starts_with("hy4")
+                    {
+                        Source::Hy4
+                    } else {
+                        Source::Api
+                    };
+                    (p, source)
+                }),
                 Err(e) => Err(e),
             }
         }
