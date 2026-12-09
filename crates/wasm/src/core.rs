@@ -624,6 +624,28 @@ mod tests {
         assert!(c.plan(&req.replace("15", "2")).is_err(), "minutes out of range");
     }
     #[test]
+    fn two_situations_share_one_copy_and_differ_only_in_settings() {
+        let mut c = Core::new(42);
+        let side = |n: u32, recopy: bool| {
+            format!(
+                r#"{{"from":"live","minutes":5,"customers_per_min":{n},"seed":42,"checkouts":[],"line":"normal","recopy":{recopy}}}"#
+            )
+        };
+        let a = v(&c.plan(&side(6, true)).unwrap());
+        c.advance(600);
+        let b = v(&c.plan(&side(24, false)).unwrap());
+        let a2 = v(&c.plan(&side(6, false)).unwrap());
+        assert_eq!(a["copied_at"], b["copied_at"], "no retake between the two runs");
+        assert_ne!(
+            a["suggested"]["summary"], b["suggested"]["summary"],
+            "different customers, different summaries"
+        );
+        assert_eq!(
+            a["suggested"]["summary"], a2["suggested"]["summary"],
+            "same settings, same seed, same summary"
+        );
+    }
+    #[test]
     fn sites_and_set_site_mirror_the_server() {
         let mut c = Core::new(42);
         let v0 = v(&c.sites_json().unwrap());

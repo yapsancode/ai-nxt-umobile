@@ -17,12 +17,15 @@ import {
   editCheckout,
   editsActive,
   fromPlanStart,
-  planCheckouts,
+  panelRequest,
   sendActions,
-  type SendAction,
+  sideSummary,
   startFromLive,
+  type CompareMode,
   type PanelEdits,
   type PanelStart,
+  type Side,
+  type TwoSides,
 } from '../components/panelState'
 import { hasBarriers, moveLabel, moveShort } from '../barriers'
 import { venueText, venueWords } from '../venueWords'
@@ -76,6 +79,16 @@ export function Simulate() {
   /** The fresh start came from the measured clip ("Simulate from this clip"). */
   const [viaVideo, setViaVideo] = useState(false)
   const [edits, setEdits] = useState<PanelEdits>(NO_EDITS)
+  // Compare: 'fix' = one change against doing nothing (the default); 'two' = two situations of your own, A and B
+  const [cmp, setCmp] = useState<CompareMode>('fix')
+  const two = cmp === 'two'
+  const [sides, setSides] = useState<TwoSides | null>(null)
+  const [side, setSide] = useState<Side>('A')
+  const [pair, setPair] = useState<Record<Side, PlanResult> | null>(null)
+  /** Each side's last answer by request, so editing one side runs only that side (same frozen copy, same seed). */
+  const pairCache = useRef<Partial<Record<Side, { key: string; res: PlanResult }>>>({})
+  /** The side the panel is editing: A fix edits, or A / B. */
+  const cur: PanelEdits = two && sides ? sides[side] : edits
   const [mins, setMins] = useState(15)
   const [nonce, setNonce] = useState(0)
   // the live floor as it was when this copy was taken (the starting point must not tick along with the clock)
@@ -104,6 +117,7 @@ export function Simulate() {
         // run on the very copy of the live floor the answer was made from, so the numbers match it
         recopy.current = false
         immediate.current = true
+        setCmp('fix')
         setFrom('live')
         setViaVideo(false)
         setAskLoad(null)
@@ -111,6 +125,7 @@ export function Simulate() {
         return
       }
       setAskLoad(l)
+      setCmp('fix')
       if (l.peak_per_min !== null) setEdits((e) => ({ ...e, customers: Math.max(0, Math.min(30, Math.round(l.peak_per_min!))) }))
     }
     apply(takeAskLoad())
@@ -144,13 +159,14 @@ export function Simulate() {
 
   // where the panel starts from: the server's answer when it sends one, else the live floor / site as we know it
   const start: PanelStart | null = useMemo(() => {
-    if (res?.start && resFrom === from) return fromPlanStart(res.start)
+    const sr = two ? (pair?.A ?? res) : res
+    if (sr?.start && resFrom === from) return fromPlanStart(sr.start)
     if (!snap) return null
     const live = startFromLive(snap.c, snap.frame, vw)
     if (from === 'live') return live
     const firstStaffed = live.checkouts.findIndex((c) => !isSelfService(c.kind))
     return { ...live, clock: '12:00', line: 'normal', checkouts: live.checkouts.map((c, i) => (isSelfService(c.kind) ? c : { ...c, open: i === firstStaffed })) }
-  }, [res, resFrom, from, snap])
+  }, [res, pair, two, resFrom, from, snap])
   const startRef = useRef<PanelStart | null>(null)
   startRef.current = start
 
@@ -193,37 +209,56 @@ export function Simulate() {
 
   // re-run about 400 ms after any change; answers that arrive late are ignored
   useEffect(() => {
-    if (!hasFrame) return
+    if (!hasFrame || (two && !sides)) return
     const id = ++reqId.current
     const delay = immediate.current ? 0 : 400
     immediate.current = false
     setBusy(true)
     const t = window.setTimeout(() => {
       const st = startRef.current
-      const stock = st ? sendActions({ ...edits, checkouts: Object.fromEntries(Object.entries(edits.checkouts).map(([k, v]) => [k, { ...v, at_s: 0 }])) }, st).actions.find((a): a is Exclude<SendAction, 'close_checkout'> => a !== 'close_checkout') : undefined
-      const req: PlanRequest = {
-        from,
-        situation: from === 'live' ? 'as_now' : 'normal',
-        crowd_pct: 0,
-        lanes: from === 'live' ? liveLanes.current : 1,
-        minutes: mins,
-        // an older server only knows one stock change; panel mode ignores these
-        action: stock ?? 'do_nothing',
-        action_at_s: 0,
-        ...(edits.customers !== null ? { customers_per_min: edits.customers } : {}),
-        ...(edits.passers !== null ? { passers_per_min: edits.passers } : {}),
-        ...(edits.events.length > 0 ? { events: edits.events } : {}),
-        checkouts: st ? planCheckouts(edits, st) : [],
-        line: edits.line ?? st?.line ?? 'normal',
-        line_at_s: edits.lineAt,
-        ...(edits.behaviourPreset ? { behaviour_preset: edits.behaviourPreset } : {}),
-        space_use: true,
-        seed: 42,
-      }
+      // the frozen copy is retaken at most once per run, on the first request sent
+      let retake = false
       if (from === 'live' && recopy.current) {
-        req.recopy = true
+        retake = true
         recopy.current = false
+        pairCache.current = {}
       }
+      if (two && sides) {
+        // one request per side, one after the other (the server allows one plan at a time); only the first can retake the copy
+        void (async () => {
+          try {
+            const out: Partial<Record<Side, PlanResult>> = {}
+            for (const k of ['A', 'B'] as const) {
+              const req = panelRequest(sides[k], st, from, mins, liveLanes.current)
+              const key = JSON.stringify(req)
+              const hit = pairCache.current[k]
+              if (hit && hit.key === key) {
+                out[k] = hit.res
+                continue
+              }
+              if (retake) {
+                req.recopy = true
+                retake = false
+              }
+              const r = await api.plan(req)
+              if (id !== reqId.current) return
+              pairCache.current[k] = { key, res: r }
+              out[k] = r
+            }
+            if (id !== reqId.current) return
+            setPair({ A: out.A!, B: out.B! })
+            setResFrom(from)
+            setErr(null)
+          } catch (e) {
+            if (id === reqId.current) setErr(planErrorText(e))
+          } finally {
+            if (id === reqId.current) setBusy(false)
+          }
+        })()
+        return
+      }
+      const req: PlanRequest = panelRequest(edits, st, from, mins, liveLanes.current)
+      if (retake) req.recopy = true
       lastReq.current = req
       api
         .plan(req)
@@ -237,17 +272,33 @@ export function Simulate() {
         .finally(() => id === reqId.current && setBusy(false))
     }, delay)
     return () => window.clearTimeout(t)
-  }, [hasFrame, from, edits, mins, nonce])
+  }, [hasFrame, from, edits, sides, two, mins, nonce])
 
   useEffect(() => {
     setSent(false)
     setSendErr(null)
   }, [edits, from, nonce])
 
+  /** Switch between "A fix" and "Two situations". A fix's edits stay as they are; A and B are seeded from them the first time. */
+  const switchCompare = (m: CompareMode) => {
+    if (m === cmp) return
+    immediate.current = true
+    if (m === 'two') {
+      setSides((s0) => s0 ?? { A: edits, B: edits })
+      setPair(null)
+    }
+    setCmp(m)
+  }
+  /** Clear every change on the side(s) in use, back to the starting point. */
+  const clearEdits = () => {
+    setEdits(NO_EDITS)
+    setSides((s0) => s0 && { A: NO_EDITS, B: NO_EDITS })
+  }
+
   const restart = (f: 'live' | 'fresh') => {
     immediate.current = true
     setViaVideo(false)
-    setEdits(NO_EDITS)
+    clearEdits()
     setFrom(f)
     if (f === 'live' && frame) {
       recopy.current = true
@@ -259,13 +310,13 @@ export function Simulate() {
     immediate.current = true
     setViaVideo(false)
     recopy.current = true
-    setEdits(NO_EDITS)
+    clearEdits()
     setFrom('live')
     if (frame) takeSnap(frame)
     setNonce((n) => n + 1)
   }
 
-  const set = (f: (e: PanelEdits) => PanelEdits) => setEdits((e) => f(e))
+  const set = (f: (e: PanelEdits) => PanelEdits) => (two ? setSides((s0) => (s0 ? { ...s0, [side]: f(s0[side]) } : s0)) : setEdits((e) => f(e)))
   const toggleEvent = (k: PlanEventKind) =>
     set((e) => ({ ...e, events: e.events.some((x) => x.kind === k) ? e.events.filter((x) => x.kind !== k) : [...e.events, { kind: k, at_s: 120 }] }))
   const setLine = (m: LineMode) => set((e) => ({ ...e, line: start && m === start.line ? null : m }))
@@ -274,7 +325,7 @@ export function Simulate() {
   const tryStock = (a: WhatIfId) => {
     if (!start) return
     if (a === 'open_lane_2') {
-      const next = start.checkouts.find((c) => !isSelfService(c.kind) && !c.open && edits.checkouts[c.id]?.open === undefined)
+      const next = start.checkouts.find((c) => !isSelfService(c.kind) && !c.open && cur.checkouts[c.id]?.open === undefined)
       if (next) set((e) => editCheckout(e, start, next.id, { open: true, at_s: 0 }))
     } else if (a === 'fold_line') setLine('folded')
     else if (a === 'reroute') setLine('into_aisle')
@@ -320,9 +371,13 @@ export function Simulate() {
   const previewKey = shownMode === 'folded' ? 'folded' : shownMode === 'into_aisle' ? 'into_aisle' : shownMode === 'normal' ? 'normal' : null
   const previewPath = previewKey ? (previews?.[previewKey] ?? null) : null
 
+  // "Two situations": the stage and table read A as the left run and B as the right one
+  const twoRes = useMemo<PlanResult | null>(() => (pair ? { ...pair.A, baseline: pair.A.suggested, suggested: pair.B.suggested } : null), [pair])
+
   if (!frame) return <div className="card empty">{online ? 'Waiting for the first update' : 'Server offline. Retrying'}</div>
 
-  const s0 = res?.baseline.samples[0]
+  const startRes = two ? (pair?.A ?? res) : res
+  const s0 = startRes?.baseline.samples[0]
   const openNow = start?.checkouts.filter((c) => c.open).length ?? 0
   const startText = s0
     ? from === 'live'
@@ -332,10 +387,12 @@ export function Simulate() {
       ? 'Copying the live floor…'
       : 'Setting up an empty shop…'
 
-  const end = res?.baseline.samples[res.baseline.samples.length - 1]?.clock ?? ''
+  const end = startRes?.baseline.samples[startRes.baseline.samples.length - 1]?.clock ?? ''
   const mine = res ? clearWords(res.suggested.summary, end, 'clear') : null
   const nothing = res ? clearWords(res.baseline.summary, end, 'plain') : null
   const changed = editsActive(edits)
+  const sideText = (k: Side) => (start && sides ? sideSummary(sides[k], start, vw.lane, vw.lanes) : '')
+  const stageRes = two ? twoRes : res
   const doNothing = !changed
   const closeId = start ? Object.keys(edits.checkouts).find((id) => edits.checkouts[id].open === false) : undefined
   const closeName = start?.checkouts.find((c) => c.id === closeId)?.label ?? `a ${vw.lane}`
@@ -344,7 +401,7 @@ export function Simulate() {
   const above = (
     <>
       <AskBox />
-      {applied && (
+      {!two && applied && (
         <div className="askload ask-applied" role="status">
           <span>
             <b>Applied from Ask AI:</b> {planWords(applied.plan)} · both sides run on the same customers
@@ -382,8 +439,8 @@ export function Simulate() {
 
   return (
     <div className="ctl">
-      {space && res ? (
-        <SimGraphStage res={res} space={space} markers={markersFromEdits(edits, start, res.suggested, hasBarriers(space))} previewPath={previewPath} noDoNothing={doNothing} above={above} sideBySide={appliedCount} />
+      {space && stageRes ? (
+        <SimGraphStage key={cmp} res={stageRes} space={space} markers={two ? [] : markersFromEdits(edits, start, stageRes.suggested, hasBarriers(space))} previewPath={previewPath} noDoNothing={!two && doNothing} above={above} sideBySide={appliedCount} two={two ? { a: sideText('A'), b: sideText('B') } : undefined} />
       ) : (
         <div className="simleft">
           {above}
@@ -399,7 +456,7 @@ export function Simulate() {
             <ControlPanel
               mode="plan"
               start={start}
-              edits={edits}
+              edits={cur}
               onCustomers={(n) => set((e) => ({ ...e, customers: n === start.customers ? null : n }))}
               onPassers={(n) => set((e) => ({ ...e, passers: n === start.passers ? null : n }))}
               behaviourPreset={edits.behaviourPreset}
@@ -417,6 +474,35 @@ export function Simulate() {
               minutes={mins}
               onMinutes={setMins}
               header={
+                <>
+                <section className="cp-sec">
+                  <h4>Compare</h4>
+                  <div className="seg fill" role="group" aria-label="Compare">
+                    <button type="button" className={!two ? 'on' : ''} onClick={() => switchCompare('fix')}>
+                      A fix
+                    </button>
+                    <button type="button" className={two ? 'on' : ''} onClick={() => switchCompare('two')}>
+                      Two situations
+                    </button>
+                  </div>
+                  {two && (
+                    <>
+                      <div className="fr tight">
+                        <div className="seg fill" role="group" aria-label="Which side you are editing">
+                          {(['A', 'B'] as const).map((k) => (
+                            <button key={k} type="button" className={side === k ? 'on' : ''} onClick={() => setSide(k)} title={sideText(k)}>
+                              {k}
+                            </button>
+                          ))}
+                        </div>
+                        <button type="button" className="btn small" onClick={() => sides && setSides({ ...sides, B: sides.A })} disabled={!sides}>
+                          Copy A to B
+                        </button>
+                      </div>
+                      <div className="muted small">Editing {side}: {sideText(side)}. Both start from the same moment; they differ only in what you set.</div>
+                    </>
+                  )}
+                </section>
                 <section className="cp-sec">
                   <h4>Starting point</h4>
                   <div className="startline">{startText}</div>
@@ -443,10 +529,12 @@ export function Simulate() {
                       let next: PanelEdits = { ...NO_EDITS, customers: n }
                       if (svc !== null) for (const c of start.checkouts) if (!isSelfService(c.kind)) next = editCheckout(next, start, c.id, { service_s: svc })
                       setEdits(next)
+                      setSides((s0) => s0 && { A: next, B: next })
                       setViaVideo(true)
                     }}
                   />
                 </section>
+                </>
               }
             />
           ) : (
@@ -458,8 +546,40 @@ export function Simulate() {
               Result {busy && <i className="spin" role="status" aria-label="Running" />}
             </h4>
             {err && <div className={err.startsWith('Planner is starting') ? 'notice' : 'err'}>{err}</div>}
-            {!res && !err && <div className="muted small">Running the simulation…</div>}
-            {res && mine && nothing && (
+            {!stageRes && !err && <div className="muted small">Running the simulation…</div>}
+            {two && pair && twoRes && (
+              <>
+                {(['A', 'B'] as const).map((k) => {
+                  const c = clearWords(pair[k].suggested.summary, end, 'plain')
+                  return (
+                    <div className="headline" key={k}>
+                      <span className={`zchip ${c.tone}`}><i />{k}</span>
+                      <b>{k} · {sideText(k)}: walkway {c.text}</b>
+                    </div>
+                  )
+                })}
+                <table className="rtbl">
+                  <thead>
+                    <tr>
+                      <th />
+                      <th title={sideText('A')}>A</th>
+                      <th title={sideText('B')}>B</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ROWS.map((r) => (
+                      <tr key={r.label}>
+                        <td>{venueText(r.label, vw)}</td>
+                        <td className="n">{r.f(pair.A.suggested.summary)}</td>
+                        <td className="y">{r.f(pair.B.suggested.summary)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <div className="verdict-s muted">Each side is its own run of the next {mins} min with its own settings (simulated).</div>
+              </>
+            )}
+            {!two && res && mine && nothing && (
               <>
                 {doNothing ? (
                   <div className="headline">
@@ -514,7 +634,12 @@ export function Simulate() {
           </section>
         </div>
 
-        {from === 'live' && changed && (
+        {two && (
+          <footer className="simfoot">
+            <span className="muted small">Switch to A fix to send a change to the team.</span>
+          </footer>
+        )}
+        {!two && from === 'live' && changed && (
           <footer className="simfoot">
             {canSend ? (
               <>
