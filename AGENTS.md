@@ -1,6 +1,6 @@
 # AGENTS.md: Flowline
 
-Instructions for coding agents (Codex, CodeBuddy, Claude Code, Hermes) working in this repo. Read this first, then `PLAN.md`.
+Instructions for coding agents working in this repo. Read this first, then `PLAN.md`.
 
 ## What this is
 
