@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, isSolo } from '../api/client'
-import type { Frame, Grade, Level, Space, Task, ZoneRecord } from '../api/types'
-import { clockSecs, levelOf, LEVEL_TONE, LEVEL_WORD, recordFor, taskLine, taskTitle, useApp, zoneName, type Tone } from '../util'
+import type { Grade, Level, Space, Task } from '../api/types'
+import { levelOf, LEVEL_TONE, LEVEL_WORD, taskLine, taskTitle, useApp, zoneName, type Tone } from '../util'
 import { Icon } from '../components/Icon'
 import { LevelChip } from '../components/Owner'
 
@@ -101,15 +101,7 @@ function TaskControls({ status, action, onAdvance, onDecline, busy = false }: {
 type ZoneReading = { grade: Grade; observedAt?: string } | null
 type RouteReadings = { walkway: ZoneReading; entrance: ZoneReading }
 
-function freshReading(grade: Grade, record: ZoneRecord | null, doneAt: number | null): ZoneReading {
-  if (!record || record.status !== 'ok' || doneAt === null) return null
-  if (!Number.isFinite(record.last_obs_age_s) || record.last_obs_age_s > 30) return null
-  const observed = clockSecs(record.frame_ts)
-  if (observed === null || observed <= doneAt) return null
-  return { grade, observedAt: record.frame_ts }
-}
-
-function ZoneBox({ name, reading }: { name: string; reading: ZoneReading }) {
+function ZoneBox({ name, reading, recorded }: { name: string; reading: ZoneReading; recorded: boolean }) {
   const level = reading ? levelOf(reading.grade.los) : null
   const tone = level === 'clear' ? 'green' : level && LEVEL_TONE[level]
   return (
@@ -123,7 +115,7 @@ function ZoneBox({ name, reading }: { name: string; reading: ZoneReading }) {
         </>
       ) : (
         <>
-          <div className="zone-level">Waiting for a fresh reading</div>
+          <div className="zone-level">{recorded ? 'No usable reading at this check' : 'Waiting for a fresh reading'}</div>
           <div className="zone-detail">— — —</div>
         </>
       )}
@@ -131,15 +123,18 @@ function ZoneBox({ name, reading }: { name: string; reading: ZoneReading }) {
   )
 }
 
-function routeSummary(walkway: Level | null, entrance: Level | null) {
+function routeSummary(walkway: Level | null, entrance: Level | null, recorded: boolean) {
   if (!walkway && !entrance) {
-    return { tone: 'unknown', text: 'No fresh reading since the action. Check on site or wait for the next update.' }
+    const text = recorded
+      ? 'Neither zone had a usable reading at this check.'
+      : 'No fresh reading since the action. Check on site or wait for the next update.'
+    return { tone: 'unknown', text }
   }
   if (walkway === 'clear' && entrance === 'clear') {
-    return { tone: 'clear', text: 'Both zones clear. Visitors can get through.' }
+    return { tone: 'clear', text: recorded ? 'Both zones were clear at this check.' : 'Both zones clear. Visitors can get through.' }
   }
-  const walk = walkway ? `Walkway ${LEVEL_WORD[walkway].toLowerCase()}.` : 'Waiting for a fresh walkway reading.'
-  const entry = entrance ? `Entrance ${LEVEL_WORD[entrance].toLowerCase()}.` : 'Waiting for a fresh entrance reading.'
+  const walk = walkway ? `Walkway ${LEVEL_WORD[walkway].toLowerCase()}.` : 'Walkway reading unavailable.'
+  const entry = entrance ? `Entrance ${LEVEL_WORD[entrance].toLowerCase()}.` : 'Entrance reading unavailable.'
   const text = !walkway || entrance === 'clear' ? `${entry} ${walk}` : `${walk} ${entry}`
   const next = [
     walkway === 'blocked' && 'Check the queue at the walkway.',
@@ -148,12 +143,13 @@ function routeSummary(walkway: Level | null, entrance: Level | null) {
   return { tone: 'mixed', text, next }
 }
 
-function RouteCheck({ readings, sample = false, children }: {
-  readings: RouteReadings | null; sample?: boolean; children?: ReactNode
+function RouteCheck({ readings, sample = false, offline = false, children }: {
+  readings: RouteReadings | null; sample?: boolean; offline?: boolean; children?: ReactNode
 }) {
-  const summary = readings && routeSummary(
+  const summary = offline ? { tone: 'unknown', text: 'Offline. Current floor conditions are unknown.', next: '' } : readings && routeSummary(
     readings.walkway && levelOf(readings.walkway.grade.los),
     readings.entrance && levelOf(readings.entrance.grade.los),
+    !sample,
   )
   return (
     <section className="route-review">
@@ -162,25 +158,28 @@ function RouteCheck({ readings, sample = false, children }: {
       {readings && summary ? (
         <>
           <div className="route-check">
-            <ZoneBox name="Walkway" reading={readings.walkway} />
-            <ZoneBox name="Entrance" reading={readings.entrance} />
+            <ZoneBox name="Walkway" reading={readings.walkway} recorded={!sample} />
+            <ZoneBox name="Entrance" reading={readings.entrance} recorded={!sample} />
           </div>
           {sample && <p className="route-caption">Simulated sample · for demo practice</p>}
           <div className={`route-summary ${summary.tone}`} aria-live="polite">
             {summary.text}{summary.next && <> <span className="next-step">{summary.next}</span></>}
           </div>
         </>
-      ) : <p className="muted small">Choose a sample outcome to see the zone readings.</p>}
+      ) : sample && <p className="muted small">Choose a sample outcome to see the zone readings.</p>}
     </section>
   )
 }
 
-function CompletedRoute({ frame, space, done }: { frame: Frame; space: Space | null; done: Task['done'] }) {
-  const doneAt = clockSecs(done)
-  return <RouteCheck readings={{
-    walkway: freshReading(frame.passage, recordFor(space, frame.records, 'passage'), doneAt),
-    entrance: freshReading(frame.entrance, recordFor(space, frame.records, 'entry'), doneAt),
-  }} />
+function CompletedRoute({ check, online }: { check: Task['route_check']; online: boolean }) {
+  const readings = check ? {
+    walkway: check.passage && { grade: check.passage, observedAt: check.checked_at },
+    entrance: check.entrance && { grade: check.entrance, observedAt: check.checked_at },
+  } : null
+  return <RouteCheck readings={readings} offline={!online}>
+    {check ? <p>{online ? 'Recorded check' : 'Last known check'} at {check.checked_at}</p> :
+      <p role="status">{online ? 'Waiting for the one-minute post-action check.' : 'Offline. No post-action check received.'}</p>}
+  </RouteCheck>
 }
 
 const HELP_REASONS = ['No spare staff', 'Equipment unavailable', 'Route blocked']
@@ -411,7 +410,7 @@ export function Floor({ staff = false }: { staff?: boolean }) {
                 tone={t.status === 'declined' ? 'red' : t.status === 'done' ? 'green' : undefined} />
               <TaskControls status={t.status} action={t.action} busy={busy === t.id}
                 onAdvance={() => act(t.id, t.status === 'sent' ? 'ack' : 'done')} onDecline={() => act(t.id, 'decline')} />
-              {t.status === 'done' && frame && <CompletedRoute frame={frame} space={space} done={t.done} />}
+              {t.status === 'done' && <CompletedRoute check={t.route_check} online={online} />}
               {t.status === 'declined' && <div className="check amber">Task declined{t.acted_by ? ` by ${t.acted_by}` : ''}.</div>}
             </TaskCard>
           ))}

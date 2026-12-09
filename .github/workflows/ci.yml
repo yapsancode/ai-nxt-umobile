@@ -60,6 +60,13 @@ jobs:
         env:
           CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
         run: cargo test --locked --release --target wasm32-unknown-unknown -p sim --lib opening_tills_in_the_supermarket
+      - name: Test the completed-task cards against the web engine build
+        working-directory: web
+        run: |
+          wasm-bindgen ../target/wasm32-unknown-unknown/release/flowline_wasm.wasm --target web --out-dir src/engine/pkg
+          npm ci
+          npm run typecheck
+          npm test
 
   # Keep the existing required check name. A skipped or failed dependency must not pass it.
   validate:

@@ -176,6 +176,7 @@ mod tests {
                 kind: "check".into(),
                 passage_los: None,
                 entrance_los: None,
+                task_check: None,
             }),
         };
         for _ in 0..2 {

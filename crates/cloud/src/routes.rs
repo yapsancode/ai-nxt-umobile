@@ -403,6 +403,7 @@ async fn dispatch(State(s): State<Shared>, Extension(ctx): Extension<Ctx>, Json(
         created: inner.sim.clock(),
         ack: None,
         done: None,
+        route_check: None,
         sent_by: ctx.name.clone(),
         ack_by: None,
         acted_by: None,
@@ -467,7 +468,7 @@ fn transition(s: &Shared, who: Option<String>, id: u32, next: TaskStatus) -> Api
     inner.log(kind, text);
     if next == Done {
         // The floor changes now; the sim logs the passage and entrance checks itself.
-        inner.sim.apply_action(task.action);
+        inner.sim.apply_task(task.id, task.action);
         inner.drain();
     }
     Ok(Json(task))
@@ -904,6 +905,33 @@ mod tests {
         assert!(state.lock().tasks.is_empty());
         run.abort();
         bot.abort();
+    }
+
+    #[tokio::test]
+    async fn completed_tasks_keep_their_own_recorded_route_checks() {
+        let (app, state) = app();
+        for action in ["fold_line", "reroute"] {
+            let (_, t) = call(&app, post_json("/api/dispatch", json!({ "action": action }))).await;
+            let id = t["id"].as_u64().unwrap();
+            let (_, done) = call(&app, post_json(&format!("/api/tasks/{id}/done"), json!({}))).await;
+            assert!(done.get("route_check").is_none());
+            state.lock().advance(200);
+        }
+        // Lose the passage camera across the first check; the entrance is still observed.
+        state.lock().sim.trigger(sim::ScenarioEvent::CameraDrop);
+        state.lock().advance(220);
+        let (_, tasks) = call(&app, Request::get("/api/tasks").body(Body::empty()).unwrap()).await;
+        let first = &tasks[0]["route_check"];
+        assert_eq!(first["task_ids"], json!([tasks[0]["id"]]));
+        assert!(first["passage"].is_null() && first["entrance"]["los"].is_string());
+        assert!(tasks[1].get("route_check").is_none());
+        state.lock().advance(2000);
+        let frame = serde_json::to_value(state.lock().frame()).unwrap();
+        assert_eq!(frame["tasks"][0]["route_check"], *first);
+        let second = &frame["tasks"][1]["route_check"];
+        assert_eq!(second["task_ids"], json!([tasks[1]["id"]]));
+        assert!(second["passage"]["density"].is_number() && second["entrance"]["density"].is_number());
+        assert_ne!(first["checked_at"], second["checked_at"]);
     }
 
     #[tokio::test]

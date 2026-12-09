@@ -21,8 +21,8 @@ pub mod score;
 pub mod whatif;
 
 pub use engine::{
-    Controls, DT, Heat, HistoryEvent, LaneInfo, Link, Preset, QueueInfo, ScenarioEvent, Sim, Snapshot, TrendPoint,
-    clock_of,
+    Controls, DT, Heat, HistoryEvent, LaneInfo, Link, Preset, QueueInfo, ScenarioEvent, Sim, Snapshot, TaskRouteCheck,
+    TrendPoint, clock_of,
 };
 pub use eval::{EvalPolicy, Evaluation, Policy, evaluate};
 pub use layout::Barrier;

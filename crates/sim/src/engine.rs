@@ -121,6 +121,25 @@ pub struct HistoryEvent {
     pub text: String,
     pub passage_los: Option<Los>,
     pub entrance_los: Option<Los>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_check: Option<TaskRouteCheck>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TaskRouteCheck {
+    pub task_ids: Vec<u32>,
+    pub checked_at: String,
+    pub passage: Option<Grade>,
+    pub entrance: Option<Grade>,
+}
+
+#[derive(Clone)]
+struct ScheduledCheck {
+    at: f64,
+    action: String,
+    passage_before: Los,
+    entrance_before: Los,
+    task_ids: Vec<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -231,6 +250,7 @@ struct Till {
     /// Staffed and serving.
     open: bool,
     opens_at: Option<f64>,
+    opening_tasks: Vec<u32>,
     staff: Option<u32>,
     busy: Option<u32>,
     /// The customer who just paid and is still at the till point: the next one is not called until
@@ -300,7 +320,7 @@ pub struct Sim {
     heat_rows: usize,
     last_heat: f64,
     history: Vec<HistoryEvent>,
-    checks: Vec<(f64, String, Los, Los)>,
+    checks: Vec<ScheduledCheck>,
 }
 
 fn dist(a: Pt, b: Pt) -> f64 {
@@ -377,6 +397,7 @@ impl Sim {
                     wanted: on,
                     open: on,
                     opens_at: None,
+                    opening_tasks: Vec::new(),
                     staff: None,
                     busy: None,
                     clearing: None,
@@ -548,7 +569,7 @@ impl Sim {
             };
             self.log("dispatch", what.to_string());
             if self.controls.single_line || self.controls.barrier == Barrier::Folded || self.controls.reroute {
-                self.schedule_checks(what);
+                self.schedule_checks(what, Vec::new());
             }
         }
         self.schedule_arrivals();
@@ -688,6 +709,24 @@ impl Sim {
 
     pub fn take_history(&mut self) -> Vec<HistoryEvent> {
         std::mem::take(&mut self.history)
+    }
+
+    /// Tie a completed staff task to the first check for the action it actually starts.
+    pub fn apply_task(&mut self, id: u32, action: WhatIfId) {
+        let first_new_check = self.checks.len();
+        self.apply_action(action);
+        if let Some(check) = self.checks.get_mut(first_new_check) {
+            check.task_ids.push(id);
+        } else if action == WhatIfId::OpenLane2
+            && let Some(till) = self.tills.get_mut(self.controls.tills as usize - 1)
+            && !till.open
+        {
+            // Opening is asynchronous. Its check is scheduled when the cashier is ready.
+            till.opening_tasks.push(id);
+        } else {
+            // Monitoring, or an arrangement that was already in place.
+            self.schedule_checks(action.task_title(), vec![id]);
+        }
     }
 
     pub fn alert_level(&self) -> AlertLevel {
@@ -960,36 +999,76 @@ impl Sim {
             text,
             passage_los: Some(p),
             entrance_los: Some(e),
+            task_check: None,
         });
     }
 
-    fn schedule_checks(&mut self, what: &str) {
+    fn schedule_checks(&mut self, what: &str, mut task_ids: Vec<u32>) {
         let (p, e) = (self.passage_grade().los, self.entrance_grade().los);
         for dt in [60.0, 180.0] {
-            self.checks.push((self.t + dt, what.to_string(), p, e));
+            self.checks.push(ScheduledCheck {
+                at: self.t + dt,
+                action: what.to_string(),
+                passage_before: p,
+                entrance_before: e,
+                // The task keeps the one-minute result. The three-minute follow-up stays in history.
+                task_ids: std::mem::take(&mut task_ids),
+            });
         }
     }
 
     fn run_checks(&mut self) {
-        let due: Vec<_> = self.checks.iter().filter(|c| c.0 <= self.t).cloned().collect();
-        self.checks.retain(|c| c.0 > self.t);
-        for (_, what, p0, e0) in due {
-            let p = self.passage_grade();
-            let e = self.entrance_grade();
-            let mut text = format!(
-                "Check after \"{what}\": passage LOS {} ({:.2} p/m², was {}) · entrance LOS {} (was {})",
-                p.los.letter(),
-                p.density,
-                p0.letter(),
-                e.los.letter(),
-                e0.letter()
+        let due: Vec<_> = self.checks.extract_if(.., |check| check.at <= self.t).collect();
+        for check in due {
+            let (what, p0, e0) = (check.action, check.passage_before, check.entrance_before);
+            let records = self.records();
+            let usable = |id: &str| {
+                records
+                    .iter()
+                    .any(|r| r.zone == id && r.status == RecordStatus::Ok && r.last_obs_age_s <= 30.0)
+            };
+            let passage = usable(&self.layout.passage_zone_id).then(|| self.passage_grade());
+            let entrance = usable(&self.layout.entry_zone_id).then(|| self.entrance_grade());
+            let p = passage.as_ref().map(|grade| grade.los);
+            let e = entrance.as_ref().map(|grade| grade.los);
+            let passage_text = passage.as_ref().map_or_else(
+                || "passage reading unavailable".into(),
+                |grade| {
+                    format!(
+                        "passage LOS {} ({:.2} p/m², was {})",
+                        grade.los.letter(),
+                        grade.density,
+                        p0.letter()
+                    )
+                },
             );
-            if e.los > e0 && e.los >= Los::C {
-                text.push_str(". Blockage has shifted toward the entrance");
-            } else if p.los < Los::D && e.los < Los::D {
-                text.push_str(". Passage and entrance clear");
+            let entrance_text = e.map_or_else(
+                || "entrance reading unavailable".into(),
+                |los| format!("entrance LOS {} (was {})", los.letter(), e0.letter()),
+            );
+            let mut text = format!("Check after \"{what}\": {passage_text} · {entrance_text}");
+            if let (Some(p), Some(e)) = (p, e) {
+                if e > e0 && e >= Los::C {
+                    text.push_str(". Blockage has shifted toward the entrance");
+                } else if p < Los::D && e < Los::D {
+                    text.push_str(". Passage and entrance clear");
+                }
             }
-            self.log("check", text);
+            let clock = self.clock();
+            self.history.push(HistoryEvent {
+                task_check: (!check.task_ids.is_empty()).then(|| TaskRouteCheck {
+                    task_ids: check.task_ids,
+                    checked_at: clock.clone(),
+                    passage,
+                    entrance,
+                }),
+                t: self.t,
+                clock,
+                kind: "check".into(),
+                text,
+                passage_los: p,
+                entrance_los: e,
+            });
         }
     }
 
@@ -1226,6 +1305,7 @@ impl Sim {
         } else if !on && (self.tills[i].open || self.tills[i].opens_at.is_some() || self.tills[i].staff.is_some()) {
             self.tills[i].open = false;
             self.tills[i].opens_at = None;
+            self.tills[i].opening_tasks.clear();
             if i > 0 && !self.controls.single_line {
                 // the line merges into the shortest line that stays open
                 let line = self.tills[i].line;
@@ -1279,7 +1359,8 @@ impl Sim {
                             format!("{cap} {} open; {moved} people moved from the back of the line", i + 1)
                         };
                         self.log("dispatch", text);
-                        self.schedule_checks(&format!("Open {} {}", self.layout.till_word, i + 1));
+                        let task_ids = std::mem::take(&mut self.tills[i].opening_tasks);
+                        self.schedule_checks(&format!("Open {} {}", self.layout.till_word, i + 1), task_ids);
                     }
                 } else if let Some(sid) = self.tills[i].staff {
                     let post = self.layout.staff_posts[i];

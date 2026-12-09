@@ -69,6 +69,13 @@ export interface Forecast {
   passage_los_in_3min: Los
 }
 
+export interface TaskRouteCheck {
+  task_ids: number[]
+  checked_at: string
+  passage: Grade | null
+  entrance: Grade | null
+}
+
 export interface Task {
   id: number
   action: WhatIfId
@@ -79,6 +86,8 @@ export interface Task {
   created: string
   ack: string | null
   done: string | null
+  /** First scheduled post-action check. Absent until the floor has recorded it. */
+  route_check?: TaskRouteCheck
   /** Session name of whoever sent it (absent when the server is open, i.e. no room code). */
   sent_by?: string
   /** Who pressed Got it. */
@@ -209,6 +218,7 @@ export interface HistoryEvent {
   text: string
   passage_los?: Los | null
   entrance_los?: Los | null
+  task_check?: TaskRouteCheck
 }
 
 export interface EvalPolicy {

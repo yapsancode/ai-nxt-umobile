@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
+    "test": "node --test",
     "preview": "vite preview",
     "build:engine": "wasm-pack build ../crates/wasm --release --target web --out-dir ../../web/src/engine/pkg --out-name flowline_wasm"
   },
