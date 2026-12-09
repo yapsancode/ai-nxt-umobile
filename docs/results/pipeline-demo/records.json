@@ -1,0 +1,68 @@
+[
+ {
+  "window": "12:00:00.0-12:00:10.0",
+  "zone": "queue",
+  "waiting_est": 2,
+  "arrivals_per_min": 0,
+  "passing_per_min": 6,
+  "passage_overlap_s": 1,
+  "frame_ts": "12:00:09.6",
+  "confidence": 0.65,
+  "status": "ok"
+ },
+ {
+  "window": "12:00:00.0-12:00:10.0",
+  "zone": "passage",
+  "waiting_est": 0,
+  "arrivals_per_min": 18,
+  "passing_per_min": 18,
+  "passage_overlap_s": 1,
+  "frame_ts": "12:00:09.6",
+  "confidence": 0.65,
+  "status": "ok"
+ },
+ {
+  "window": "12:00:00.0-12:00:10.0",
+  "zone": "entry",
+  "waiting_est": 2,
+  "arrivals_per_min": 12,
+  "passing_per_min": 12,
+  "passage_overlap_s": 1,
+  "frame_ts": "12:00:09.6",
+  "confidence": 0.65,
+  "status": "ok"
+ },
+ {
+  "window": "12:00:10.0-12:00:20.0",
+  "zone": "queue",
+  "waiting_est": 2,
+  "arrivals_per_min": 0,
+  "passing_per_min": 0,
+  "passage_overlap_s": 1,
+  "frame_ts": "12:00:12.5",
+  "confidence": 0.64,
+  "status": "ok"
+ },
+ {
+  "window": "12:00:10.0-12:00:20.0",
+  "zone": "passage",
+  "waiting_est": 3,
+  "arrivals_per_min": 0,
+  "passing_per_min": 20,
+  "passage_overlap_s": 1,
+  "frame_ts": "12:00:12.5",
+  "confidence": 0.64,
+  "status": "ok"
+ },
+ {
+  "window": "12:00:10.0-12:00:20.0",
+  "zone": "entry",
+  "waiting_est": 1,
+  "arrivals_per_min": 0,
+  "passing_per_min": 20,
+  "passage_overlap_s": 1,
+  "frame_ts": "12:00:12.5",
+  "confidence": 0.64,
+  "status": "ok"
+ }
+]

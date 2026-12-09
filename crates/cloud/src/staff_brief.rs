@@ -1,7 +1,7 @@
 //! The fast model writes the checkout briefing. The server owns the action, quantities and time horizon.
-use crate::ai::{ModelTier, chat};
+use crate::ai::{self, Opts};
 use crate::floor_alerts::{FloorNotice, NoticeKind};
-use crate::settings::{AiConfig, Engine};
+use crate::settings::AiConfig;
 use proto::{Forecast, WhatIfId};
 use serde::Deserialize;
 use serde_json::json;
@@ -12,6 +12,8 @@ pub struct StaffForecast {
     pub waiting: u32,
     pub forecast: Forecast,
     pub action: WhatIfId,
+    /// The venue's word for a staffed lane ("checkout", "gate", "counter", "kiosk", "till").
+    pub noun: &'static str,
 }
 
 pub fn people_waiting(count: u32) -> String {
@@ -75,6 +77,30 @@ struct Draft {
 }
 
 impl StaffForecast {
+    /// The same facts, worded for this venue's noun for a staffed lane.
+    pub fn with_noun(mut self, noun: &'static str) -> Self {
+        self.noun = noun;
+        self
+    }
+
+    /// The words a model clause may use: the fixed list, plus this venue's noun (singular and plural).
+    fn queue_words(&self) -> String {
+        if self.noun == "checkout" {
+            QUEUE_WORDS.to_string()
+        } else {
+            format!("{QUEUE_WORDS} {} {}s", self.noun, self.noun)
+        }
+    }
+
+    /// What serves the line, as the built-in sentence names it ("tills" for checkouts).
+    fn servers(&self) -> String {
+        if self.noun == "checkout" {
+            "tills".to_string()
+        } else {
+            format!("{}s", self.noun)
+        }
+    }
+
     fn trend_words(&self) -> &'static str {
         match (self.forecast.queue_in_3min.round() as u32).cmp(&self.waiting) {
             std::cmp::Ordering::Less => "ease shrink fall drop shorten decrease",
@@ -84,7 +110,8 @@ impl StaffForecast {
     }
 
     pub async fn draft(&self, client: &reqwest::Client, cfg: &AiConfig) -> Option<String> {
-        if cfg.engine == Engine::Off || cfg.api_key.is_none() {
+        // Off, or no key: the built-in text.
+        if ai::unavailable(cfg).is_some() {
             return None;
         }
         let context = json!({
@@ -95,28 +122,33 @@ impl StaffForecast {
             "capacity_per_min": self.forecast.capacity_per_min,
             "spill_in_s": self.forecast.spill_in_s,
         });
+        let prompt = PROMPT.replacen("checkout update", &format!("{} update", self.noun), 1);
         let instructions = format!(
-            "{PROMPT}\nAllowed words for either clause: {QUEUE_WORDS}. Additional current words: {CURRENT_WORDS}. Additional outlook words: {OUTLOOK_WORDS} {}.",
+            "{prompt}\nAllowed words for either clause: {}. Additional current words: {CURRENT_WORDS}. Additional outlook words: {OUTLOOK_WORDS} {}.",
+            self.queue_words(),
             self.trend_words()
         );
-        let messages = json!([
-            {"role":"system","content":instructions},
-            {"role":"user","content":context.to_string()}
-        ]);
-        let completion = chat(client, cfg, ModelTier::Fast, messages, 180, true);
-        // Bound the entire draft, including the client's JSON-compatibility retry.
-        let reply = tokio::time::timeout(Duration::from_secs(4), completion)
-            .await
-            .ok()?
-            .ok()?;
+        // Bound the entire draft, including the client's JSON-compatibility retry. The caller
+        // (telegram) also caps it and skips the slow CLI engine.
+        let deadline = Duration::from_secs(4);
+        let reply = ai::complete(
+            client,
+            cfg,
+            &instructions,
+            &context.to_string(),
+            Opts::fast(180, true, Some(deadline)),
+        )
+        .await
+        .ok()?;
         let draft = serde_json::from_str(&reply).ok()?;
         self.render(draft)
     }
 
     fn render(&self, draft: Draft) -> Option<String> {
         let projected = self.forecast.queue_in_3min.round() as u32;
-        let current = clause(&draft.current, "{waiting}", CURRENT_WORDS, "")?;
-        let outlook = clause(&draft.outlook, "{projected}", OUTLOOK_WORDS, self.trend_words())?;
+        let queue = self.queue_words();
+        let current = clause(&draft.current, "{waiting}", &queue, CURRENT_WORDS, "")?;
+        let outlook = clause(&draft.outlook, "{projected}", &queue, OUTLOOK_WORDS, self.trend_words())?;
         // Each model-written clause has one quantity with a fixed meaning. The vocabulary excludes
         // new instructions, invented counts, negation and unverified claims about other zones.
         let current = current.replace("{waiting}", &self.waiting.to_string());
@@ -137,8 +169,10 @@ impl StaffForecast {
                 }
             }
             Detail::Throughput => text.push_str(&format!(
-                " Each minute, about {:.1} people join the line and the tills can serve about {:.1}.",
-                self.forecast.arrivals_per_min, self.forecast.capacity_per_min
+                " Each minute, about {:.1} people join the line and the {} can serve about {:.1}.",
+                self.forecast.arrivals_per_min,
+                self.servers(),
+                self.forecast.capacity_per_min
             )),
             Detail::None => {}
         }
@@ -146,7 +180,63 @@ impl StaffForecast {
     }
 }
 
-fn clause<'a>(raw: &'a str, slot: &str, verbs: &str, trend: &str) -> Option<&'a str> {
+/// Number words a model could use to slip a figure past a digit check.
+const NUMBER_WORDS: &[&str] = &[
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+    "twenty",
+    "thirty",
+    "forty",
+    "fifty",
+    "sixty",
+    "seventy",
+    "eighty",
+    "ninety",
+    "hundred",
+    "thousand",
+    "half",
+    "double",
+    "twice",
+    "dozen",
+    "couple",
+];
+
+/// Does a model-written sentence carry a quantity? Any numeric character in any script (full-width
+/// digits, Arabic-Indic digits, roman numeral and fraction signs...) or a spelled-out number.
+/// Every number in a notice comes from the server's `details`, never from the model.
+fn has_number(sentence: &str) -> bool {
+    sentence.chars().any(char::is_numeric)
+        || sentence
+            .split(|c: char| !c.is_alphabetic())
+            .map(str::to_lowercase)
+            .any(|w| {
+                NUMBER_WORDS.contains(&w.as_str())
+                    || w.strip_suffix('s').is_some_and(|plural| NUMBER_WORDS.contains(&plural))
+                    || w.strip_suffix("th").is_some_and(|stem| {
+                        matches!(stem, "four" | "fif" | "six" | "seven" | "ten" | "twen" | "hundred")
+                    })
+            })
+}
+
+fn clause<'a>(raw: &'a str, slot: &str, queue: &str, verbs: &str, trend: &str) -> Option<&'a str> {
     let text = raw.trim().trim_end_matches('.');
     if text.len() > 100 || text.matches(slot).count() != 1 || text.split_whitespace().count() < 3 {
         return None;
@@ -154,7 +244,7 @@ fn clause<'a>(raw: &'a str, slot: &str, verbs: &str, trend: &str) -> Option<&'a 
     text.split(' ')
         .all(|word| {
             word == slot
-                || [QUEUE_WORDS, verbs, trend]
+                || [queue, verbs, trend]
                     .iter()
                     .flat_map(|list| list.split_ascii_whitespace())
                     .any(|allowed| word.eq_ignore_ascii_case(allowed))
@@ -166,7 +256,7 @@ fn clause<'a>(raw: &'a str, slot: &str, verbs: &str, trend: &str) -> Option<&'a 
 /// Only the server supplies locations, measurements, forecasts and approved instructions.
 impl FloorNotice {
     pub async fn draft(&self, client: &reqwest::Client, cfg: &AiConfig) -> Option<String> {
-        if cfg.engine == Engine::Off || cfg.api_key.is_none() {
+        if ai::unavailable(cfg).is_some() {
             return None;
         }
         let guide = match self.kind {
@@ -185,20 +275,18 @@ impl FloorNotice {
              Return JSON with one string field named message."
         );
         let facts = json!({"event": self.kind, "area": self.area, "details": self.details});
-        let messages = json!([
-            {"role":"system","content":prompt},
-            {"role":"user","content":facts.to_string()}
-        ]);
-        let completion = chat(client, cfg, ModelTier::Fast, messages, 160, true);
-        let reply = tokio::time::timeout(Duration::from_secs(4), completion)
-            .await
-            .ok()?
-            .ok()?;
-        #[derive(Deserialize)]
-        struct Reply {
-            message: String,
-        }
-        self.render_draft(&serde_json::from_str::<Reply>(&reply).ok()?.message)
+        let deadline = Duration::from_secs(4);
+        let reply = ai::complete(
+            client,
+            cfg,
+            &prompt,
+            &facts.to_string(),
+            Opts::fast(160, true, Some(deadline)),
+        )
+        .await
+        .ok()?;
+        let message = crate::ai::extract_json(&reply)?;
+        self.render_draft(message.get("message")?.as_str()?)
     }
 
     fn render_draft(&self, raw: &str) -> Option<String> {
@@ -210,7 +298,12 @@ impl FloorNotice {
             (sentence, "{details}") => (sentence, false),
             _ => return None,
         };
-        if lines.next().is_some() || sentence.len() > 110 || sentence.matches("{area}").count() != 1 {
+        // Every number in a notice comes from `details`: a digit in the model's sentence is refused.
+        if lines.next().is_some()
+            || sentence.len() > 110
+            || sentence.matches("{area}").count() != 1
+            || has_number(sentence)
+        {
             return None;
         }
         let phrase = sentence
@@ -288,7 +381,33 @@ mod tests {
                 passage_los_in_3min: Los::E,
             },
             action: WhatIfId::OpenLane2,
+            noun: "checkout",
         }
+    }
+
+    #[test]
+    fn a_gate_venue_gets_gate_wording_in_the_staff_brief() {
+        let gate = facts().with_noun("gate");
+        let text = gate
+            .render(Draft {
+                current: "There are {waiting} people at the gate.".into(),
+                outlook: "the queue could reach {projected}".into(),
+                detail: Detail::Throughput,
+            })
+            .expect("a sentence about the gate is allowed");
+        assert!(text.contains("the gates can serve"), "{text}");
+        assert!(
+            !text.to_lowercase().contains("checkout") && !text.contains("tills"),
+            "{text}"
+        );
+        // the checkout venues still refuse a word that is not on their list
+        let draft = || Draft {
+            current: "There are {waiting} people at the gate.".into(),
+            outlook: "the queue could reach {projected}".into(),
+            detail: Detail::None,
+        };
+        assert!(facts().render(draft()).is_none());
+        assert!(gate.queue_words().contains("gate gates"));
     }
 
     fn draft(outlook: &str) -> Draft {
@@ -297,24 +416,6 @@ mod tests {
             outlook: outlook.into(),
             detail: Detail::Walkway,
         }
-    }
-
-    #[tokio::test]
-    #[ignore = "calls the live TokenHub API with the host's API key"]
-    async fn live_tokenhub_staff_brief() {
-        use crate::settings::{SettingsStore, read_dotenv};
-        let dotenv = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.env");
-        let key = std::env::var("TOKENHUB_API_KEY")
-            .ok()
-            .filter(|k| !k.trim().is_empty())
-            .or_else(|| read_dotenv(&dotenv, "TOKENHUB_API_KEY"))
-            .expect("Set TOKENHUB_API_KEY on the host");
-        let cfg = SettingsStore::load(None, Some(key)).ai_config();
-        let text = facts()
-            .draft(&reqwest::Client::new(), &cfg)
-            .await
-            .expect("TokenHub did not return a usable staff brief within the dispatch deadline");
-        println!("SCENARIO · {}\n{text}", cfg.fast_model);
     }
 
     #[test]
@@ -351,9 +452,43 @@ mod tests {
         assert!(f.render(easing).unwrap().contains("could shrink to 2 in 3 minutes"));
     }
 
+    #[test]
+    fn the_model_sentence_may_not_carry_any_number() {
+        for ok in [
+            "Please keep an eye on {area}.",
+            "People can get through {area} again.",
+            "Can someone check {area}?",
+            "Someone should check on the line at the front, one moment please."
+                .replace("one moment", "a moment")
+                .as_str(),
+        ] {
+            assert!(!has_number(ok), "{ok}");
+        }
+        for bad in [
+            "Please check {area} in 5 minutes",
+            "Please check {area} in \u{ff15} minutes", // full-width digit
+            "Please check {area} in \u{0665} minutes", // Arabic-Indic digit
+            "Please check {area} in \u{2465} minutes", // circled digit
+            "Please check {area} in \u{00bd} an hour", // vulgar fraction
+            "Please check {area} in \u{2166} minutes", // roman numeral
+            "Please check {area} in five minutes",
+            "Please check {area}, twenty people are there",
+            "Please check {area} in Thirty seconds",
+            "A hundred people are at {area}",
+            "Please check {area}: thousands wait",
+            "Half the line has left {area}",
+            "Please check {area} twice",
+            "There is double the crowd at {area}",
+            "Please check {area} for the fifth time",
+            "Please check {area} one more time",
+        ] {
+            assert!(has_number(bad), "{bad}");
+        }
+    }
+
     #[tokio::test]
     async fn slow_model_has_a_total_deadline_and_disabled_ai_skips_the_call() {
-        use crate::settings::SettingsStore;
+        use crate::settings::{Engine, SettingsStore};
         use axum::{Router, routing::post};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut cfg = SettingsStore::load(None, None).ai_config();

@@ -1,32 +1,33 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api/client'
-import type { PlanRequest, PlanResult, PlanSummary, Situation, WhatIfId } from '../api/types'
+import type { Frame, LineMode, PlanEventKind, PlanRequest, PlanResult, PlanSummary, ScenarioControls, WhatIfId } from '../api/types'
+import { ControlPanel } from '../components/ControlPanel'
 import { Icon } from '../components/Icon'
 import { planErrorText } from '../components/Owner'
-import { SimStage } from '../components/SimStage'
-import { LEVEL_WORD, SHORT_LABEL, mmss, owner, useApp, type Tone } from '../util'
-
-type Event = 'none' | 'bus_group' | 'staff_break' | 'lunch_rush'
-
-const EVENTS: { v: Event; t: string }[] = [
-  { v: 'none', t: 'Nothing' },
-  { v: 'bus_group', t: 'Tour group arrives' },
-  { v: 'staff_break', t: 'Cashier takes a break' },
-  { v: 'lunch_rush', t: 'Lunch rush builds' },
-]
-const CHANGES: WhatIfId[] = ['do_nothing', 'open_lane_2', 'fold_line', 'reroute']
-const SUPERMARKET_CHANGES: WhatIfId[] = [...CHANGES, 'single_line']
-const WHENS: { v: number; t: string }[] = [
-  { v: 0, t: 'Right away' },
-  { v: 60, t: 'In 1 min' },
-  { v: 120, t: 'In 2 min' },
-  { v: 300, t: 'In 5 min' },
-]
-
-export function crowdWords(p: number): string {
-  if (p === 0) return 'As busy as now'
-  return p > 0 ? `${p}% busier` : `${-p}% quieter`
-}
+import { SimGraphStage } from '../components/SimGraphStage'
+import { AskBox } from '../components/AskBox'
+import { CompareFixes } from '../components/CompareFixes'
+import { VideoStart } from '../components/VideoStart'
+import { ASK_EVENT, takeAskLoad, type AskLoad } from '../components/askInputs'
+import type { AskProposal } from '../api/types'
+import { SendTo, type Assignee } from '../components/team/SendTo'
+import { markersFromEdits } from '../components/chart/markers'
+import {
+  NO_EDITS,
+  editCheckout,
+  editsActive,
+  fromPlanStart,
+  planCheckouts,
+  sendActions,
+  type SendAction,
+  startFromLive,
+  type PanelEdits,
+  type PanelStart,
+} from '../components/panelState'
+import { hasBarriers, moveLabel, moveShort } from '../barriers'
+import { venueText, venueWords } from '../venueWords'
+import { isSelfService } from '../api/types'
+import { ACTION_LABEL, LEVEL_WORD, SHORT_LABEL, mmss, owner, useApp, type Tone } from '../util'
 
 const num = (n: number) => (Math.abs(n - Math.round(n)) < 0.05 ? String(Math.round(n)) : n.toFixed(1))
 const hm = (c: string | null | undefined) => (c ?? '').slice(0, 5)
@@ -38,65 +39,157 @@ function clearWords(s: PlanSummary, endClock: string, lead: 'clear' | 'plain'): 
   return { text: lead === 'clear' ? `Walkway clear from ${hm(s.walkway_clear_clock)}` : `clear from ${hm(s.walkway_clear_clock)}`, tone: 'green' }
 }
 
-function Seg<T extends string | number>({ value, options, onChange, label }: { value: T; options: { v: T; t: string }[]; onChange: (v: T) => void; label: string }) {
-  return (
-    <div className="seg fill" role="group" aria-label={label}>
-      {options.map((o) => (
-        <button key={String(o.v)} type="button" className={o.v === value ? 'on' : ''} onClick={() => onChange(o.v)}>
-          {o.t}
-        </button>
-      ))}
-    </div>
-  )
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="fr">
-      <span className="fl">{label}</span>
-      {children}
-    </div>
-  )
-}
-
 const ROWS: { label: string; f: (s: PlanSummary) => string }[] = [
   { label: 'Walkway blocked (min)', f: (s) => num(s.blocked_min) },
   { label: 'Average wait (m:ss)', f: (s) => mmss(s.avg_wait_s) },
   { label: 'Longest line (people)', f: (s) => String(s.peak_queue) },
   { label: 'Gave up (people)', f: (s) => String(s.gave_up) },
   { label: 'Extra staff (min)', f: (s) => num(s.extra_staff_min) },
+  {
+    // resource use: share of their open time the staffed checkouts spent serving
+    label: 'Checkouts busy',
+    f: (s) => {
+      const b = (s.checkout_busy ?? []).filter((c) => !c.label.startsWith('Self'))
+      return b.length === 0 ? '—' : b.map((c) => `${Math.round(c.busy_pct)}%`).join(' / ')
+    },
+  },
 ]
+
+/** `40 s` / `4 min`, as the server words a walkway time. */
+const blockedWords = (m: number) => (m < 0.05 ? '0 s' : m < 1 ? `${Math.round(m * 60)} s` : `${Math.round(m)} min`)
+
+/** The AI's plan as short words for the banner: "Open Counter 2, folded line, about 6 people per line". */
+const planWords = (p: AskProposal) =>
+  p.changes.map((c) => (c.control === 'lanes' ? c.label : c.control === 'line' ? c.to : `${c.to} per line`)).join(', ')
+
+/** A plan from the Ask box that is applied to the After side (the question, who worded it, the plan). */
+interface Applied {
+  question: string
+  source: string | null
+  plan: AskProposal
+}
 
 export function Simulate() {
   const { frame, space, online } = useApp()
+  const vw = venueWords(space)
   const [from, setFrom] = useState<'live' | 'fresh'>('live')
-  const [event, setEvent] = useState<Event>('none')
-  const [crowd, setCrowd] = useState(0)
-  const [svc, setSvc] = useState(10)
-  const [lanes, setLanes] = useState<number>(1)
-  const [change, setChange] = useState<WhatIfId>('do_nothing')
-  const [when, setWhen] = useState(0)
+  /** The fresh start came from the measured clip ("Simulate from this clip"). */
+  const [viaVideo, setViaVideo] = useState(false)
+  const [edits, setEdits] = useState<PanelEdits>(NO_EDITS)
   const [mins, setMins] = useState(15)
   const [nonce, setNonce] = useState(0)
+  // the live floor as it was when this copy was taken (the starting point must not tick along with the clock)
+  const [snap, setSnap] = useState<{ c: ScenarioControls | null; frame: Frame } | null>(null)
 
   const [res, setRes] = useState<PlanResult | null>(null)
+  const [resFrom, setResFrom] = useState<'live' | 'fresh'>('live')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [sent, setSent] = useState(false)
   const [sending, setSending] = useState(false)
   const [sendErr, setSendErr] = useState<string | null>(null)
+  const [assignee, setAssignee] = useState<Assignee>(null)
+
+  // "Open in Simulate" from the Ask box: use the inputs the answer was based on
+  const [askLoad, setAskLoad] = useState<AskLoad | null>(null)
+  // "Yes, apply it": the AI's control plan, waiting for the starting point to be known, then applied to the After side
+  const [pendingPlan, setPendingPlan] = useState<AskLoad | null>(null)
+  const [applied, setApplied] = useState<Applied | null>(null)
+  const [showResult, setShowResult] = useState(false)
+  const [appliedCount, setAppliedCount] = useState(0)
+  useEffect(() => {
+    const apply = (l: AskLoad | null) => {
+      if (!l) return
+      if (l.proposal) {
+        // run on the very copy of the live floor the answer was made from, so the numbers match it
+        recopy.current = false
+        immediate.current = true
+        setFrom('live')
+        setViaVideo(false)
+        setAskLoad(null)
+        setPendingPlan(l)
+        return
+      }
+      setAskLoad(l)
+      if (l.peak_per_min !== null) setEdits((e) => ({ ...e, customers: Math.max(0, Math.min(30, Math.round(l.peak_per_min!))) }))
+    }
+    apply(takeAskLoad())
+    const f = (ev: Event) => apply((ev as CustomEvent<AskLoad>).detail)
+    window.addEventListener(ASK_EVENT, f)
+    return () => window.removeEventListener(ASK_EVENT, f)
+  }, [])
 
   const reqId = useRef(0)
   const immediate = useRef(true)
+  /** Last request sent; the Compare fixes table re-runs each option from these same conditions. */
+  const lastReq = useRef<PlanRequest | null>(null)
   // take a fresh copy of the live floor when the view opens and on 'Copy live again';
   // every other adjustment re-runs from that same frozen moment
   const recopy = useRef(true)
   const liveLanes = useRef<number>(1)
   liveLanes.current = frame?.lanes_open ?? 1
   const hasFrame = frame !== null
-  const maxTills = Math.max(1, frame?.lanes.filter((l) => l.kind === 'staffed').length ?? 2)
-  const isMarket = frame?.site_id === 'mall-supermarket'
-  const changes = isMarket ? SUPERMARKET_CHANGES : CHANGES
+
+  const takeSnap = (f: Frame) => {
+    api
+      .scenario()
+      .then((c) => setSnap({ c, frame: f }))
+      .catch(() => setSnap({ c: null, frame: f }))
+  }
+  const firstFrame = useRef<Frame | null>(null)
+  firstFrame.current = frame
+  useEffect(() => {
+    if (hasFrame && !snap && firstFrame.current) takeSnap(firstFrame.current)
+  }, [hasFrame, snap])
+
+  // where the panel starts from: the server's answer when it sends one, else the live floor / site as we know it
+  const start: PanelStart | null = useMemo(() => {
+    if (res?.start && resFrom === from) return fromPlanStart(res.start)
+    if (!snap) return null
+    const live = startFromLive(snap.c, snap.frame, vw)
+    if (from === 'live') return live
+    const firstStaffed = live.checkouts.findIndex((c) => !isSelfService(c.kind))
+    return { ...live, clock: '12:00', line: 'normal', checkouts: live.checkouts.map((c, i) => (isSelfService(c.kind) ? c : { ...c, open: i === firstStaffed })) }
+  }, [res, resFrom, from, snap])
+  const startRef = useRef<PanelStart | null>(null)
+  startRef.current = start
+
+  // "Check first" from the quiet-time advice on Live (#/simulate?close=<id>): Before keeps that
+  // checkout open, After closes it right away, on the same customers.
+  const closeAsked = useRef<string | null>(new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('close'))
+  useEffect(() => {
+    const id = closeAsked.current
+    if (!id || !start || from !== 'live') return
+    closeAsked.current = null
+    setEdits((e) => editCheckout(e, start, id, { open: false, at_s: 0 }))
+    window.history.replaceState(null, '', '#/simulate')
+  }, [start, from])
+
+  useEffect(() => {
+    const l = pendingPlan
+    if (!l?.proposal || !start || from !== 'live') return
+    const checkouts: PanelEdits['checkouts'] = {}
+    let line: LineMode | null = null
+    let lineLimit: number | null = null
+    for (const c of l.proposal.changes) {
+      if (c.control === 'lanes' && c.lane) checkouts[c.lane] = { open: c.value === 'open', at_s: 0 }
+      else if (c.control === 'line') line = c.value as LineMode
+      else if (c.control === 'line_limit') lineLimit = Number(c.value)
+    }
+    setPendingPlan(null)
+    immediate.current = true
+    setEdits({ ...NO_EDITS, checkouts, line, lineAt: 0, lineLimit })
+    setNonce((n) => n + 1)
+    setApplied({ question: l.question, source: l.source ?? null, plan: l.proposal })
+    setShowResult(false)
+    setAppliedCount((n) => n + 1)
+  }, [pendingPlan, start, from])
+  // the result line appears after about 20 s of watching the two runs
+  useEffect(() => {
+    if (!applied) return
+    const t = window.setTimeout(() => setShowResult(true), 20000)
+    return () => window.clearTimeout(t)
+  }, [applied])
 
   // re-run about 400 ms after any change; answers that arrive late are ignored
   useEffect(() => {
@@ -105,64 +198,136 @@ export function Simulate() {
     const delay = immediate.current ? 0 : 400
     immediate.current = false
     setBusy(true)
-    const sit: Situation = event !== 'none' ? event : from === 'live' ? 'as_now' : 'normal'
-    const req: PlanRequest = {
-      from,
-      situation: sit,
-      crowd_pct: crowd,
-      lanes: from === 'live' ? liveLanes.current : lanes,
-      minutes: mins,
-      action: change,
-      action_at_s: when,
-      ...(svc !== 10 ? { service_s: svc } : {}),
-    }
     const t = window.setTimeout(() => {
+      const st = startRef.current
+      const stock = st ? sendActions({ ...edits, checkouts: Object.fromEntries(Object.entries(edits.checkouts).map(([k, v]) => [k, { ...v, at_s: 0 }])) }, st).actions.find((a): a is Exclude<SendAction, 'close_checkout'> => a !== 'close_checkout') : undefined
+      const req: PlanRequest = {
+        from,
+        situation: from === 'live' ? 'as_now' : 'normal',
+        crowd_pct: 0,
+        lanes: from === 'live' ? liveLanes.current : 1,
+        minutes: mins,
+        // an older server only knows one stock change; panel mode ignores these
+        action: stock ?? 'do_nothing',
+        action_at_s: 0,
+        ...(edits.customers !== null ? { customers_per_min: edits.customers } : {}),
+        ...(edits.passers !== null ? { passers_per_min: edits.passers } : {}),
+        ...(edits.events.length > 0 ? { events: edits.events } : {}),
+        checkouts: st ? planCheckouts(edits, st) : [],
+        line: edits.line ?? st?.line ?? 'normal',
+        line_at_s: edits.lineAt,
+        ...(edits.behaviourPreset ? { behaviour_preset: edits.behaviourPreset } : {}),
+        space_use: true,
+        seed: 42,
+      }
       if (from === 'live' && recopy.current) {
         req.recopy = true
         recopy.current = false
       }
+      lastReq.current = req
       api
         .plan(req)
         .then((r) => {
           if (id !== reqId.current) return
           setRes(r)
+          setResFrom(from)
           setErr(null)
         })
         .catch((e) => id === reqId.current && setErr(planErrorText(e)))
         .finally(() => id === reqId.current && setBusy(false))
     }, delay)
     return () => window.clearTimeout(t)
-  }, [hasFrame, from, event, crowd, svc, lanes, change, when, mins, nonce])
+  }, [hasFrame, from, edits, mins, nonce])
 
   useEffect(() => {
     setSent(false)
     setSendErr(null)
-  }, [change, when, from, nonce])
+  }, [edits, from, nonce])
 
+  const restart = (f: 'live' | 'fresh') => {
+    immediate.current = true
+    setViaVideo(false)
+    setEdits(NO_EDITS)
+    setFrom(f)
+    if (f === 'live' && frame) {
+      recopy.current = true
+      takeSnap(frame)
+      setNonce((n) => n + 1)
+    }
+  }
   const copyAgain = () => {
     immediate.current = true
+    setViaVideo(false)
     recopy.current = true
+    setEdits(NO_EDITS)
     setFrom('live')
+    if (frame) takeSnap(frame)
     setNonce((n) => n + 1)
   }
 
-  const send = () => {
+  const set = (f: (e: PanelEdits) => PanelEdits) => setEdits((e) => f(e))
+  const toggleEvent = (k: PlanEventKind) =>
+    set((e) => ({ ...e, events: e.events.some((x) => x.kind === k) ? e.events.filter((x) => x.kind !== k) : [...e.events, { kind: k, at_s: 120 }] }))
+  const setLine = (m: LineMode) => set((e) => ({ ...e, line: start && m === start.line ? null : m }))
+
+  /** Try one of the "other changes" in the panel. */
+  const tryStock = (a: WhatIfId) => {
+    if (!start) return
+    if (a === 'open_lane_2') {
+      const next = start.checkouts.find((c) => !isSelfService(c.kind) && !c.open && edits.checkouts[c.id]?.open === undefined)
+      if (next) set((e) => editCheckout(e, start, next.id, { open: true, at_s: 0 }))
+    } else if (a === 'fold_line') setLine('folded')
+    else if (a === 'reroute') setLine('into_aisle')
+    else if (a === 'single_line') setLine('shared')
+    set((e) => ({ ...e, lineAt: 0 }))
+  }
+
+  const sendPlan = start ? sendActions(edits, start) : { actions: [], later: false, unsendable: false }
+  const send = async () => {
     setSending(true)
     setSendErr(null)
-    api
-      .dispatch(change)
-      .then(() => setSent(true))
-      .catch((e: Error) => setSendErr(e.message))
-      .finally(() => setSending(false))
+    try {
+      for (const a of sendPlan.actions) await api.dispatch(a, assignee)
+      setSent(true)
+    } catch (e) {
+      setSendErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSending(false)
+    }
   }
+
+  // line option preview: hover/focus, or ~4 s after a pick
+  const [previews, setPreviews] = useState<Partial<Record<string, [number, number][]>> | null>(null)
+  const [hoverMode, setHoverMode] = useState<LineMode | null>(null)
+  const [pickedMode, setPickedMode] = useState<LineMode | null>(null)
+  const pickTimer = useRef<number | undefined>(undefined)
+  const siteKey = frame?.site_id ?? space?.id ?? ''
+  useEffect(() => {
+    let dead = false
+    setPreviews(null)
+    api.linePreview().then((p) => !dead && setPreviews(p ?? null)).catch(() => undefined)
+    return () => {
+      dead = true
+    }
+  }, [siteKey])
+  useEffect(() => () => window.clearTimeout(pickTimer.current), [])
+  const clickPreview = (m: LineMode) => {
+    setPickedMode(m)
+    window.clearTimeout(pickTimer.current)
+    pickTimer.current = window.setTimeout(() => setPickedMode(null), 4000)
+  }
+  const shownMode = hoverMode ?? pickedMode
+  const previewKey = shownMode === 'folded' ? 'folded' : shownMode === 'into_aisle' ? 'into_aisle' : shownMode === 'normal' ? 'normal' : null
+  const previewPath = previewKey ? (previews?.[previewKey] ?? null) : null
 
   if (!frame) return <div className="card empty">{online ? 'Waiting for the first update' : 'Server offline. Retrying'}</div>
 
   const s0 = res?.baseline.samples[0]
-  const start = s0
+  const openNow = start?.checkouts.filter((c) => c.open).length ?? 0
+  const startText = s0
     ? from === 'live'
-      ? `Copied from live at ${s0.clock} · ${s0.queue} in line · walkway ${LEVEL_WORD[s0.walkway_level].toLowerCase()}`
-      : `Empty shop at ${s0.clock} · ${s0.lanes_open} ${s0.lanes_open === 1 ? 'till' : 'tills'}`
+      ? `Copied from live at ${s0.clock.slice(0, 5)} · ${s0.queue} in line · walkway ${LEVEL_WORD[s0.walkway_level].toLowerCase()}`
+      : `${viaVideo ? 'From the clip' : 'Empty shop'} at ${s0.clock.slice(0, 5)} · ${openNow} ${openNow === 1 ? vw.lane : vw.lanes} open${viaVideo && edits.customers !== null ? ` · ${edits.customers} customers a minute` : ''}`
     : from === 'live'
       ? 'Copying the live floor…'
       : 'Setting up an empty shop…'
@@ -170,179 +335,202 @@ export function Simulate() {
   const end = res?.baseline.samples[res.baseline.samples.length - 1]?.clock ?? ''
   const mine = res ? clearWords(res.suggested.summary, end, 'clear') : null
   const nothing = res ? clearWords(res.baseline.summary, end, 'plain') : null
-  const doNothing = change === 'do_nothing'
-  const canSend = from === 'live' && when === 0 && !doNothing
+  const changed = editsActive(edits)
+  const doNothing = !changed
+  const closeId = start ? Object.keys(edits.checkouts).find((id) => edits.checkouts[id].open === false) : undefined
+  const closeName = start?.checkouts.find((c) => c.id === closeId)?.label ?? `a ${vw.lane}`
+  const canSend = from === 'live' && !sendPlan.later && sendPlan.actions.length > 0
+
+  const above = (
+    <>
+      <AskBox />
+      {applied && (
+        <div className="askload ask-applied" role="status">
+          <span>
+            <b>Applied from Ask AI:</b> {planWords(applied.plan)} · both sides run on the same customers
+            {showResult && res && editsActive(edits) && (
+              <>
+                {' · '}
+                <b>
+                  {res.suggested.summary.blocked_min < 0.05
+                    ? `Walkway stays clear instead of blocked ${blockedWords(res.baseline.summary.blocked_min)}`
+                    : `Walkway blocked ${blockedWords(res.suggested.summary.blocked_min)} instead of ${blockedWords(res.baseline.summary.blocked_min)}`}
+                </b>
+                {` · average wait ${mmss(res.suggested.summary.avg_wait_s)} instead of ${mmss(res.baseline.summary.avg_wait_s)}`}
+              </>
+            )}
+          </span>
+          <button type="button" className="linkbtn small" onClick={() => setApplied(null)}>
+            Hide
+          </button>
+        </div>
+      )}
+      {askLoad && (
+        <div className="askload" role="status">
+          <span>
+            Loaded from your question: “{askLoad.question}”
+            {askLoad.peak_per_min !== null ? ` · busiest time about ${Math.round(askLoad.peak_per_min)} customers a minute` : ''}
+            {askLoad.days_used !== null ? ` · based on ${askLoad.days_used} past ${askLoad.weekday ? `${askLoad.weekday}s` : 'days'}${askLoad.synthetic ? ' (synthetic)' : ''}` : ''}
+          </span>
+          <button type="button" className="linkbtn small" onClick={() => setAskLoad(null)}>
+            Hide
+          </button>
+        </div>
+      )}
+    </>
+  )
 
   return (
     <div className="ctl">
       {space && res ? (
-        <SimStage res={res} space={space} />
+        <SimGraphStage res={res} space={space} markers={markersFromEdits(edits, start, res.suggested, hasBarriers(space))} previewPath={previewPath} noDoNothing={doNothing} above={above} sideBySide={appliedCount} />
       ) : (
-        <section className="stage">
-          <div className="empty">{err ?? 'Running the simulation…'}</div>
-        </section>
+        <div className="simleft">
+          {above}
+          <section className="stage">
+            <div className="empty">{err ?? 'Running the simulation…'}</div>
+          </section>
+        </div>
       )}
 
       <aside className="rpanel simpanel">
-        <section className="sec">
-          <h4>1 · Starting point</h4>
-          <div className="startline">{start}</div>
-          <div className="fr tight">
-            <span className="fl">Start from</span>
-            <Seg
-              value={from}
-              label="Start from"
-              options={[
-                { v: 'live', t: 'Live now' },
-                { v: 'fresh', t: 'Empty shop' },
-              ]}
-              onChange={(v) => {
-                immediate.current = true
-                setFrom(v)
+        <div className="simscroll">
+          {start ? (
+            <ControlPanel
+              mode="plan"
+              start={start}
+              edits={edits}
+              onCustomers={(n) => set((e) => ({ ...e, customers: n === start.customers ? null : n }))}
+              onPassers={(n) => set((e) => ({ ...e, passers: n === start.passers ? null : n }))}
+              behaviourPreset={edits.behaviourPreset}
+              onBehaviourPreset={(v) => set((e) => ({ ...e, behaviourPreset: v }))}
+              onCheckout={(id, patch) => set((e) => editCheckout(e, start, id, patch))}
+              onCheckoutAt={(id, at_s) => set((e) => editCheckout(e, start, id, { at_s }))}
+              onLine={(m) => {
+                setLine(m)
+                if (m !== 'normal') clickPreview(m)
               }}
+              onPreview={setHoverMode}
+              onLineAt={(v) => set((e) => ({ ...e, lineAt: v }))}
+              onEvent={toggleEvent}
+              onEventAt={(k, v) => set((e) => ({ ...e, events: e.events.map((x) => (x.kind === k ? { ...x, at_s: v } : x)) }))}
+              minutes={mins}
+              onMinutes={setMins}
+              header={
+                <section className="cp-sec">
+                  <h4>Starting point</h4>
+                  <div className="startline">{startText}</div>
+                  <div className="fr tight">
+                    <div className="seg fill" role="group" aria-label="Start from">
+                      <button type="button" className={from === 'live' ? 'on' : ''} onClick={() => from !== 'live' && restart('live')}>
+                        Live copy
+                      </button>
+                      <button type="button" className={from === 'fresh' ? 'on' : ''} onClick={() => from !== 'fresh' && restart('fresh')}>
+                        Empty shop
+                      </button>
+                    </div>
+                    <button type="button" className="btn small" onClick={copyAgain} title="Takes a fresh copy of the live floor and clears your changes.">
+                      ↻ Start again from now
+                    </button>
+                  </div>
+                  <div className="muted small">Takes a fresh copy of the live floor and clears your changes.</div>
+                  <VideoStart
+                    siteId={frame?.site_id ?? space?.id ?? ''}
+                    serviceS={start.checkouts.find((c) => !isSelfService(c.kind))?.service_s ?? 10}
+                    onUse={(n, svc) => {
+                      // one checkout open, as in the clip; customers and time per customer from the clip when measured
+                      restart('fresh')
+                      let next: PanelEdits = { ...NO_EDITS, customers: n }
+                      if (svc !== null) for (const c of start.checkouts) if (!isSelfService(c.kind)) next = editCheckout(next, start, c.id, { service_s: svc })
+                      setEdits(next)
+                      setViaVideo(true)
+                    }}
+                  />
+                </section>
+              }
             />
-            <button type="button" className="btn small" onClick={copyAgain}>
-              Copy live again
-            </button>
-          </div>
-        </section>
+          ) : (
+            <div className="muted small cp-sec">Copying the live floor…</div>
+          )}
 
-        <section className="sec">
-          <h4>2 · Adjust <span className="h4-sub">what happens next</span></h4>
-          <div className="slider">
-            <div className="slider-head">
-              <label htmlFor="crowd">Crowd</label>
-              <output>{crowdWords(crowd)}</output>
-            </div>
-            <input
-              id="crowd"
-              type="range"
-              min={-50}
-              max={100}
-              step={5}
-              value={crowd}
-              style={{ ['--pct' as string]: `${((crowd + 50) / 150) * 100}%` }}
-              onChange={(e) => setCrowd(Number(e.target.value))}
-              aria-valuetext={crowdWords(crowd)}
-            />
-          </div>
-          <div className="chipgrid" role="group" aria-label="Something happens">
-            {EVENTS.map((e) => (
-              <button key={e.v} type="button" className={`chipbtn ${event === e.v ? 'on' : ''}`} onClick={() => setEvent(e.v)}>
-                {e.t}
-              </button>
-            ))}
-          </div>
-          <div className="fr tight spaced">
-            <span className="fl">Seconds per customer</span>
-            <div className="step">
-              <button type="button" aria-label="Fewer seconds" disabled={svc <= 5} onClick={() => setSvc(svc - 5)}>−</button>
-              <output>{svc} s</output>
-              <button type="button" aria-label="More seconds" disabled={svc >= 40} onClick={() => setSvc(svc + 5)}>+</button>
-            </div>
-            {from === 'fresh' && (
+          <section className={`sec result ${busy ? 'busy' : ''}`} aria-live="polite">
+            <h4>
+              Result {busy && <i className="spin" role="status" aria-label="Running" />}
+            </h4>
+            {err && <div className={err.startsWith('Planner is starting') ? 'notice' : 'err'}>{err}</div>}
+            {!res && !err && <div className="muted small">Running the simulation…</div>}
+            {res && mine && nothing && (
               <>
-                <span className="fl">Tills at start</span>
-                <Seg
-                  value={lanes}
-                  label="Tills at start"
-                  options={Array.from({ length: maxTills }, (_, i) => ({ v: i + 1, t: String(i + 1) }))}
-                  onChange={(v) => setLanes(v as number)}
-                />
+                {doNothing ? (
+                  <div className="headline">
+                    <span className={`zchip ${nothing.tone}`}><i />{nothing.tone === 'green' ? 'Clear' : 'Blocked'}</span>
+                    <b>Doing nothing: {nothing.text}</b>
+                  </div>
+                ) : (
+                  <>
+                    <div className="headline">
+                      <span className={`zchip ${mine.tone}`}><i />{mine.tone === 'green' ? 'Clears' : 'Blocked'}</span>
+                      <b>{mine.text}</b>
+                    </div>
+                    <div className="muted small">Doing nothing: {nothing.text}</div>
+                  </>
+                )}
+                <table className="rtbl">
+                  <thead>
+                    <tr>
+                      <th />
+                      {!doNothing && <th title="Do nothing">Before</th>}
+                      <th title={doNothing ? undefined : 'With your change'}>{doNothing ? 'Doing nothing' : 'After'}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ROWS.map((r) => (
+                      <tr key={r.label}>
+                        <td>{venueText(r.label, vw)}</td>
+                        {!doNothing && <td className="n">{r.f(res.baseline.summary)}</td>}
+                        <td className="y">{r.f(res.suggested.summary)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {res.others.length > 0 && (
+                  <div className="others">
+                    <div className="fl block">Other changes to try</div>
+                    {res.others.filter((o) => o.action !== 'single_line' || hasBarriers(space)).map((o) => {
+                      const c = clearWords(o.summary, end, 'plain')
+                      return (
+                        <button key={o.action} type="button" className="orow" onClick={() => tryStock(o.action)} title={`Try: ${moveLabel(o.action, hasBarriers(space), venueText(ACTION_LABEL[o.action] ?? '', vw) || undefined, owner(o.label, vw))}`}>
+                          <span>{moveShort(o.action, hasBarriers(space), venueText(SHORT_LABEL[o.action] ?? '', vw) || undefined, owner(o.label, vw))}</span>
+                          <span className="muted">{c.text} · blocked {num(o.summary.blocked_min)} min</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+                <div className="verdict-s muted">{owner(res.verdict, vw)}</div>
+                <CompareFixes base={res ? lastReq.current : null} checkouts={start?.checkouts ?? []} />
               </>
             )}
-          </div>
-        </section>
+          </section>
+        </div>
 
-        <section className="sec">
-          <h4>3 · Your change</h4>
-          <Seg value={change} label="Your change" options={changes.map((c) => ({ v: c, t: SHORT_LABEL[c] }))} onChange={setChange} />
-          <Field label="Make the change">
-            <Seg value={when} label="Make the change" options={WHENS} onChange={setWhen} />
-          </Field>
-          <Field label="Show the next">
-            <Seg
-              value={mins}
-              label="Show the next"
-              options={[10, 15, 20].map((m) => ({ v: m, t: `${m} min` }))}
-              onChange={setMins}
-            />
-          </Field>
-        </section>
-
-        <section className={`sec result ${busy ? 'busy' : ''}`} aria-live="polite">
-          <h4>
-            Result {busy && <i className="spin" role="status" aria-label="Running" />}
-          </h4>
-          {err && <div className={err.startsWith('Planner is starting') ? 'notice' : 'err'}>{err}</div>}
-          {!res && !err && <div className="muted small">Running the simulation…</div>}
-          {res && mine && nothing && (
-            <>
-              {doNothing ? (
-                <div className="headline">
-                  <span className={`zchip ${nothing.tone}`}><i />{nothing.tone === 'green' ? 'Clear' : 'Blocked'}</span>
-                  <b>Doing nothing: {nothing.text}</b>
-                </div>
-              ) : (
-                <>
-                  <div className="headline">
-                    <span className={`zchip ${mine.tone}`}><i />{mine.tone === 'green' ? 'Clears' : 'Blocked'}</span>
-                    <b>{mine.text}</b>
-                  </div>
-                  <div className="muted small">Doing nothing: {nothing.text}</div>
-                </>
-              )}
-              <table className="rtbl">
-                <thead>
-                  <tr>
-                    <th />
-                    <th>{doNothing ? 'Doing nothing' : 'Your change'}</th>
-                    {!doNothing && <th>Do nothing</th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {ROWS.map((r) => (
-                    <tr key={r.label}>
-                      <td>{r.label}</td>
-                      <td className="y">{r.f(res.suggested.summary)}</td>
-                      {!doNothing && <td className="n">{r.f(res.baseline.summary)}</td>}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {res.others.length > 0 && (
-                <div className="others">
-                  <div className="fl block">Other changes</div>
-                  {res.others.map((o) => {
-                    const c = clearWords(o.summary, end, 'plain')
-                    return (
-                      <button key={o.action} type="button" className="orow" onClick={() => setChange(o.action)} title={`Switch your change to: ${owner(o.label)}`}>
-                        <span>{SHORT_LABEL[o.action] ?? owner(o.label)}</span>
-                        <span className="muted">{c.text} · blocked {num(o.summary.blocked_min)} min</span>
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-              <div className="verdict-s muted">{owner(res.verdict)}</div>
-            </>
-          )}
-        </section>
-
-        {from === 'live' && !doNothing && (
-        <footer className="simfoot">
-          {canSend ? (
-            <>
-              <button type="button" className="btn primary" disabled={sending || sent} onClick={send}>
-                <Icon name={sent ? 'check' : 'send'} size={14} />
-                {sent ? 'Sent to floor team' : sending ? 'Sending…' : 'Send to floor team'}
-              </button>
-              {sendErr && <span className="err-s">{sendErr}</span>}
-            </>
-          ) : (
-            <span className="muted small">Choose "Right away" to send this to the floor team.</span>
-          )}
-        </footer>
+        {from === 'live' && changed && (
+          <footer className="simfoot">
+            {canSend ? (
+              <>
+                <SendTo value={assignee} onChange={setAssignee} />
+                <button type="button" className="btn primary" disabled={sending || sent} onClick={send}>
+                  <Icon name={sent ? 'check' : 'send'} size={14} />
+                  {sent ? 'Sent to the team' : sending ? 'Sending…' : sendPlan.actions.length > 1 ? `Send ${sendPlan.actions.length} tasks to the team` : sendPlan.actions[0] === 'close_checkout' ? `Send to team: close ${closeName}` : 'Send to the team'}
+                </button>
+                {sendErr && <span className="err-s">{sendErr}</span>}
+              </>
+            ) : (
+              <span className="muted small">
+                {sendPlan.later ? 'Choose "now" for each change to send it to the team.' : `Changing how fast a ${vw.lane} serves is not a task for the team.`}
+              </span>
+            )}
+          </footer>
         )}
       </aside>
     </div>

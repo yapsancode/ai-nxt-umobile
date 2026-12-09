@@ -2,7 +2,7 @@
 
 These mockups use **Art direction v2** from `design/DESIGN-BRIEF.md`: professional operations software, a calm architectural digital twin, Hermes Ultramarine palette, and no anime/cel-shaded treatment.
 
-## `01-operator-dashboard.png`
+## `01-operator-dashboard.png` (superseded: moved to `design/archive/`; use `-v2` below)
 
 Prompt: Create a high-fidelity 16:9 dark-mode Flowline operator dashboard for a mall operations control room. Use a central clean isometric architectural digital twin of a mall concourse in soft matte light warm-grey clay on a dark ground, with a pop-up counter beside the entrance, thin precise lines, soft shadows, ambient occlusion, small neutral glowing people dots, and crisp translucent floor overlays labeled `Entry`, `Queue: Checkout A`, and `Passage`. Show the queue overlapping the passage with a thin red border, fine hatch, and `Overlap 0:20`. Include the exact top-bar text `Flowline`, `Mid Valley Concourse L1`, `12:06:14`, `5G slice Â· 20 ms`, and `Data fresh`; left navigation `Live`, `Simulate`, `History`, `Evaluation`, `Settings`; `3D / Plan` toggle; alert title `Queue is blocking the passage`; rows `Zone Checkout A`, `Window 12:05â€“12:06`, `Waiting ~7`, `Overlap 20 s`, `Frame 12:05:58`, `Confidence 0.87`; button `Simulate responses`; metric tiles `Arrivals 12/min`, `Waiting 7`, `Passing 9/min`; queue-length chart with axes, units, dashed forecast; bottom timeline `12:00â€“12:15`. Use Hermes Ultramarine colors: `#141412`, `#1B1B19`, `#2F2F2C`, `#F3F3EE`, `#A6A69E`, `#0000F2`, `#7FA2FF`, `#FF6B5E`, `#7ED79B`. Inter-like UI type and IBM Plex Mono for small data labels/timestamps. Calm, precise, trustworthy; Palantir/Linear/Stripe-dashboard polish. No anime, cel shading, ink outlines, film grain, scanlines, neon cyberpunk, glossy 3D, or watermark.
 
@@ -32,5 +32,7 @@ High-fidelity 16:9 Flowline Scenario Lab supervisor screen. It uses the organise
 ## `06-space-setup.png`
 
 High-fidelity 16:9 Flowline Space setup screen for the owner-configured event-hall workflow. It shows the `2 Zones` step active, an architectural event-hall floor plan with entrance, exit, registration counters, corridor, stage, and exhibition booths, plus HY4-proposed draggable zones, scale controls, setup tools, event-hall template selection, and confirm/redraw actions in the dark Ultramarine dashboard chrome.
+
+`logo-concepts.png` (logo explorations) is in `design/archive/`.
 
 Generated 3×2 landscape contact sheet of six Flowline product states using Art direction v2: `01 LIVE`, `02 HEATMAP`, `03 SIMULATE`, `04 FLOOR TEAM`, `05 RESOLVED`, and `06 EVALUATION`. It keeps the organisers’ shop-scene geometry, dark Ultramarine dashboard chrome, matte-grey digital twin, and compact IBM Plex Mono state labels. The sheet covers the queue-overlap alert, LOS heatmap, HY4-assisted response simulation, staff dispatch loop, resolved lane-opening state, and evaluation metrics.

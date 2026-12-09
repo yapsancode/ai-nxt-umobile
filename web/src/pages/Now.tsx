@@ -6,20 +6,34 @@ import { FloorPlan, viewFromFrame } from '../components/FloorPlan'
 import { Floor3D } from '../components/Floor3D'
 import { FloorLegend } from '../components/FloorLegend'
 import { standingInWalkway } from '../components/Owner'
-import { AlertCard, DataKept, ForecastLine, Measures, RecordsTable, Trend } from '../components/Widgets'
+import { AlertCard, DataKept, ForecastLine, Measures, RecordsTable } from '../components/Widgets'
+import { hasBarriers, moveLabel, moveShort } from '../barriers'
+import { AskBox } from '../components/AskBox'
+import { LiveGraph } from '../components/livegraph/LiveGraph'
+import { SendTo, type Assignee } from '../components/team/SendTo'
+import { teamView } from '../components/team/teamView'
+import { useTeam } from '../components/team/useTeam'
+import { LiveTrend } from '../components/chart/LiveTrend'
 import { useTheme } from '../theme'
-import { ACTION_LABEL, LEVEL_TONE, LEVEL_WORD, clockSecs, levelOf, minutes, mmss, owner, taskLine, useApp } from '../util'
+import { WAGE_NOTE, decideBy, staffCostText } from '../money'
+import { routeCheckLine } from '../components/team/TaskCard'
+import { ACTION_LABEL, LEVEL_TONE, aiLabel, LEVEL_WORD, clockSecs, levelOf, minutes, mmss, owner, taskLine, useApp, useVenue } from '../util'
+import { staffedVenueWords, venueText, venueWords } from '../venueWords'
+import { isSelfService } from '../api/types'
 
-function adviceSource(rec: Recommendation) {
-  if (rec.source === 'fallback') return 'Built-in advice'
-  if (rec.source === 'codebuddy') return 'CodeBuddy'
-  return rec.model ?? (rec.source === 'hy4' ? 'HY4' : 'AI advice')
-}
-const TELEGRAM_STATUS = {
-  pending: 'Sending to Telegram…',
-  sent: 'Sent to Telegram',
-  unconfirmed: 'Telegram delivery unconfirmed',
-  skipped: 'Task closed before Telegram send',
+
+/** Seconds since the AI request went out: the model usually answers in a few seconds. */
+function Waiting() {
+  const [s, setS] = useState(0)
+  useEffect(() => {
+    const t = window.setInterval(() => setS((x) => x + 1), 1000)
+    return () => window.clearInterval(t)
+  }, [])
+  return (
+    <div className="muted">
+      <span className="spin" /> Asking the AI… {s} s <span className="small">(usually a few seconds)</span>
+    </div>
+  )
 }
 
 function pickOption(w: WhatIf | null): { best: WhatIfOption | null; dn: WhatIfOption | null; others: WhatIfOption[] } {
@@ -30,7 +44,7 @@ function pickOption(w: WhatIf | null): { best: WhatIfOption | null; dn: WhatIfOp
   return { best, dn, others: acts.filter((o) => o !== best) }
 }
 
-function effect(o: WhatIfOption, dn: WhatIfOption | null): string {
+function effect(o: WhatIfOption, dn: WhatIfOption | null, horizonS: number): string {
   const parts: string[] = []
   const bm = o.blocked_s / 60
   if (o.blocked_s === 0) parts.push('Walkway stays clear')
@@ -38,7 +52,9 @@ function effect(o: WhatIfOption, dn: WhatIfOption | null): string {
   else parts.push(`Walkway blocked ~${minutes(bm)}`)
   if (dn && Math.abs(dn.avg_wait_s - o.avg_wait_s) >= 5) parts.push(`wait ${mmss(dn.avg_wait_s)} → ${mmss(o.avg_wait_s)}`)
   else parts.push(`wait ${mmss(o.avg_wait_s)}`)
-  parts.push(o.staff_delta > 0 ? `+${o.staff_delta} staff` : 'no extra staff')
+  // staff-minutes over the what-if horizon (the same window every option is judged on), costed at the assumed wage
+  const staffMin = Math.max(0, o.staff_delta) * (horizonS / 60)
+  parts.push(o.staff_delta > 0 ? `+${o.staff_delta} staff · ${Math.round(staffMin)} staff-min · ${staffCostText(staffMin)}` : 'no extra staff · RM 0.00')
   return parts.join(' · ')
 }
 
@@ -107,6 +123,7 @@ function useToday(online: boolean, frame: Frame | null) {
 }
 
 function TaskRow({ t, nowS, onResend, busy }: { t: Task; nowS: number | null; onResend: (t: Task) => void; busy: boolean }) {
+  const vw = useVenue()
   const created = secs(t.created)
   const silent = t.status === 'sent' && nowS !== null && created !== null ? nowS - created : 0
   const noReply = silent > 60
@@ -115,7 +132,7 @@ function TaskRow({ t, nowS, onResend, busy }: { t: Task; nowS: number | null; on
   return (
     <li className={`trow ${noReply ? 'amber' : tone}`}>
       <div className="trow-top">
-        <b>{owner(t.title)}</b>
+        <b>{owner(t.title, vw)}</b>
         <span className={`zchip ${noReply ? 'amber' : tone}`}>
           <i />
           {noReply ? `No reply ${mmss(silent)}` : label}
@@ -123,8 +140,8 @@ function TaskRow({ t, nowS, onResend, busy }: { t: Task; nowS: number | null; on
       </div>
       <div className="trow-sub mono">
         {taskLine(t)}
-        {t.telegram && ` · ${TELEGRAM_STATUS[t.telegram]}`}
       </div>
+      {t.status === 'done' && t.route_check && <div className="trow-sub mono">{routeCheckLine(t.route_check)}</div>}
       {noReply && (
         <button type="button" className="btn small" disabled={busy} onClick={() => onResend(t)}>
           Resend
@@ -149,6 +166,8 @@ export function Now() {
   const [details, setDetails] = useState(false)
   const [heat, setHeat] = useState(false)
   const today = useToday(online, frame)
+  const [assignee, setAssignee] = useState<Assignee>(null)
+  const { members } = useTeam()
 
   useEffect(() => {
     if (!needsAction || !online) return
@@ -183,15 +202,16 @@ export function Now() {
   const dispatch = useCallback((id: Parameters<typeof api.dispatch>[0]) => {
     setBusy(id)
     api
-      .dispatch(id)
+      .dispatch(id, assignee)
       .then(() => setWErr(null))
       .catch((e: Error) => setWErr(e.message))
       .finally(() => setBusy(null))
-  }, [])
+  }, [assignee])
 
-  const askAdvice = () => {
+  const askHy4 = () => {
     setPop(true)
-    if (rec || recBusy) return
+    // Keep a real AI answer; ask again if the last one was the built-in fallback.
+    if (recBusy || (rec && rec.source !== 'fallback')) return
     setRecBusy(true)
     setRecErr(null)
     api
@@ -212,19 +232,29 @@ export function Now() {
   const a = frame.alert
   const lineLevel: Level = level === 'alert' || level === 'critical' ? 'blocked' : level === 'review' ? 'crowded' : level === 'watch' || q.length >= 4 ? 'busy' : 'clear'
   const f = frame.forecast
-  const tills = frame.lanes_open >= 2 ? 'Tills 1–2' : 'Till 1'
+  const open = frame.lanes_open
+  const vw = venueWords(space)
+  const checkouts = open >= 2 ? `${vw.Lanes} 1–${open}` : `${vw.Lane} 1`
   const blocking = level === 'alert' || level === 'critical' || level === 'review'
 
   let strip: string
   if (level === 'ok') strip = 'All clear · line fits its area'
   else if (blocking) strip = `${level === 'review' ? 'Review · people standing in walkway' : 'Line blocking walkway'} · ${standing} in walkway${a.overlap_s > 0 ? ` · ${Math.round(a.overlap_s)} s` : ''}`
-  else strip = f.spill_in_s !== null && f.spill_in_s >= 5 ? `Getting busy · line reaches walkway in ~${mmss(f.spill_in_s)}` : 'Getting busy · arrivals above till capacity'
+  else strip = f.spill_in_s !== null && f.spill_in_s >= 5 ? `Getting busy · line reaches walkway in ~${mmss(f.spill_in_s)}` : `Getting busy · arrivals above ${vw.lane} capacity`
   const stripTone = level === 'ok' ? 'green' : level === 'watch' ? 'amber' : level === 'review' ? 'amber' : 'red'
 
   let fc: string
   if (blocking) fc = 'Line is in the walkway now'
   else if (f.spill_in_s !== null) fc = f.spill_in_s < 5 ? 'Line is reaching the walkway now' : `Line reaches walkway in ~${mmss(f.spill_in_s)}`
-  else fc = 'Steady: till keeps up'
+  else fc = `Steady: ${vw.lanes} keep up`
+
+  // resource use: how busy each open staffed checkout is (an older server sends no busy_pct)
+  const staffedOpen = frame.lanes.filter((l) => !isSelfService(l.kind) && l.serving && l.busy_pct !== undefined)
+  const busyText = staffedOpen.length > 0 ? staffedOpen.map((l) => `${Math.round(l.busy_pct ?? 0)}%`).join(' / ') : null
+  const quiet = !needsAction ? (frame.staffing ?? null) : null
+
+  // decide-by: predicted time the line reaches the walkway minus the move's setup time (assumed)
+  const decide = best ? decideBy({ clockS: secs(frame.clock), spillInS: f.spill_in_s, blockingNow: blocking, action: best.id }) : null
 
   const active = (id: string) => frame.tasks.some((t) => t.action === id && (t.status === 'sent' || t.status === 'acknowledged'))
   const tasks = [...frame.tasks].sort((x, y) => y.id - x.id)
@@ -233,20 +263,28 @@ export function Now() {
 
   return (
     <div className="ctl">
+      <div className="livecol">
+      <AskBox />
       <section className="stage">
-        {space ? <Floor3D space={space} view={viewFromFrame(frame)} density={frame.passage.density} /> : <div className="empty">Loading floor plan</div>}
-        <div className={`strip ${stripTone}`} role="status">
-          <span className={`zchip ${stripTone}`}>
-            <i />
-            {level === 'ok' ? 'Clear' : level === 'watch' ? 'Watch' : level === 'review' ? 'Review' : 'Alert'}
-          </span>
-          <span>{strip}</span>
-          {stale && <span className="muted">· some counts stale</span>}
+        <div className="stage-view">
+          {space ? <Floor3D space={space} view={{ ...viewFromFrame(frame), ...teamView(members, frame.tasks) }} density={frame.passage.density} netScope="live" /> : <div className="empty">Loading floor plan</div>}
+          <span className="feedlabel mono">Simulated camera feed</span>
+          {space?.assumed_dimensions && <span className="assumed mono">Floor size assumed · {space.width_m} × {space.depth_m} m</span>}
         </div>
-        <FloorLegend />
-        <span className="feedlabel mono">Camera feed (simulated for the demo)</span>
-        {space?.assumed_dimensions && <span className="assumed mono">Floor size assumed · {space.width_m} × {space.depth_m} m</span>}
+        <div className="stage-foot">
+          <div className={`strip ${stripTone}`} role="status">
+            <span className={`zchip ${stripTone}`}>
+              <i />
+              {level === 'ok' ? 'Clear' : level === 'watch' ? 'Watch' : level === 'review' ? 'Review' : 'Alert'}
+            </span>
+            <span>{strip}</span>
+            {stale && <span className="muted">· some counts stale</span>}
+          </div>
+          <FloorLegend netScope="live" />
+        </div>
       </section>
+      <LiveGraph />
+      </div>
 
       <aside className="rpanel">
         <section className="sec simcta">
@@ -261,7 +299,7 @@ export function Now() {
         </section>
         <section className="sec">
           <h4>Zones</h4>
-          <ZoneRow icon="till" name={`Line · ${tills}`} chip={lineLevel} extra={<Spark trend={frame.trend} />}>
+          <ZoneRow icon="till" name={`Line · ${checkouts}`} chip={lineLevel} extra={<Spark trend={frame.trend} />}>
             {q.length} waiting · ~{mmss(q.est_wait_s)}
           </ZoneRow>
           <ZoneRow icon="arrows" name="Walkway" chip={pl}>
@@ -276,32 +314,62 @@ export function Now() {
           <h4>Forecast</h4>
           <div className="fc">{fc}</div>
           <div className="muted small">Arrivals {Math.round(f.arrivals_per_min)}/min · capacity {Math.round(f.capacity_per_min)}/min</div>
+          {busyText && (
+            <div className="muted small" title={`Share of the last 5 minutes each open staffed ${staffedVenueWords(space).lane} spent serving`}>
+              {vw.Lanes} busy {busyText}
+            </div>
+          )}
         </section>
 
         <section className="sec rec">
           <h4>Recommended</h4>
-          {!needsAction && <div className="muted noact"><Icon name="check" size={14} /> No action needed</div>}
+          {!needsAction && !quiet && <div className="muted noact"><Icon name="check" size={14} /> No action needed</div>}
+          {quiet && (
+            <>
+              <div className="rec-title">Quiet: close {quiet.label}</div>
+              <div className="muted small">
+                {quiet.label} busy {Math.round(quiet.busy_pct)}% · {Math.round(quiet.customers_per_min)}/min arriving, the rest serve {Math.round(quiet.capacity_after_per_min)}/min. Free the cashier to restock or help on the floor.
+              </div>
+              <div className="rec-btns">
+                <button type="button" className="btn primary" disabled={busy !== null || active('close_checkout')} onClick={() => dispatch('close_checkout')}>
+                  <Icon name="send" size={16} />
+                  {active('close_checkout') ? 'Sent' : busy === 'close_checkout' ? 'Sending…' : 'Send'}
+                </button>
+                <a className="btn" href={`#/simulate?close=${encodeURIComponent(quiet.lane_id)}`} title="Before: keep it open · After: close it, on the same customers">
+                  Check first
+                </a>
+              </div>
+              <SendTo value={assignee} onChange={setAssignee} />
+            </>
+          )}
           {needsAction && !best && !wErr && <div className="muted">Working out the best move…</div>}
           {needsAction && best && (
             <>
-              <div className="rec-title">{ACTION_LABEL[best.id] ?? owner(best.label)}</div>
-              <div className="muted small">{effect(best, dn)}</div>
+              <div className="rec-title">{moveLabel(best.id, hasBarriers(space), venueText(ACTION_LABEL[best.id] ?? '', vw) || undefined, owner(best.label, vw))}</div>
+              <div className="muted small">{effect(best, dn, w?.horizon_s ?? 600)}</div>
+              {decide && (
+                <div className="decide-by" role="status">
+                  <b>{decide.kind === 'now' ? 'Decide now' : `Decide by ${decide.at}`}</b>
+                  <span className="muted small"> · {decide.kind === 'at' ? `takes ~${Math.round(decide.setupS / 60)} min to set up (assumed) · ` : ''}{WAGE_NOTE}</span>
+                </div>
+              )}
               <div className="rec-btns">
                 <button type="button" className="btn primary" disabled={busy !== null || active(best.id)} onClick={() => dispatch(best.id)}>
                   <Icon name="send" size={16} />
                   {active(best.id) ? 'Sent' : busy === best.id ? 'Sending…' : 'Send'}
                 </button>
-                <button type="button" className="btn icon" onClick={askAdvice} title="Ask for AI advice" aria-label="Ask for AI advice" aria-expanded={pop}>
+                <button type="button" className="btn icon" onClick={askHy4} title="Ask AI" aria-label="Ask AI" aria-expanded={pop}>
                   <Icon name="spark" size={16} />
                 </button>
               </div>
-              {others.length > 0 && (
+              <SendTo value={assignee} onChange={setAssignee} />
+              {others.filter((o) => o.id !== 'single_line' || hasBarriers(space)).length > 0 && (
                 <div className="others-row">
                   <span className="mono olbl">Other options</span>
                   <div className="seg">
-                    {others.map((o) => (
-                      <button key={o.id} type="button" disabled={busy !== null || active(o.id)} onClick={() => dispatch(o.id)} title={`Send: ${ACTION_LABEL[o.id] ?? owner(o.label)}`}>
-                        {o.id === 'fold_line' ? 'Fold line' : o.id === 'reroute' ? 'Into aisle' : o.id === 'open_lane_2' ? 'Another till' : o.id === 'single_line' ? 'Shared line' : owner(o.label)} · {minutes(o.blocked_s / 60)}
+                    {others.filter((o) => o.id !== 'single_line' || hasBarriers(space)).map((o) => (
+                      <button key={o.id} type="button" disabled={busy !== null || active(o.id)} onClick={() => dispatch(o.id)} title={`Send: ${moveLabel(o.id, hasBarriers(space), venueText(ACTION_LABEL[o.id] ?? '', vw) || undefined, owner(o.label, vw))}`}>
+                        {o.id === 'fold_line' ? moveShort('fold_line', hasBarriers(space), 'Fold line', '') : o.id === 'reroute' ? 'Into aisle' : o.id === 'open_lane_2' ? `Another ${staffedVenueWords(space).lane}` : o.id === 'single_line' ? 'Shared line' : owner(o.label, vw)} · {minutes(o.blocked_s / 60)}
                       </button>
                     ))}
                   </div>
@@ -313,17 +381,30 @@ export function Now() {
           {pop && (
             <div className="popover" role="dialog" aria-label="AI advice">
               <div className="pop-head">
-                <span className="chip">{rec ? adviceSource(rec) : 'AI advice'}</span>
+                <span className="chip">{rec ? (rec.source === 'fallback' ? 'Built-in advice' : aiLabel(rec.source, rec.model)) : 'AI'}</span>
                 <button type="button" className="x" aria-label="Close" onClick={() => setPop(false)}>
                   <Icon name="close" size={16} />
                 </button>
               </div>
-              {recBusy && <div className="muted">Requesting advice…</div>}
+              {recBusy && <Waiting />}
               {recErr && <div className="err">{recErr}</div>}
-              {rec && (
+              {rec && !recBusy && (
                 <>
-                  <b>{ACTION_LABEL[rec.move] ?? owner(rec.title)}</b>
-                  <p>{owner(rec.reason)}</p>
+                  <b>{moveLabel(rec.move, hasBarriers(space), venueText(ACTION_LABEL[rec.move] ?? '', vw) || undefined, owner(rec.title, vw))}</b>
+                  <p>{owner(rec.reason, vw)}</p>
+                  {rec.source !== 'fallback' && rec.latency_ms > 0 && (
+                    <div className="muted small">
+                      {aiLabel(rec.source, rec.model)} · {(rec.latency_ms / 1000).toFixed(1)} s · confidence {Math.round(rec.confidence * 100)}%
+                    </div>
+                  )}
+                  {rec.source === 'fallback' && rec.error && (
+                    <div className="muted small">
+                      AI unavailable ({rec.error.slice(0, 120)}).{' '}
+                      <button type="button" className="linkbtn" onClick={askHy4}>
+                        Try again
+                      </button>
+                    </div>
+                  )}
                   {rec.move !== 'do_nothing' && (
                     <button type="button" className="btn small" disabled={busy !== null || active(rec.move)} onClick={() => dispatch(rec.move)}>
                       Send this
@@ -338,8 +419,8 @@ export function Now() {
         <section className="sec team">
           <h4>Team</h4>
           <div className="muted small devices">
-            Field devices: Floor team view{' '}
-            <a href="#/floor" target="_blank" rel="noreferrer">
+            Phones: Team page{' '}
+            <a href="#/team" target="_blank" rel="noreferrer">
               Open <Icon name="external" size={12} />
             </a>
           </div>
@@ -388,7 +469,7 @@ function Details({ frame, heat, setHeat }: { frame: Frame; heat: boolean; setHea
       <div className="grades">
         <div className="tile"><div className="tile-label">Walkway grade</div><div className="tile-value">LOS {frame.passage.los}<small>{frame.passage.density.toFixed(2)} p/m²</small></div></div>
         <div className="tile"><div className="tile-label">Entrance grade</div><div className="tile-value">LOS {frame.entrance.los}<small>{frame.entrance.density.toFixed(2)} p/m²</small></div></div>
-        <div className="tile"><div className="tile-label">Link (simulated)</div><div className="tile-value">{frame.link.mode === '5g' ? '5G slice' : 'Crowded Wi-Fi'}<small>{frame.link.latency_ms} ms · {frame.link.dropped_pct.toFixed(1)}% dropped · frame age {frame.link.frame_age_s.toFixed(1)} s</small></div></div>
+        <div className="tile"><div className="tile-label">Link (simulated)</div><div className="tile-value">{frame.link.mode === '5g' ? '5G' : 'Crowded Wi-Fi'}<small>{frame.link.latency_ms} ms · {frame.link.dropped_pct.toFixed(1)}% dropped · frame age {frame.link.frame_age_s.toFixed(1)} s</small></div></div>
       </div>
       <div className="below">
         <AlertCard alert={frame.alert} />
@@ -397,7 +478,7 @@ function Details({ frame, heat, setHeat }: { frame: Frame; heat: boolean; setHea
           <ForecastLine frame={frame} />
         </div>
       </div>
-      <Trend trend={frame.trend} />
+      <LiveTrend trend={frame.trend} />
       <RecordsTable records={frame.records} />
       <div className="card">
         <div className="row-split">

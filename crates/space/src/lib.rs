@@ -1,7 +1,19 @@
 //! Generic floor layout in metres. Origin = inside back-left corner, x → right, y → front.
 //! Serialises to the `Space` shape in `web/src/api/types.ts`.
 
+mod check;
+mod kiosk_field;
+mod lane;
+mod network;
+mod registry;
 mod supermarket;
+mod templates;
+
+pub use lane::{Checkout, Hours, Lane, LaneKind, LaneOpts, owner_word, parse_clock};
+pub use network::{DeviceKind, LinkKind, NetDevice, Network, Uplink};
+
+pub use check::{SpaceCheck, check, is_entry_label, is_exit_label};
+pub use registry::{custom_ids, custom_space, delete_custom, load_custom, save_custom};
 
 use proto::Pt;
 use serde::{Deserialize, Serialize};
@@ -65,25 +77,6 @@ pub struct Zone {
     pub poly: Vec<Pt>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LaneKind {
-    /// A till with a cashier: opened and closed by the floor team.
-    #[default]
-    Staffed,
-    /// A self-checkout station: no cashier, always open, slower per customer.
-    SelfCheckout,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Lane {
-    pub id: String,
-    /// Where the customer stands at the till.
-    pub pos: Pt,
-    #[serde(default)]
-    pub kind: LaneKind,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ServicePoint {
     pub id: String,
@@ -113,6 +106,12 @@ pub struct Space {
     pub zones: Vec<Zone>,
     pub service_points: Vec<ServicePoint>,
     pub cameras: Vec<Camera>,
+    /// Opening hours (optional).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hours: Option<Hours>,
+    /// How the space is connected: sensors, edge box and uplink (optional; old plans have none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<Network>,
 }
 
 pub fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<Pt> {
@@ -141,7 +140,7 @@ pub fn near_wall(w: &Wall, p: Pt, r: f64) -> bool {
     let l2 = (dx * dx + dy * dy).max(1e-12);
     let t = (((p[0] - w.a[0]) * dx + (p[1] - w.a[1]) * dy) / l2).clamp(0.0, 1.0);
     let (cx, cy) = (w.a[0] + t * dx, w.a[1] + t * dy);
-    libm::hypot(p[0] - cx, p[1] - cy) <= r
+    (p[0] - cx).hypot(p[1] - cy) <= r
 }
 
 /// Shoelace area in m².
@@ -199,29 +198,88 @@ impl Space {
         })
     }
 
-    /// Staffed tills (lanes a cashier opens) and self-checkouts across all service points.
+    /// Every checkout in display order: the ones staff open first (checkouts, desks, stalls), then the
+    /// self-service ones (self-checkouts, kiosks), each group in plan order. Unlabelled lanes are
+    /// numbered by kind in the owner's word: "Checkout 1", "Self-checkout 1", "Kiosk 2".
+    pub fn checkouts(&self) -> Vec<Checkout> {
+        let all: Vec<&Lane> = self.service_points.iter().flat_map(|s| s.lanes.iter()).collect();
+        let mut out = vec![];
+        for self_service in [false, true] {
+            let group: Vec<&&Lane> = all
+                .iter()
+                .filter(|l| l.kind.is_self_service() == self_service)
+                .collect();
+            for (i, l) in group.iter().enumerate() {
+                let k = group[..i].iter().filter(|o| o.kind == l.kind).count();
+                out.push(Checkout {
+                    id: l.id.clone(),
+                    label: l
+                        .label
+                        .clone()
+                        .filter(|t| !t.trim().is_empty())
+                        .unwrap_or_else(|| format!("{} {}", owner_word(l.kind), k + 1)),
+                    kind: l.kind,
+                    pos: l.pos,
+                    opts: l.opts.clone(),
+                });
+            }
+        }
+        out
+    }
+
+    /// Lanes staff open (checkouts, desks, stalls) and self-service ones (self-checkouts, kiosks)
+    /// across all service points.
     pub fn till_counts(&self) -> (usize, usize) {
         let all = self.service_points.iter().flat_map(|s| s.lanes.iter());
         let (mut staffed, mut selfs) = (0, 0);
         for l in all {
-            match l.kind {
-                LaneKind::Staffed => staffed += 1,
-                LaneKind::SelfCheckout => selfs += 1,
+            if l.kind.is_self_service() {
+                selfs += 1;
+            } else {
+                staffed += 1;
             }
         }
         (staffed, selfs)
     }
 
-    /// Ids of the built-in sites; the first is the default.
-    pub const SITE_IDS: [&'static str; 2] = ["demo-concourse", "mall-supermarket"];
+    /// Does the plan have queue barriers (posts and tape)? Without them "fold the line" means staff
+    /// guide the line, and a shared snake line is not offered.
+    pub fn has_barriers(&self) -> bool {
+        self.fixtures.iter().any(|f| f.kind == FixtureKind::Barrier)
+    }
 
-    /// A built-in site by id.
+    /// An open-air space: no walls (the plan rectangle is the boundary).
+    pub fn is_open_air(&self) -> bool {
+        self.walls.is_empty()
+    }
+
+    /// Ids of the built-in sites; the first is the default.
+    pub const SITE_IDS: [&'static str; 6] = [
+        "demo-concourse",
+        "mall-supermarket",
+        "restaurant-qsr",
+        "clinic-outpatient",
+        "kiosk-hall",
+        "event-entry",
+    ];
+
+    /// A site by id: a built-in one, or a custom floor plan from the registry.
     pub fn by_id(id: &str) -> Option<Space> {
         match id {
             "demo-concourse" => Some(Space::demo_concourse()),
             "mall-supermarket" => Some(Space::demo_supermarket()),
-            _ => None,
+            "restaurant-qsr" => Some(Space::restaurant_qsr()),
+            "clinic-outpatient" => Some(Space::clinic_outpatient()),
+            "kiosk-hall" => Some(Space::kiosk_hall()),
+            "event-entry" => Some(Space::event_entry()),
+            "kiosk-field" => Some(Space::kiosk_field()),
+            _ => custom_space(id),
         }
+    }
+
+    /// Is this one of the built-in templates (not a custom floor plan)?
+    pub fn is_builtin(id: &str) -> bool {
+        Space::SITE_IDS.contains(&id)
     }
 
     /// The organisers' scene: a shop unit on a mall concourse with a checkout near the entrance.
@@ -345,7 +403,7 @@ impl Space {
                 Fixture {
                     id: s("ca2"),
                     kind: FixtureKind::Counter,
-                    label: s("Lane 2"),
+                    label: s("Checkout 2"),
                     poly: rect(7.6, 7.6, 9.4, 8.4),
                 },
                 Fixture {
@@ -363,7 +421,7 @@ impl Space {
                 Fixture {
                     id: s("b2"),
                     kind: FixtureKind::Barrier,
-                    label: s("Stanchions lane 2"),
+                    label: s("Stanchions checkout 2"),
                     poly: rect(8.0, 9.05, 9.0, 9.9),
                 },
             ],
@@ -383,7 +441,7 @@ impl Space {
                 Zone {
                     id: s("checkout_a2"),
                     kind: ZoneKind::Queue,
-                    label: s("Queue · Lane 2"),
+                    label: s("Queue · Checkout 2"),
                     poly: rect(6.4, 8.9, 9.8, 10.45),
                 },
                 Zone {
@@ -403,16 +461,8 @@ impl Space {
                 id: s("checkout_a"),
                 label: s("Checkout A"),
                 lanes: vec![
-                    Lane {
-                        id: s("A1"),
-                        pos: [17.4, 6.9],
-                        kind: LaneKind::Staffed,
-                    },
-                    Lane {
-                        id: s("A2"),
-                        pos: [8.5, 8.8],
-                        kind: LaneKind::Staffed,
-                    },
+                    Lane::new("A1", [17.4, 6.9], LaneKind::Staffed, Some("Checkout 1")),
+                    Lane::new("A2", [8.5, 8.8], LaneKind::Staffed, Some("Checkout 2")),
                 ],
             }],
             cameras: vec![
@@ -431,6 +481,8 @@ impl Space {
                     range_m: 14.0,
                 },
             ],
+            hours: None,
+            network: Some(templates::concourse_network()),
         }
     }
 }
@@ -480,6 +532,7 @@ mod tests {
         assert!(Space::by_id("nope").is_none());
         assert_eq!(Space::demo_concourse().till_counts(), (2, 0));
         assert_eq!(Space::demo_supermarket().till_counts(), (6, 4));
+        assert_eq!(Space::SITE_IDS[0], "demo-concourse");
     }
 
     #[test]

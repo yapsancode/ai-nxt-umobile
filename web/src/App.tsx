@@ -1,26 +1,27 @@
 import { useEffect, useState } from 'react'
-import { ApiError, UNAUTH_EVENT, adminPin, api, findLiveSession, isSolo, useStream } from './api/client'
+import { ApiError, UNAUTH_EVENT, api, findLiveSession, isSolo, useStream } from './api/client'
 import type { Me, Space } from './api/types'
-import { DemoControls } from './components/DemoControls'
+import { DemoFeed } from './components/DemoFeed'
+import { GuidedRun } from './components/guided/GuidedRun'
+import { GuidedStrip } from './components/guided/GuidedStrip'
+import { useGuided } from './components/guided/guidedStore'
+import { LinkChip } from './components/LinkPanel'
+import { ConfirmHost } from './components/ConfirmDialog'
 import { ThemeToggle } from './components/ThemeToggle'
-import { Icon, type IconName } from './components/Icon'
 import { Join } from './components/Join'
 import { Logo } from './components/Logo'
-import { SitePicker } from './components/SitePicker'
+import { Sidebar } from './components/Sidebar'
 import { PresenceBar } from './components/Presence'
 import { Pill } from './components/Widgets'
 import { Evaluation } from './pages/Evaluation'
-import { Floor } from './pages/Floor'
+import { Team } from './pages/Team'
+import { TeamPhone } from './pages/TeamPhone'
+import { FloorEditor } from './pages/FloorEditor'
+import { FloorPlans } from './pages/FloorPlans'
 import { Now } from './pages/Now'
 import { Settings } from './pages/Settings'
 import { Simulate } from './pages/Simulate'
 import { AppCtx, SessionCtx } from './util'
-
-const NAV: { path: string; label: string; icon: IconName }[] = [
-  { path: '/floor', label: 'Floor team', icon: 'users' },
-  { path: '/evaluation', label: 'Results', icon: 'bars' },
-  { path: '/settings', label: 'Settings', icon: 'sun' },
-]
 
 function useHash(): string {
   const get = () => window.location.hash.replace(/^#/, '') || '/'
@@ -68,29 +69,14 @@ function Offline({ shown }: { shown: boolean }) {
   ) : null
 }
 
-/** Phone-first view for floor staff: just their tasks and a Leave link. */
+/** Phone-first view for the team: where I am, my tasks and a Leave link. */
 function StaffApp({ me, leave }: { me: Me; leave: () => void }) {
   const { frame, online } = useStream()
-  const [space, setSpace] = useState<Space | null>(null)
-  const site = frame?.site_id
   useEffect(() => {
-    if (!online || !site) return
-    let active = true
-    let retry: number
-    const load = () => api.space()
-      .then((floor) => { if (active) setSpace(floor) })
-      .catch(() => { if (active) retry = window.setTimeout(load, 5000) })
-    void load()
-    return () => {
-      active = false
-      window.clearTimeout(retry)
-    }
-  }, [online, site])
-  useEffect(() => {
-    if (window.location.hash !== '#/floor') window.location.replace('#/floor')
+    if (window.location.hash !== '#/team') window.location.replace('#/team')
   }, [])
   return (
-    <AppCtx.Provider value={{ frame, online, space: space?.id === site ? space : null }}>
+    <AppCtx.Provider value={{ frame, online, space: null }}>
       <div className="staff-shell">
         <header className="staff-top">
           <Logo />
@@ -103,7 +89,7 @@ function StaffApp({ me, leave }: { me: Me; leave: () => void }) {
         </header>
         <Offline shown={!online} />
         <main className="staff-main">
-          <Floor staff />
+          <TeamPhone />
         </main>
       </div>
     </AppCtx.Provider>
@@ -148,7 +134,6 @@ export function App() {
 
   useEffect(() => {
     const f = () => {
-      adminPin.set('')
       setMe(null)
       setNotice('Your session ended (the host may have restarted). Join again.')
       setPhase('join')
@@ -178,7 +163,10 @@ export function App() {
       />
     )
   return (
-    <SessionCtx.Provider value={{ me, leave }}>{me.role === 'staff' ? <StaffApp me={me} leave={leave} /> : <ManagerApp me={me} leave={leave} />}</SessionCtx.Provider>
+    <SessionCtx.Provider value={{ me, leave }}>
+      {me.role === 'staff' ? <StaffApp me={me} leave={leave} /> : <ManagerApp me={me} leave={leave} />}
+      <ConfirmHost />
+    </SessionCtx.Provider>
   )
 }
 
@@ -186,23 +174,34 @@ function ManagerApp({ me, leave }: { me: Me; leave: () => void }) {
   const { frame, online } = useStream()
   const [space, setSpace] = useState<Space | null>(null)
   const route = useHash()
+  const guided = useGuided()
 
   useEffect(() => {
     if (space || !online) return
     api.space().then(setSpace).catch(() => undefined)
   }, [online, space])
 
-  // a site switch resets the floor: re-read the space when the picker says so
+  // a site switch resets the floor: re-read the space when this device switches or saves a plan
   useEffect(() => {
     const f = () => void api.space().then(setSpace).catch(() => undefined)
     window.addEventListener('flowline:site-changed', f)
     return () => window.removeEventListener('flowline:site-changed', f)
   }, [])
 
+  // ...and when the live floor runs a different plan than the one drawn (another manager switched,
+  // or the switch came from the floor-plan editor): never draw people on the wrong floor plan
+  const liveSite = frame?.site_id
+  useEffect(() => {
+    if (!liveSite || !space || liveSite === space.id) return
+    api.space().then(setSpace).catch(() => undefined)
+  }, [liveSite, space])
+
   // retired pages: plan ahead and compare now live inside Simulate; the practice floor became Demo controls
   useEffect(() => {
     if (route.startsWith('/plan') || route.startsWith('/compare')) window.location.replace('#/simulate')
     else if (route.startsWith('/lab')) window.location.replace('#/')
+    // old editor links (#/floors?edit=<id>) now open the editor page
+    else if (/^\/floors\?edit=/.test(route)) window.location.replace(`#/floors/edit?id=${route.split('edit=')[1]}`)
   }, [route])
 
   const isLive = route === '/' || route === '/live'
@@ -210,51 +209,35 @@ function ManagerApp({ me, leave }: { me: Me; leave: () => void }) {
 
   let page = <Now />
   if (isSim) page = <Simulate />
-  else if (route.startsWith('/floor')) page = <Floor />
+  else if (route.startsWith('/floors/new') || route.startsWith('/floors/edit')) page = <FloorEditor key={route} />
+  else if (route.startsWith('/floors')) page = <FloorPlans />
+  else if (route.startsWith('/team') || route.startsWith('/floor')) page = <Team /> // '#/floor' is the old address of Team
   else if (route.startsWith('/evaluation')) page = <Evaluation />
   else if (route.startsWith('/settings')) page = <Settings />
 
-  const fit = isLive || isSim
+  const fit = isLive || isSim || route.startsWith('/floor') || route.startsWith('/team')
   return (
     <AppCtx.Provider value={{ frame, online, space }}>
-      <div className="shell compact">
+      <div className={`shell compact${guided.running || guided.finished ? ' guided-on' : ''}`}>
         <header className="topbar">
           <Logo />
-          <nav className="views" aria-label="Views">
-            <a href="#/" className={isLive ? 'on' : ''} aria-current={isLive ? 'page' : undefined}>
-              <span className="vdot" />
-              Live
-            </a>
-            <a href="#/simulate" className={isSim ? 'on' : ''} aria-current={isSim ? 'page' : undefined}>
-              <Icon name="play" size={12} />
-              Simulate
-            </a>
-          </nav>
-          <SitePicker />
           <span className="mono clock">{frame?.clock.slice(0, 5) ?? '--:--'}</span>
           <span className="spacer" />
           {frame && (
             <>
-              <Pill tone="neutral" title="The camera link is simulated in this demo" className="link-pill">
-                {frame.link.mode === '5g' ? '5G slice' : 'Crowded Wi-Fi'} · {frame.link.latency_ms} ms (simulated)
-              </Pill>
+              <LinkChip frame={frame} />
               {frame.scenario && <Pill tone="amber">SCENARIO</Pill>}
               {frame.paused && <Pill tone="neutral">Paused</Pill>}
             </>
           )}
           {isSolo() ? <SoloBar /> : <PresenceBar me={me} devices={frame?.devices ?? []} onLeave={leave} />}
           <ThemeToggle />
-          <DemoControls />
+          <GuidedRun />
+          <DemoFeed />
         </header>
         <Offline shown={!online} />
-        <nav className="nav" aria-label="More">
-          {NAV.filter((n) => !isSolo() || n.path === '/floor').map((n) => (
-            <a key={n.path} href={`#${n.path}`} className={route.startsWith(n.path) ? 'on' : ''} title={n.label} aria-label={n.label}>
-              <Icon name={n.icon} size={18} />
-              <span>{n.label}</span>
-            </a>
-          ))}
-        </nav>
+        <GuidedStrip />
+        <Sidebar route={route} />
         <main className={`main ${fit ? 'fit' : ''}`}>{page}</main>
       </div>
     </AppCtx.Provider>

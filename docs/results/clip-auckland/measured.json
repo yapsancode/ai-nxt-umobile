@@ -1,0 +1,84 @@
+{
+ "clip": "Supermarket checkout, Auckland (stock clip)",
+ "source": "Pexels video 39221979",
+ "licence": "Pexels licence (free to use, no attribution required); the clip itself is not stored in the repo",
+ "duration_s": 35.4,
+ "processed_fps": 5.0,
+ "detector": "RF-DETR small (Apache-2.0), CPU, threshold 0.3",
+ "tracker": "tracker.py (ByteTrack-style two-stage IoU, scipy Hungarian)",
+ "people_tracked": 39,
+ "privacy": "box coordinates and timestamps only; no frame, crop or image kept",
+ "observed": {
+  "people_waiting_mean": 0.9,
+  "people_waiting_max": 2,
+  "checkout_busy_pct": 93,
+  "cashiers_on_duty": 1,
+  "staff_tracks": 6
+ },
+ "service_time": {
+  "value_s": null,
+  "samples": 0,
+  "status": "not_measured",
+  "why": "needs 2 complete services in view; the clip shows 0 (the counter is busy the whole 35 s)"
+ },
+ "arrivals": {
+  "value_per_min": null,
+  "samples": 6,
+  "status": "not_measured",
+  "why": "needs 3 joins over at least 2 min; the clip is 35 s and tracker ids break up when people pass each other"
+ },
+ "walk_speed": {
+  "value_m_s": null,
+  "status": "not_measured",
+  "why": "no floor calibration: feet are out of frame at this camera angle"
+ },
+ "line_per_second": [
+  1,
+  1,
+  1,
+  2,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  0,
+  0,
+  0
+ ],
+ "sim_start": {
+  "checkouts_open": 1,
+  "people_in_line": 1,
+  "service_s": null,
+  "customers_per_min": null,
+  "steady_line": true,
+  "notes": [
+   "1 person waiting on average (max 2), counter busy 93% of the clip, 1 cashier on duty: measured.",
+   "Service time and arrivals were not seen in full in this clip, so Simulate keeps its own values for them.",
+   "The line held steady while the counter stayed busy, so customers were arriving about as fast as one checkout serves (inference, not a measurement)."
+  ]
+ }
+}

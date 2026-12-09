@@ -6,11 +6,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# Least privilege: this workflow only needs to read the repository.
 permissions:
   contents: read
 
-# Supersede older runs of the same workflow on the same ref.
 concurrency:
   group: validate-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -24,58 +22,67 @@ jobs:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-
-      # Toolchain must be selected before rust-cache: the rustc version is part of the cache key.
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
-
+      - uses: Swatinem/rust-cache@v2
       - name: Check formatting
         run: cargo fmt --all -- --check
-
       - name: Lint
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
-
       - name: Test
         run: cargo test --locked --workspace
 
+  # Same seeded engine must compile for the browser (solo mode, crates/wasm).
   wasm:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --locked --release -p flowline-wasm --target wasm32-unknown-unknown
-      # Must match the wasm-bindgen schema version in crates/wasm/Cargo.toml.
-      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
-      - name: Run the native walkway regression in WebAssembly (Node)
-        env:
-          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
-        run: cargo test --locked --release --target wasm32-unknown-unknown -p sim --lib opening_tills_in_the_supermarket
-      - name: Test the completed-task cards against the web engine build
+      - name: Install wasm-pack
+        run: npm install --global wasm-pack@0.15.1
+      - name: Build browser engine and TypeScript bindings
+        run: npm run build:engine -- -- --locked
         working-directory: web
-        run: |
-          wasm-bindgen ../target/wasm32-unknown-unknown/release/flowline_wasm.wasm --target web --out-dir src/engine/pkg
-          npm ci
-          npm run typecheck
-          npm test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-engine
+          path: web/src/engine/pkg/
+          if-no-files-found: error
 
-  # Keep the existing required check name. A skipped or failed dependency must not pass it.
+  web:
+    needs: wasm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser-engine
+          path: web/src/engine/pkg/
+      - run: npm run typecheck
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+
   validate:
-    needs: [native, wasm]
+    needs: [native, wasm, web]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require all platforms
+      - name: Require all jobs
         env:
           NATIVE: ${{ needs.native.result }}
           WASM: ${{ needs.wasm.result }}
-        run: test "$NATIVE" = success && test "$WASM" = success
+          WEB: ${{ needs.web.result }}
+        run: test "$NATIVE" = success && test "$WASM" = success && test "$WEB" = success

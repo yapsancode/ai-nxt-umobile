@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
-import type { Alert, DataKept as DataKeptT, Frame, Space, ZoneRecord } from '../api/types'
+import type { Alert, ArchiveStatus, DataKept as DataKeptT, Frame, Space, ZoneRecord } from '../api/types'
 import { f1, f2, mmss, recordFor } from '../util'
-import { useTheme } from '../theme'
 
 export function Pill({ tone, children, title, className = '' }: { tone: 'neutral' | 'amber' | 'red' | 'green'; children: React.ReactNode; title?: string; className?: string }) {
   return (
@@ -133,81 +132,23 @@ export function RecordsTable({ records }: { records: ZoneRecord[] }) {
   )
 }
 
-export function Trend({ trend }: { trend: Frame['trend'] }) {
-  const P = useTheme().palette
-  const W = 640
-  const H = 220
-  const L = 44
-  const R = 48
-  const T = 14
-  const B = 34
-  const n = trend.length
-  const maxQ = Math.max(10, ...trend.map((t) => t.queue))
-  const qMax = Math.ceil(maxQ / 5) * 5
-  const maxD = Math.max(1.5, ...trend.map((t) => t.passage_density))
-  const dMax = Math.ceil(maxD * 2) / 2
-  const x = (i: number) => L + (n <= 1 ? 0 : (i / (n - 1)) * (W - L - R))
-  const yq = (v: number) => T + (1 - v / qMax) * (H - T - B)
-  const yd = (v: number) => T + (1 - v / dMax) * (H - T - B)
-  const qPath = trend.map((t, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${yq(t.queue).toFixed(1)}`).join(' ')
-  const dPath = trend.map((t, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${yd(t.passage_density).toFixed(1)}`).join(' ')
-  const ticks = [0, 1, 2, 3, 4].map((k) => k / 4)
-  const xTicks = n > 1 ? [0, Math.floor((n - 1) / 3), Math.floor(((n - 1) * 2) / 3), n - 1] : []
-  return (
-    <div className="card">
-      <div className="kicker">Last 10 min</div>
-      <svg className="trend" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Queue length and passage density over the last 10 minutes">
-        {ticks.map((k) => (
-          <g key={k}>
-            <line x1={L} x2={W - R} y1={T + k * (H - T - B)} y2={T + k * (H - T - B)} stroke={P.grid} strokeWidth={1} />
-            <text x={L - 6} y={T + k * (H - T - B) + 3} textAnchor="end" className="axis">
-              {Math.round(qMax * (1 - k))}
-            </text>
-            <text x={W - R + 6} y={T + k * (H - T - B) + 3} className="axis amber-t">
-              {(dMax * (1 - k)).toFixed(1)}
-            </text>
-          </g>
-        ))}
-        {dMax >= 0.72 && (
-          <g>
-            <line x1={L} x2={W - R} y1={yd(0.72)} y2={yd(0.72)} stroke={P.amber} strokeDasharray="5 4" strokeWidth={1} />
-            <text x={L + 4} y={yd(0.72) - 4} className="axis amber-t">
-              LOS D 0.72 p/m²
-            </text>
-          </g>
-        )}
-        {n > 1 && <path d={qPath} fill="none" stroke={P.link} strokeWidth={2} />}
-        {n > 1 && <path d={dPath} fill="none" stroke={P.amber} strokeWidth={2} />}
-        {xTicks.map((i) => (
-          <text key={i} x={x(i)} y={H - B + 16} textAnchor="middle" className="axis">
-            {trend[i].clock}
-          </text>
-        ))}
-        <text x={L} y={H - 4} className="axis">
-          Time (hh:mm:ss, one point per 10 s)
-        </text>
-        <text x={4} y={10} className="axis link-t">
-          Queue (people)
-        </text>
-        <text x={W - 4} y={10} textAnchor="end" className="axis amber-t">
-          Passage density (p/m²)
-        </text>
-      </svg>
-      <div className="legend">
-        <span><i style={{ background: P.link }} />Queue length (people, left axis)</span>
-        <span><i style={{ background: P.amber }} />Passage density (p/m², right axis)</span>
-      </div>
-    </div>
-  )
+/** One line on where the live session is kept; the numbers come from GET /api/archive. */
+function archiveLine(a: ArchiveStatus): string {
+  if (!a.enabled) return 'Database off: this session is kept in memory only'
+  const n = (v: number) => v.toLocaleString('en-US')
+  const since = a.oldest ? ` · since ${new Date(a.oldest).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''
+  return `Stored in a SQLite database on this server · ${n(a.events)} events · ${n(a.zone_counts)} zone counts${since}`
 }
 
 export function DataKept({ defaultOpen = false }: { defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen)
   const [d, setD] = useState<DataKeptT | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [archive, setArchive] = useState<ArchiveStatus | null>(null)
   useEffect(() => {
     if (!open || d) return
     api.dataKept().then(setD).catch((e: Error) => setErr(e.message))
+    api.archive().then(setArchive).catch(() => setArchive(null))
   }, [open, d])
   return (
     <div className="card">
@@ -219,6 +160,7 @@ export function DataKept({ defaultOpen = false }: { defaultOpen?: boolean }) {
         <div className="datakept">
           {err && <div className="err">{err}</div>}
           {!d && !err && <p className="muted">Loading</p>}
+          {d && archive && <p className="mono muted">{archiveLine(archive)}</p>}
           {d && (
             <>
               <div>

@@ -16,7 +16,7 @@ As a control, substituting only generic `libm::exp` for the force gave 1710 resp
 
 ## Regression checks
 
-- `.github/workflows/ci.yml`: Windows and Ubuntu each run format, Clippy and the locked workspace tests. A separate job builds the browser engine and executes the **same Rust regression** in Node WebAssembly. The existing required `validate` check depends on all three results.
+- `.github/workflows/ci.yml`: Windows and Ubuntu each run format, Clippy and the locked workspace tests. A separate job builds the browser engine for `wasm32-unknown-unknown`, and another type-checks the web app. The required `validate` check depends on all of them. Running the same Rust regression inside Node WebAssembly is the manual step below; it is not in CI on this branch.
 - Targeted native reproduction: `cargo test --locked -p sim --lib opening_tills_in_the_supermarket`.
 - WASM: install `wasm32-unknown-unknown` and `wasm-bindgen-cli` at the version in `crates/wasm/Cargo.toml`. Set `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner`, then `cargo test --locked --release --target wasm32-unknown-unknown -p sim --lib opening_tills_in_the_supermarket`.
 

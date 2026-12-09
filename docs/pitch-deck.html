@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Flowline · AI NXT 2026 pitch deck</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ground:#141412;--card:#1B1B19;--line:#2F2F2C;--text:#F3F3EE;--sub:#A6A69E;
+  --blue:#0000F2;--stroke:#7FA2FF;--amber:#FFC46B;--red:#FF6B5E;--green:#7ED79B;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{scroll-snap-type:y mandatory;scroll-behavior:smooth}
+body{background:var(--ground);color:var(--text);font-family:Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.slide{height:100vh;min-height:620px;scroll-snap-align:start;display:flex;flex-direction:column;justify-content:center;padding:4.5vh 6vw;border-bottom:1px solid var(--line);position:relative;overflow:hidden}
+.pg{position:absolute;right:2.2vw;bottom:2.2vh;font:500 11px IBM Plex Mono,monospace;color:var(--sub);letter-spacing:.1em}
+.sec{display:inline-block;align-self:flex-start;border:1px solid var(--stroke);border-radius:6px;padding:5px 10px;font:600 12px IBM Plex Mono,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--text);background:rgba(0,0,242,.18);margin-bottom:14px}
+.kicker{font:500 11px IBM Plex Mono,monospace;letter-spacing:.16em;text-transform:uppercase;color:var(--stroke);margin-bottom:14px}
+h1{font-size:clamp(38px,5.6vw,84px);font-weight:700;line-height:1.02;letter-spacing:-.03em;max-width:15ch}
+h2{font-size:clamp(26px,3.2vw,52px);font-weight:600;line-height:1.1;letter-spacing:-.02em;margin-bottom:16px;max-width:26ch}
+h3{font-size:clamp(14px,1.1vw,17px);font-weight:600;margin-bottom:6px}
+p{color:var(--sub);font-size:clamp(14px,1.25vw,19px);line-height:1.5;max-width:64ch}
+.lead{color:var(--text);font-size:clamp(17px,1.7vw,28px);max-width:44ch;margin-top:18px;line-height:1.4}
+.tag{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:6px;padding:5px 9px;font:500 10.5px IBM Plex Mono,monospace;text-transform:uppercase;letter-spacing:.1em;white-space:nowrap}
+.tag.sim{color:var(--stroke)}.tag.real{color:var(--green)}.tag.todo{color:var(--amber)}
+.row{display:flex;gap:12px;flex-wrap:wrap;margin-top:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:clamp(12px,1.6vh,20px) clamp(14px,1.2vw,20px);flex:1 1 200px;min-width:0}
+.card p{font-size:clamp(12.5px,1vw,15px);line-height:1.45}
+.card .big{font:600 clamp(30px,3.6vw,56px) Inter,sans-serif;letter-spacing:-.03em;color:var(--text);font-variant-numeric:tabular-nums;display:block;margin-bottom:2px;line-height:1.05}
+.card .unit{font:500 11px IBM Plex Mono,monospace;color:var(--sub);display:block;line-height:1.4}
+.card .tag{margin-top:10px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start;margin-top:12px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px}
+ul{list-style:none;margin-top:10px}
+li{color:var(--sub);font-size:clamp(14px,1.2vw,18px);line-height:1.4;padding-left:20px;position:relative;margin-bottom:8px}
+li:before{content:"";position:absolute;left:0;top:.55em;width:8px;height:8px;border-radius:2px;background:var(--blue)}
+li b,p b{color:var(--text);font-weight:600}
+table{width:100%;border-collapse:collapse;margin-top:14px;font-size:clamp(13px,1.1vw,16px)}
+th,td{text-align:left;padding:clamp(6px,1vh,11px) 12px;border-bottom:1px solid var(--line)}
+th{font:500 10px IBM Plex Mono,monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--stroke)}
+td{color:var(--sub)}td:first-child{color:var(--text)}
+th.n,td.n{text-align:right;font-variant-numeric:tabular-nums}td.n{color:var(--text)}
+.flow{display:flex;gap:8px;align-items:stretch;margin-top:18px}
+.node{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:14px;font-size:clamp(13px,1.1vw,16px);flex:1;color:var(--text);line-height:1.35}
+.node b{display:block;margin-bottom:8px;color:var(--stroke);font:500 10.5px IBM Plex Mono,monospace;letter-spacing:.1em;text-transform:uppercase}
+.node span{display:block;color:var(--sub);font-size:.85em;margin-top:6px}
+.arrow{color:var(--stroke);font:500 18px IBM Plex Mono,monospace;align-self:center}
+.foot{margin-top:22px;font:500 11px IBM Plex Mono,monospace;color:var(--sub);letter-spacing:.08em;line-height:1.6}
+.ok{color:var(--green)}.warn{color:var(--amber)}.bad{color:var(--red)}
+.small{font-size:clamp(11.5px,.95vw,14px);color:var(--sub);margin-top:10px;line-height:1.45;max-width:90ch}
+.shot{border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--card)}
+.shot img{display:block;width:100%;height:auto}
+.shot figcaption{font:500 10.5px IBM Plex Mono,monospace;color:var(--sub);padding:8px 10px;letter-spacing:.06em;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+.cols .card h3{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
+.cols .card .tag{margin:0}
+.cols li{font-size:clamp(12.5px,1.05vw,16px);margin-bottom:6px}
+.tpl{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}
+.tpl .card{padding:12px 14px}.tpl .card h3{margin:0 0 4px}
+@media print{html{scroll-snap-type:none}.slide{page-break-after:always;border:0}}
+</style>
+<script>
+document.addEventListener('keydown',function(e){
+  var s=[].slice.call(document.querySelectorAll('.slide')),y=window.scrollY+10,i=0;
+  s.forEach(function(el,k){if(el.offsetTop<=y)i=k});
+  if(['ArrowDown','ArrowRight','PageDown',' '].indexOf(e.key)>-1&&i<s.length-1){e.preventDefault();s[i+1].scrollIntoView()}
+  if(['ArrowUp','ArrowLeft','PageUp'].indexOf(e.key)>-1&&i>0){e.preventDefault();s[i-1].scrollIntoView()}
+});
+</script>
+</head>
+<body>
+
+<!-- 1 -->
+<section class="slide">
+  <div class="sec">1 · Team &amp; Challenge</div>
+  <div class="kicker">AI NXT 2026 · Challenge 01 · Intelligent Visitor Flow and Space Utilisation</div>
+  <h1>Flowline: the right counters open at the right time.</h1>
+  <p class="lead">Spots a line before it blocks the walkway, tests the fix, sends it to a named person, checks it worked. Quiet hour? It says which counter to close.</p>
+  <div class="row" style="margin-top:22px;max-width:900px">
+    <div class="card"><h3>Team name</h3><p>Flowline</p></div>
+    <div class="card"><h3>[Member name]</h3><p>[Role]</p><span class="tag todo">Placeholder</span></div>
+    <div class="card"><h3>[Member name]</h3><p>[Role]</p><span class="tag todo">Placeholder</span></div>
+    <div class="card"><h3>[Member name]</h3><p>[Role]</p><span class="tag todo">Placeholder</span></div>
+  </div>
+  <div style="margin-top:20px"><span class="tag sim">Scenario · simulated data, labelled</span></div>
+  <span class="pg">1 / 10</span>
+</section>
+
+<!-- 2 -->
+<section class="slide">
+  <div class="sec">2 · Problem &amp; Users</div>
+  <h2>Too few counters block the walkway. Too many waste staff.</h2>
+  <div class="grid2" style="margin-top:8px">
+    <div class="card" style="border-color:var(--red)">
+      <h3 class="bad">Busy: crowded</h3>
+      <ul><li>A line grows into the shared walkway.</li><li>People turn away or get stuck.</li><li>Fixing it late moves the jam to the entrance.</li></ul>
+    </div>
+    <div class="card" style="border-color:var(--amber)">
+      <h3 class="warn">Quiet: idle</h3>
+      <ul><li>A counter stays open with nobody in line.</li><li>The cashier could be filling shelves.</li><li>Nobody watches this half.</li></ul>
+    </div>
+  </div>
+  <div class="grid2" style="margin-top:12px">
+    <div class="card"><h3>Users: property operations supervisor</h3><p>Decides. Sees forecast, options, results.</p></div>
+    <div class="card"><h3>Users: the floor team</h3><p>Acts. Gets one task on a phone, no app to install.</p></div>
+  </div>
+  <div class="row" style="margin-top:12px">
+    <div class="card"><span class="big">40% → 56%</span><span class="unit">Till busy time: always-open 2nd lane vs forecast-driven</span><span class="tag sim">Simulated · 40 runs · cost-comparison.html</span></div>
+    <div class="card"><span class="big">Per 15 min</span><span class="unit">A staffing plan for the whole day</span><span class="tag sim">Simulated · from site history</span></div>
+  </div>
+  <span class="pg">2 / 10</span>
+</section>
+
+<!-- 3 -->
+<section class="slide">
+  <div class="sec">3 · Solution &amp; User Flow</div>
+  <div class="kicker">The loop</div>
+  <h2>Watch, forecast, test, send, verify.</h2>
+  <div class="flow">
+    <div class="node"><b>1 · Watch</b>Counts per zone: arrivals, waiting, passing<span>Three separate measures</span></div><span class="arrow">→</span>
+    <div class="node"><b>2 · Forecast</b>Line will block the walkway in minutes<span>Walkway crowding graded A–F</span></div><span class="arrow">→</span>
+    <div class="node"><b>3 · Test</b>Each option runs on the same simulated customers<span>Before vs after</span></div><span class="arrow">→</span>
+    <div class="node"><b>4 · Send</b>Supervisor picks one; a named person gets the task<span>Accept → on the way → done</span></div><span class="arrow">→</span>
+    <div class="node"><b>5 · Verify</b>Walkway <b style="display:inline;color:var(--text);font:inherit;letter-spacing:0;text-transform:none">and</b> entrance re-checked<span>Green only when both clear</span></div>
+  </div>
+  <div class="row">
+    <div class="card"><h3>Busy</h3><p>Open a counter, fold the line, or send it into an aisle. Cheapest move that works.</p></div>
+    <div class="card"><h3>Quiet</h3><p>Close a counter, free the cashier. Same test, same check.</p></div>
+    <div class="card"><h3>Uncertain data</h3><p>Stale zone shows “uncertain” with its age. A missing count shows “unknown”, never 0.</p></div>
+  </div>
+  <span class="pg">3 / 10</span>
+</section>
+
+<!-- 4 -->
+<section class="slide">
+  <div class="sec">3 · Solution &amp; User Flow</div>
+  <div class="kicker">Works in any space</div>
+  <h2>Six starting points, or draw your own.</h2>
+  <div class="tpl">
+    <div class="card"><h3>Concourse pop-up</h3></div><div class="card"><h3>Supermarket</h3></div><div class="card"><h3>Restaurant / food court</h3></div>
+    <div class="card"><h3>Clinic outpatients</h3></div><div class="card"><h3>Kiosk hall</h3></div><div class="card"><h3>Outdoor event entry</h3></div>
+  </div>
+  <div class="row">
+    <div class="card"><h3>Draw it</h3><p>Walls, doors, shelves, walkway, queue area, counters. In metres.</p></div>
+    <div class="card"><h3>Upload a short clip</h3><p>Get a draft floor plan. The clip is analysed on your own server, then deleted.</p></div>
+    <div class="card"><h3>One blurred still</h3><p>Everyone blurred. It goes to the AI only to name objects.</p></div>
+  </div>
+  <span class="pg">4 / 10</span>
+</section>
+
+<!-- 5 -->
+<section class="slide">
+  <div class="sec">4 · Meaningful AI Use</div>
+  <h2 style="max-width:none">HY4 explains and drafts. The simulator does the maths.</h2>
+  <div class="cols">
+    <div class="card"><h3>HY4 in the running app <span class="tag real">Built</span></h3>
+      <ul><li>Picks a move and words the reason. The evidence comes from the simulator.</li><li>Answers “I expect 500 people today”.</li><li>Drafts the staff brief and Telegram alert.</li><li>Names objects in one blurred video still.</li></ul></div>
+    <div class="card"><h3>Tencent CodeBuddy / WorkBuddy CLI <span class="tag real">Built</span></h3>
+      <ul><li>Runs headless as the app’s AI engine, with hy4-flash.</li><li>Uses the signed-in account or a key. Or paste your own API key (TokenHub HY4 Flash by default). Switch in Settings.</li><li>Gets numbers, and one blurred still when drafting a floor plan. No tools, no files.</li><li>Measured: hy4-flash 16–30 s; hy4 98–150 s. We use hy4-flash.</li></ul></div>
+  </div>
+  <div class="cols" style="margin-top:12px">
+    <div class="card"><h3>What AI never does <span class="tag todo">Rule</span></h3>
+      <ul><li>Produce a number. Rules and simulator do.</li><li>Decide. The supervisor presses Send.</li></ul></div>
+    <div class="card"><h3>Where CodeBuddy sits <span class="tag real">Measured</span></h3>
+      <p>CodeBuddy is in the product at runtime, as the AI engine. We tested and timed it (docs/CODEBUDDY.md). If it fails, built-in text is the fallback.</p></div>
+  </div>
+  <span class="pg">5 / 10</span>
+</section>
+
+<!-- 6 -->
+<section class="slide">
+  <div class="sec">5 · Purposeful 5G</div>
+  <h2 style="max-width:none;margin-bottom:0">5G fits where wires and venue Wi-Fi do not.</h2>
+  <div class="flow" style="margin-top:12px">
+    <div class="node"><b>Sensors</b>Cameras<span>Ethernet / PoE</span></div><span class="arrow">→</span>
+    <div class="node"><b>Edge box</b>Counts only<span>About 0.9 KB/s per camera. No video leaves.</span></div><span class="arrow">→</span>
+    <div class="node"><b>Server</b>Forecast, test, advise<span>5G or wired</span></div><span class="arrow">→</span>
+    <div class="node"><b>Screens</b>Supervisor + staff phones<span>5G for people on the move</span></div><span class="arrow">→</span>
+    <div class="node"><b>Loop</b>“On my way”, then verify<span>Walkway and entrance</span></div>
+  </div>
+  <div class="grid3" style="margin-top:12px">
+    <div class="card"><h3>1 · No wired network</h3><p>Pop-ups, events, kiosk fields: 5G is the only link.</p></div>
+    <div class="card"><h3>2 · Venue Wi-Fi jams when queues form</h3><p>A SIM skips it. Our app, <b>simulated</b>: 5G 18–25 ms vs crowded Wi-Fi 2.2–3.0 s late.</p></div>
+    <div class="card"><h3>3 · Staff are on the move</h3><p>Tasks and “on my way” need a mobile link, in both directions.</p></div>
+  </div>
+  <div class="cols" style="margin-top:12px">
+    <div class="card"><h3>Where 5G does not fit <span class="tag todo">Design</span></h3>
+      <ul><li>Fixed cameras stay on Ethernet / PoE.</li><li>Indoor fixed devices stay on Wi-Fi.</li></ul></div>
+    <div class="card"><h3>Why U Mobile <span class="tag real">U Mobile published figures</span></h3>
+      <ul><li>~147 Mbps up, measured at Berjaya Times Square.</li><li>80% population coverage by end March 2026.</li><li>Fastest 5G in Malaysia (Ookla, H2 2025).</li></ul></div>
+  </div>
+  <p class="small">Limits: the app’s link is <b>simulated</b> and labelled so on screen. ULTRA5G Reserve is prioritised, not guaranteed; no SLA. No real 5G measurements yet.</p>
+  <span class="pg">6 / 10</span>
+</section>
+
+<!-- 7 -->
+<section class="slide">
+  <div class="sec">6 · Working Demo</div>
+  <div class="kicker">Real app screenshots</div>
+  <h2 style="max-width:none;margin-bottom:4px">One screen to decide. One phone to act.</h2>
+  <div class="grid3" style="grid-template-columns:1.25fr 1.25fr 1fr">
+    <figure class="shot"><img src="pitch-assets/app-live.png" alt="Flowline Live page"><figcaption><span>Live · supervisor</span><span class="ok">REAL SCREEN · SCENARIO DATA</span></figcaption></figure>
+    <figure class="shot"><img src="pitch-assets/app-simulate.png" alt="Flowline Simulate page"><figcaption><span>Simulate · forecast</span><span class="ok">REAL SCREEN · SCENARIO DATA</span></figcaption></figure>
+    <figure class="shot"><img src="pitch-assets/app-team.png" alt="Flowline Team page"><figcaption><span>Team · QR join, no install</span><span class="ok">REAL SCREEN · SCENARIO DATA</span></figcaption></figure>
+  </div>
+  <p class="small">One web app on phone, tablet and computer. Telegram alerts reach staff when the app is closed. Floor size 20 × 14 m is assumed.</p>
+  <span class="pg">7 / 10</span>
+</section>
+
+<!-- 8 -->
+<section class="slide">
+  <div class="sec">6 · Working Demo</div>
+  <div class="kicker">Results · 20 seeded runs per policy · concourse lunch rush</div>
+  <h2>Walkway blocked: 892 s → 133 s.</h2>
+  <table>
+    <thead><tr><th>Policy</th><th class="n">Walkway blocked (s)</th><th class="n">Avg wait (s)</th><th class="n">Walk-aways (%)</th><th class="n">Staff-min</th></tr></thead>
+    <tbody>
+      <tr><td>No system</td><td class="n">892</td><td class="n">181</td><td class="n">31.2</td><td class="n">20</td></tr>
+      <tr><td>Simple rule</td><td class="n">258</td><td class="n">65</td><td class="n">11.8</td><td class="n">32</td></tr>
+      <tr><td><b>Flowline</b></td><td class="n ok">133</td><td class="n ok">51</td><td class="n ok">7.4</td><td class="n">33</td></tr>
+    </tbody>
+  </table>
+  <table style="margin-top:10px">
+    <thead><tr><th>Walkway blocked (s) · other venues</th><th class="n">None</th><th class="n">Rule</th><th class="n">Flowline</th></tr></thead>
+    <tbody>
+      <tr><td>Restaurant</td><td class="n">397</td><td class="n">92</td><td class="n">39</td></tr>
+      <tr><td>Clinic</td><td class="n">122</td><td class="n">17</td><td class="n">10</td></tr>
+      <tr><td>Kiosk hall</td><td class="n">59</td><td class="n">51</td><td class="n">4</td></tr>
+      <tr><td>Event entry</td><td class="n">346</td><td class="n">162</td><td class="n">146</td></tr>
+      <tr><td>Supermarket</td><td class="n">335</td><td class="n warn">38</td><td class="n warn">55</td></tr>
+    </tbody>
+  </table>
+  <p class="small"><span class="tag sim" style="margin:0 6px 0 0">Simulated</span>Supermarket: the simple rule blocks less than Flowline. Flowline costs one more staff-minute than the rule on the concourse. Same results on Windows, Linux and in the browser.</p>
+  <span class="pg">8 / 10</span>
+</section>
+
+<!-- 9 -->
+<section class="slide">
+  <div class="sec">7 · Benefit &amp; Sustainability</div>
+  <h2 style="max-width:none">Shorter blockages, fewer walk-aways, privacy kept.</h2>
+  <div class="row" style="margin-top:8px">
+    <div class="card"><span class="big">892 → 133 s</span><span class="unit">Walkway blocked, no system vs Flowline</span><span class="tag sim">Simulated · 20 runs</span></div>
+    <div class="card"><span class="big">31.2 → 7.4%</span><span class="unit">Walk-aways, no system vs Flowline</span><span class="tag sim">Simulated · 20 runs</span></div>
+    <div class="card"><span class="big">0</span><span class="unit">Video stored or sent off the edge. Only a blurred still, when drafting a floor plan, goes to the AI.</span><span class="tag real">Design rule</span></div>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <div class="card"><span class="big">0.9 KB/s</span><span class="unit">Counts per camera, vs about 3 Mbps raw 1080p video</span><span class="tag sim">Estimate</span></div>
+    <div class="card"><span class="big">RM108</span><span class="unit">U Mobile Reserve Pro SIM, per month, per site</span><span class="tag real">Published plan price</span></div>
+    <div class="card"><span class="big">RM2–5k</span><span class="unit">One GPU edge box, 8–16 streams. Cameras usually already installed.</span><span class="tag todo">Estimate</span></div>
+  </div>
+  <ul style="margin-top:14px"><li>Idle counters closed, cashiers freed: the quiet half of resource use.</li><li>Faces blurred at the edge; photo discarded. AI tools are read-only.</li><li>Cost page takes your own wage, margin, basket. Its ringgit figures are assumptions.</li></ul>
+  <span class="pg">9 / 10</span>
+</section>
+
+<!-- 10 -->
+<section class="slide">
+  <div class="sec">8 · Scale &amp; Next Step</div>
+  <h2 style="max-width:none">One floor today. Any floor next.</h2>
+  <div class="cols">
+    <div class="card"><h3>Scale <span class="tag real">Built</span></h3>
+      <ul><li><b>Six venue types run today:</b> concourse, supermarket, restaurant, clinic, kiosk hall, event entry.</li><li>Only counts leave the site: about 0.9 KB/s per camera.</li><li>Live session stored in SQLite.</li></ul>
+      <p class="small" style="margin-top:6px">Arithmetic on U Mobile’s published uplink: 1,000 sensors need 7.25 Mbps, about 5% of ~147 Mbps measured.</p></div>
+    <div class="card"><h3>Not built yet <span class="tag todo">Next</span></h3>
+      <ul><li><b>Live camera ingest</b> at the edge. Offline vision pipeline exists; count error MAE 10.02 on the Mall dataset.</li><li><b>A multi-site database</b> is the next step (today: SQLite on one server).</li><li><b>Real 5G measurements.</b> Today the link is simulated.</li></ul></div>
+  </div>
+  <div class="card" style="margin-top:12px;flex:none"><h3 style="margin:0">Next step: try it on a real pop-up or event floor, over a real 5G link <span class="tag todo">Proposed</span></h3></div>
+  <p class="lead" style="font-size:clamp(16px,1.5vw,22px)">Flowline finds the cheapest fix, sends it to a person, and proves it worked.</p>
+  <div class="foot">Submission · Thu 10 Dec 2026, 12:00 · tuandev.app/flowline</div>
+  <span class="pg">10 / 10</span>
+</section>
+
+</body>
+</html>

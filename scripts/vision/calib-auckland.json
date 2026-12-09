@@ -1,0 +1,12 @@
+{
+ "name": "Supermarket checkout, Auckland (stock clip)",
+ "source": "Pexels video 39221979",
+ "licence": "Pexels licence (free to use, no attribution required); the clip itself is not stored in the repo",
+ "note": "Image-space zones in source pixels (1920x1080), drawn from the tracks: customers queue at the belt on the right, pay in front of the cashier, pack on the left. Feet are out of frame, so there is no floor homography.",
+ "min_box_h": 600,
+ "zones": {
+  "staff":   [[1040, 240], [1320, 240], [1320, 480], [1040, 480]],
+  "serving": [[860, 440], [1250, 440], [1250, 820], [860, 820]],
+  "line":    [[1250, 300], [1920, 300], [1920, 1080], [1250, 1080]]
+ }
+}

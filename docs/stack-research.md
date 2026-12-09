@@ -84,7 +84,7 @@ Load: zone counts ≈ 200 rows/s at 100 sites (10 zones, every 5 s). The 0.5 m g
 **Unverified:** TencentDB's TimescaleDB version and whether compression/continuous aggregates are enabled (search snippets only).
 
 ## Open decisions
-1. Database: **8 Dec: SQLite via sqlx on the demo host.** Supersedes the 7 Dec PostgreSQL recommendation and comparisons above. Rust owns the geometry and live stream; see `demo-hosting.md` for actual storage and retention.
+1. Database: **DECIDED 7 Dec: PostgreSQL + TimescaleDB + PostGIS via sqlx.** Chosen over MariaDB/MySQL for hypertables, continuous aggregates, compression, retention policies, PostGIS zone polygons and LISTEN/NOTIFY; over GreptimeDB for maturity.
 1b. Delivery: **DECIDED 7 Dec: browser on localhost.** Rust axum server serves the web dashboard; any device on the network (control room, floor staff phones). Native later via Tauri wrap or a GPUI control-room app on the same Rust core.
 1c. LLM: **DECIDED 7 Dec: Tencent HY4 via TokenHub** (OpenAI/Anthropic-compatible API). `hy4-flash` (224B total / 12B active MoE, 1M context, image input, `reasoning_effort: no_think` for fast replies) for the fast path; `hy4` (GA 4 Nov 2026, deep reasoning, 64K output) for recommendations. Rust backend calls the API over the 5G link. CodeBuddy CLI (`codebuddy -p --output-format json --model ...`) for development and headless ops tasks.
 1d. 3D: **DECIDED 7 Dec: three.js r187 (latest, 30 Oct 2026) with the WebGPURenderer + TSL node materials** (falls back to WebGL2 automatically), via @react-three/fiber **v10 beta** (renders with WebGPU by default; beta.1 out 5 Dec 2026) + drei. Pin exact versions in package.json. Fallback if the beta bites: R3F v9 stable on WebGL2. Heatmaps as GPU shaders (TSL) over the PostGIS floor grid.

@@ -1,6 +1,9 @@
 // In-browser engine (WebAssembly), owned by a Web Worker so a 2-4 s supermarket plan never
 // freezes the page. Build the package first: `npm run build:engine` (writes src/engine/pkg).
 import type {
+  CheckoutPatch,
+  LineMode,
+  LinePreview,
   Frame,
   HistoryEvent,
   PlanRequest,
@@ -8,15 +11,18 @@ import type {
   ScenarioControls,
   SiteInfo,
   Space,
+  SpaceCheck,
   Task,
   WhatIf,
   WhatIfId,
 } from '../api/types'
 
-export type LocalScenarioPatch = Partial<ScenarioControls> & {
+export type LocalScenarioPatch = Partial<Omit<ScenarioControls, 'checkouts'>> & {
   preset?: 'observe' | 'spot' | 'respond'
   event?: 'rush' | 'stationary_group' | 'camera_drop' | 'staff_break'
   reset?: boolean
+  checkouts?: CheckoutPatch[]
+  line?: LineMode
 }
 export type LocalPlanResult = PlanResult & { copied_at: string }
 
@@ -35,6 +41,11 @@ export interface LocalEngine {
   history(): Promise<HistoryEvent[]>
   sites(): Promise<SiteInfo[]>
   setSite(id: string): Promise<SiteInfo>
+  siteSpace(id: string): Promise<Space>
+  linePaths(): Promise<LinePreview[]>
+  checkSpace(s: Space): Promise<SpaceCheck>
+  saveSpace(s: Space): Promise<SiteInfo>
+  deleteSpace(id: string): Promise<{ ok: boolean }>
   onFrame(cb: (f: Frame) => void): () => void
   dispose(): void
 }
@@ -83,7 +94,28 @@ export async function loadEngine(seed = 42): Promise<LocalEngine> {
       return null
     }
   })()
-  await call('init', seed, saved)
+  // Solo mode keeps custom floor plans in this browser: { [id]: Space }.
+  const SPACES = 'flowline.spaces'
+  const readSpaces = (): Record<string, Space> => {
+    try {
+      return JSON.parse(window.localStorage.getItem(SPACES) ?? '{}') as Record<string, Space>
+    } catch {
+      return {}
+    }
+  }
+  const writeSpaces = (m: Record<string, Space>) => {
+    try {
+      window.localStorage.setItem(SPACES, JSON.stringify(m))
+    } catch {
+      /* private mode or full: the plan lasts until the page closes */
+    }
+  }
+  // Register saved plans before restoring the saved site, which may be one of them.
+  await call('init', seed, null)
+  for (const s of Object.values(readSpaces())) {
+    await call('save_space', JSON.stringify(s)).catch(() => undefined) // an outdated plan is skipped
+  }
+  if (saved) await call('set_site', saved).catch(() => undefined)
 
   return {
     space: () => call<Space>('space'),
@@ -105,6 +137,21 @@ export async function loadEngine(seed = 42): Promise<LocalEngine> {
           /* private mode */
         }
         return s
+      }),
+    siteSpace: (id) => call<Space>('site_space', id),
+    linePaths: () => call<LinePreview[]>('line_paths'),
+    checkSpace: (s) => call<SpaceCheck>('check_space', JSON.stringify(s)),
+    saveSpace: (s) =>
+      call<SiteInfo>('save_space', JSON.stringify(s)).then((info) => {
+        writeSpaces({ ...readSpaces(), [info.id]: { ...s, id: info.id } })
+        return info
+      }),
+    deleteSpace: (id) =>
+      call<{ ok: boolean }>('delete_space', id).then((r) => {
+        const m = readSpaces()
+        delete m[id]
+        writeSpaces(m)
+        return r
       }),
     onFrame: (cb) => {
       frameCbs.add(cb)

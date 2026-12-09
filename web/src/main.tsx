@@ -1,3 +1,5 @@
+// Must be first: it installs an rAF fallback before React Three Fiber captures rAF at import time.
+import './raf'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { initBackend } from './api/client'

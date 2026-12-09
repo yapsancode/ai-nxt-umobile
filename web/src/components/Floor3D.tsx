@@ -1,16 +1,54 @@
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Canvas } from '@react-three/fiber'
+// fiber 10 beta's main entry is WebGPU-only (async renderer.init() that hangs in embedded/headless
+// panes). The /legacy entry provides a synchronous classic WebGLRenderer, which is what this scene
+// (plain three materials) needs. Both builds share the same store/context module.
+import { Canvas } from '@react-three/fiber/legacy'
 import type { Level, Space } from '../api/types'
-import { pointInPoly } from '../util'
+import { pointInPoly, zoneCentreXY } from '../geometry'
+import { venueWords } from '../venueWords'
 import { FloorPlan, type Dot, type FloorView } from './FloorPlan'
 import { Scene } from './floor3d/Scene'
+import { NetworkHits3D } from './network/NetworkLayer3D'
+import { NetworkOverlay } from './network/NetworkOverlay'
+import { useNetModel, type NetModel } from './network/netModel'
+import { useNetOn, type NetScope } from './network/netStore'
 import { ISO_AZ, ISO_EL, bboxOf, newCtl, type Ctl, type LabelDef, type Rect } from './floor3d/shared'
 
 // ---------------------------------------------------------------- 3D / Plan choice, remembered and shared between views
 
 const KEY = 'flowline.floor.view'
+const OPT3D = 'flowline.floor.3d'
 type Mode = '3d' | 'plan'
 const subs = new Set<() => void>()
+const optSubs = new Set<() => void>()
+
+/** On a public link we cannot trust WebGPU: it can report a working adapter and still draw nothing.
+ * Start with the flat SVG plan (always renders) and let the visitor opt into 3D. On localhost,
+ * where the demo laptop has a real GPU, 3D stays the default. A phone-sized screen always starts on
+ * the flat plan: it is lighter and its labels stay readable in a small stage. `?2d` / `?3d` and the
+ * person's own choice (the 3D / 2D plan buttons) override. */
+function preferFlat(): boolean {
+  try {
+    const q = new URLSearchParams(window.location.search)
+    if (q.has('2d')) return true
+    if (q.has('3d')) return false
+    const saved = localStorage.getItem(OPT3D)
+    if (saved === '1') return false
+    if (saved === '0') return true
+    if (window.matchMedia('(max-width: 760px)').matches) return true
+    return !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname)
+  } catch {
+    return false
+  }
+}
+const setOpt3d = (on: boolean) => {
+  try {
+    localStorage.setItem(OPT3D, on ? '1' : '0')
+  } catch {
+    /* private mode */
+  }
+}
+
 const readMode = (): Mode => {
   try {
     return localStorage.getItem(KEY) === 'plan' ? 'plan' : '3d'
@@ -18,7 +56,7 @@ const readMode = (): Mode => {
     return '3d'
   }
 }
-export function useViewMode(): [Mode, (m: Mode) => void] {
+function useViewMode(): [Mode, (m: Mode) => void] {
   const [m, setM] = useState<Mode>(readMode)
   useEffect(() => {
     const f = () => setM(readMode())
@@ -29,19 +67,36 @@ export function useViewMode(): [Mode, (m: Mode) => void] {
     try {
       localStorage.setItem(KEY, v)
     } catch {
-      /* private mode: keep going */
+      /* private mode */
     }
     subs.forEach((f) => f())
   }, [])
   return [m, set]
 }
 
+/** Every Floor3D on the page shares the 3D/flat choice (there can be two panes side by side). */
+function choose3d(on: boolean): void {
+  setOpt3d(on)
+  if (on) drop2d()
+  optSubs.forEach((f) => f())
+}
+function useFlatPreference(): [boolean, (flat: boolean) => void] {
+  const [flat, setFlat] = useState(preferFlat)
+  useEffect(() => {
+    const f = () => setFlat(preferFlat())
+    optSubs.add(f)
+    return () => void optSubs.delete(f)
+  }, [])
+  const set = useCallback((v: boolean) => choose3d(!v), [])
+  return [flat, set]
+}
+
 // ---------------------------------------------------------------- capability + failure fallback to the SVG plan
 
 let gpuOk: boolean | null = null
 function canRender3D(): boolean {
-  // '?2d' forces the flat plan: useful on machines without a real GPU and for automated checks.
-  if (new URLSearchParams(window.location.search).has('2d')) return false
+  // `?2d` only sets the INITIAL view (see preferFlat); it must not block the "View in 3D" button,
+  // otherwise clicking the button on a ?2d link silently does nothing.
   if (gpuOk !== null) return gpuOk
   try {
     const c = document.createElement('canvas')
@@ -50,6 +105,18 @@ function canRender3D(): boolean {
     gpuOk = false
   }
   return gpuOk
+}
+
+/** Drop a `?2d` override once the visitor explicitly chooses 3D, so a reload keeps their choice. */
+function drop2d(): void {
+  try {
+    const u = new URL(window.location.href)
+    if (!u.searchParams.has('2d')) return
+    u.searchParams.delete('2d')
+    window.history.replaceState(null, '', `${u.pathname}${u.search}${u.hash}`)
+  } catch {
+    /* some embedded browsers disallow replaceState: localStorage still remembers the choice */
+  }
 }
 
 class Boundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
@@ -68,10 +135,6 @@ class Boundary extends Component<{ fallback: ReactNode; children: ReactNode }, {
 // ---------------------------------------------------------------- labels
 
 const LEVEL_WORD: Record<Level, string> = { clear: 'clear', busy: 'busy', crowded: 'crowded', blocked: 'blocked' }
-const centroid = (poly: [number, number][]) => {
-  const b = bboxOf(poly)
-  return { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }
-}
 
 export interface Floor3DProps {
   space: Space
@@ -83,20 +146,42 @@ export interface Floor3DProps {
   /** override view.smooth: tween between frames by id (live stream) instead of placing directly (replay) */
   smooth?: boolean
   className?: string
+  /** Escape hatch when the WebGPU canvas draws nothing on this device. */
+  onFlat?: () => void
+  /** Show the Network layer (devices and links) when its toggle is on: 'live' starts on, 'sim' starts off. */
+  netScope?: NetScope
 }
 
 export function Floor3D(props: Floor3DProps) {
   const { space, view } = props
-  const flat = <FloorPlan space={space} view={{ ...view, dots: props.dots ?? view.dots, smooth: props.smooth ?? view.smooth }} className={props.className} />
-  if (!canRender3D()) return flat
+  const [flatFirst, setFlat] = useFlatPreference()
+  const netOn = useNetOn(props.netScope ?? 'live')
+  const network = useNetModel(space, !!props.netScope && netOn)
+  const flat = <FloorPlan space={space} view={{ ...view, dots: props.dots ?? view.dots, smooth: props.smooth ?? view.smooth }} className={props.className} network={network} />
+  if (flatFirst || !canRender3D()) {
+    return (
+      <div className={`f3d-flat ${props.className ?? ''}`}>
+        {flat}
+        {network && <NetworkOverlay m={network} />}
+        <button
+          type="button"
+          className="f3d-try"
+          title="Needs WebGL2 or WebGPU. If the 3D floor stays blank, use the flat plan."
+          onClick={() => setFlat(false)}
+        >
+          View in 3D
+        </button>
+      </div>
+    )
+  }
   return (
     <Boundary fallback={flat}>
-      <Floor3DInner {...props} />
+      <Floor3DInner {...props} network={network} onFlat={() => setFlat(true)} />
     </Boundary>
   )
 }
 
-function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp, className }: Floor3DProps) {
+function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp, className, onFlat, network }: Floor3DProps & { network: NetModel | null }) {
   const dots = dotsProp ?? view.dots
   const smooth = smoothProp ?? view.smooth ?? false
   const [mode, setMode] = useViewMode()
@@ -106,35 +191,21 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
 
   const rootRef = useRef<HTMLDivElement | null>(null)
   const defsRef = useRef<LabelDef[]>([])
-  const [visible, setVisible] = useState(true)
   const [renderer, setRenderer] = useState('')
 
-  // only animate while on screen and the tab is visible
-  useEffect(() => {
-    const el = rootRef.current
-    if (!el) return
-    let inView = true
-    const apply = () => setVisible(inView && !document.hidden)
-    const io = new IntersectionObserver((e) => {
-      inView = e[0]?.isIntersecting ?? true
-      apply()
-    })
-    io.observe(el)
-    document.addEventListener('visibilitychange', apply)
-    return () => {
-      io.disconnect()
-      document.removeEventListener('visibilitychange', apply)
-    }
-  }, [])
+  // NOTE: no visibility/frameloop gating here. `document.hidden` is permanently true in some
+  // embedded and headless browsers, and IntersectionObserver can also report the pane as
+  // off-screen there. Either one used to set frameloop="never", so the 3D floor never drew a
+  // single frame (blank black canvas). The scene is cheap; always render it.
 
-  // pointer input: orbit (3D) or pan (Plan), wheel zoom
+  // pointer input: drag to move the floor (3D and Plan), wheel zoom
   useEffect(() => {
     const el = rootRef.current
     if (!el) return
     const c = ctl.current
     let drag: { x: number; y: number } | null = null
     const down = (e: PointerEvent) => {
-      if ((e.target as HTMLElement).closest('.f3d-ui')) return
+      if ((e.target as HTMLElement).closest('.f3d-ui, .net-pin-pos, .net-card')) return
       drag = { x: e.clientX, y: e.clientY }
       el.setPointerCapture(e.pointerId)
       el.classList.add('drag')
@@ -145,8 +216,11 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
       const dy = e.clientY - drag.y
       drag = { x: e.clientX, y: e.clientY }
       if (c.mode === '3d') {
-        c.az -= dx * 0.008
-        c.el = Math.min((82 * Math.PI) / 180, Math.max((12 * Math.PI) / 180, c.el + dy * 0.006))
+        // fixed isometric angle: a drag slides the floor, it never turns it
+        const lim = Math.max(space.width_m, space.depth_m) * 0.75
+        const z = Math.max(1, c.zoom)
+        c.sx = Math.min(lim, Math.max(-lim, c.sx - dx / z))
+        c.sy = Math.min(lim, Math.max(-lim, c.sy + dy / z))
       } else {
         const zoom = Math.max(1, (el.clientWidth * 0.9) / (space.width_m * 1.15)) * c.cuzp
         c.panx = Math.min(space.width_m / 2, Math.max(-space.width_m / 2, c.panx - dx / zoom))
@@ -183,6 +257,7 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
     c.az = ISO_AZ
     c.el = ISO_EL
     c.uz = 1
+    c.sx = c.sy = 0
   }
   const resetPlan = () => {
     const c = ctl.current
@@ -211,6 +286,7 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
     const out: LabelDef[] = []
     const entry = space.zones.find((z) => z.kind === 'entry')
     const queues = space.zones.filter((z) => z.kind === 'queue')
+    const vw = venueWords(space)
     const lw = LEVEL_WORD[view.walkway]
     const worst = view.walkway === 'crowded' || view.walkway === 'blocked'
     if (passage) {
@@ -233,11 +309,11 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
       out.push({ id: 'entry', text: view.entrance === 'clear' ? '01 Entry' : `01 Entry · ${LEVEL_WORD[view.entrance]}`, x: (eb.x0 + eb.x1) / 2, y: eb.y1 - 0.3, tone: view.entrance === 'clear' ? 'blue' : view.entrance === 'blocked' ? 'red' : 'amber', pref: [-1, -1], prio: 1, visible: true })
     }
     queues.forEach((q, i) => {
-      const c = centroid(q.poly)
+      const c = zoneCentreXY(q.poly)
       const waiting = dots.filter((d) => d.k === 'waiting' && pointInPoly([d.x, d.y], q.poly)).length
       out.push({
         id: `line${i}`,
-        text: `0${i === 0 ? 2 : 4} Line · Till ${i + 1}`,
+        text: `0${i === 0 ? 2 : 4} Line · ${vw.Lane} ${i + 1}`,
         x: c.x,
         y: c.y,
         tone: 'blue',
@@ -256,18 +332,21 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
   }
 
   return (
+    // Uses fiber's /legacy (classic WebGLRenderer) entry — see the import at the top. The main
+    // entry is WebGPU-only with an async init() that never resolves in embedded panes. The 3D floor
+    // therefore paints everywhere, without waiting on a GPU adapter that may never appear.
     <div ref={rootRef} className={`f3d ${className ?? ''}`} data-renderer={renderer} data-mode={mode} role="img" aria-label={`3D floor view of ${space.name}`}>
       <Canvas
         orthographic
-        frameloop={visible ? 'always' : 'never'}
+        frameloop="always"
         dpr={[1, 2]}
+        // Classic WebGLRenderer: no async WebGPU init() to hang in embedded/headless panes.
+        // The scene only uses standard three materials, so nothing is lost.
+        gl={{ antialias: true, alpha: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' }}
         camera={{ position: [-30, 40, 40], zoom: 20, near: 1, far: 300 }}
-        onCreated={(s) => {
-          const r = s.renderer as unknown as { backend?: { isWebGPUBackend?: boolean; isWebGLBackend?: boolean } }
-          setRenderer(r.backend?.isWebGPUBackend ? 'webgpu' : r.backend?.isWebGLBackend ? 'webgl2 (WebGPURenderer fallback backend)' : 'unknown')
-        }}
+        onCreated={() => setRenderer('webgl2')}
       >
-        <Scene space={space} ctl={ctl.current} dots={dots} smooth={smooth} walkway={view.walkway} entrance={view.entrance} lanesOpen={view.lanesOpen} hatch={hatch} defsRef={defsRef} rootRef={rootRef} />
+        <Scene space={space} ctl={ctl.current} dots={dots} smooth={smooth} walkway={view.walkway} entrance={view.entrance} lanesOpen={view.lanesOpen} openById={view.openById} hatch={hatch} defsRef={defsRef} rootRef={rootRef} preview={view.preview} network={network} />
       </Canvas>
 
       <div className="f3d-labels" aria-hidden="true">
@@ -280,12 +359,16 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
         ))}
       </div>
 
+      {network && <NetworkHits3D m={network} />}
+      {network && <NetworkOverlay m={network} />}
+
       <div className="f3d-ui" data-block>
         <div className="f3d-seg" role="group" aria-label="View">
           <button type="button" className={mode === '3d' ? 'on' : ''} onClick={() => setM('3d')}>3D</button>
           <button type="button" className={mode === 'plan' ? 'on' : ''} onClick={() => setM('plan')}>Plan</button>
         </div>
         <button type="button" className="f3d-reset" onClick={mode === '3d' ? reset : resetPlan} title="Reset view">Reset view</button>
+        {onFlat && <button type="button" className="f3d-reset" onClick={onFlat} title="Flat plan works on every device">2D plan</button>}
       </div>
     </div>
   )

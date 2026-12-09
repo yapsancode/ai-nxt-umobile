@@ -1,7 +1,11 @@
 import { useMemo } from 'react'
-import type { Frame, Level, Los, PlanSample, Pt, Space } from '../api/types'
-import { bbox, losOf, pointInPoly } from '../util'
+import { isSelfService, type Frame, type Level, type Los, type PlanSample, type Pt, type Space } from '../api/types'
+import { bbox, pointInPoly } from '../geometry'
+import { losOf } from '../util'
 import { useTheme, type Palette } from '../theme'
+import { venueWords } from '../venueWords'
+import { NetworkLayer2D } from './network/NetworkLayer2D'
+import type { NetModel } from './network/netModel'
 
 export type DotKind = 'shopper' | 'passer' | 'staff' | 'group' | 'waiting'
 export interface Dot {
@@ -16,11 +20,34 @@ export interface Dot {
 export interface FloorView {
   dots: Dot[]
   lanesOpen: number
+  /** Open state per checkout id, from the live stream. Any checkout can be opened or closed by
+   *  name, so "the first N are open" is wrong; replays without it fall back to that rule. */
+  openById?: Record<string, boolean>
   walkway: Level
   entrance: Level
   heat?: Frame['heat'] | null
   smooth?: boolean
   spillLabel?: boolean
+  /** Team members with a known spot (metres), drawn as lettered markers. */
+  team?: TeamMarker[]
+  /** Where open tasks want someone to go. */
+  pins?: TaskPin[]
+  /** A line option's path in metres (head first), drawn faintly: the Simulate preview. */
+  preview?: [number, number][] | null
+}
+export interface TeamMarker {
+  id: string
+  name: string
+  x: number
+  y: number
+  status: 'free' | 'on_task' | 'offline'
+}
+export interface TaskPin {
+  x: number
+  y: number
+  label?: string
+  /** sent: waiting for someone; accepted: someone is on it */
+  state: 'sent' | 'accepted' | 'on_way'
 }
 
 export type DotColors = Record<DotKind, string>
@@ -35,7 +62,44 @@ export function viewFromFrame(f: Frame, heat = false): FloorView {
     serving: p.state === 'serving',
   }))
   const lv = (l: Los): Level => (l === 'A' || l === 'B' ? 'clear' : l === 'C' ? 'busy' : l === 'D' ? 'crowded' : 'blocked')
-  return { dots, lanesOpen: f.lanes_open, walkway: lv(f.passage.los), entrance: lv(f.entrance.los), heat: heat ? f.heat : null, smooth: true }
+  const openById: Record<string, boolean> = {}
+  for (const l of f.lanes ?? []) if (l.id) openById[l.id] = l.open
+  return { dots, lanesOpen: f.lanes_open, openById, walkway: lv(f.passage.los), entrance: lv(f.entrance.los), heat: heat ? f.heat : null, smooth: true }
+}
+
+type SpaceLane = Space['service_points'][number]['lanes'][number]
+
+/** Is each checkout of the plan open (same order as the plan's lanes)? Self-checkouts are always
+ *  open. Without per-id states (replays), the first `lanesOpen` staffed checkouts are. */
+export function laneOpenFlags(space: Space, view: Pick<FloorView, 'lanesOpen' | 'openById'>): boolean[] {
+  const lanes: SpaceLane[] = space.service_points.flatMap((sp) => sp.lanes)
+  let staffed = 0
+  return lanes.map((l) => {
+    const known = view.openById?.[l.id]
+    if (known !== undefined) return known
+    if (isSelfService(l.kind)) return true
+    return staffed++ < view.lanesOpen
+  })
+}
+
+/** A counter shows as staffed when an open checkout stands at it (nearest checkout within 3 m). */
+export function counterOpenFlags(space: Space, flags: boolean[]): (id: string) => boolean {
+  const lanes = space.service_points.flatMap((sp) => sp.lanes)
+  const counters = space.fixtures.filter((f) => f.kind === 'counter')
+  const on = new Set<string>()
+  lanes.forEach((l, i) => {
+    if (!flags[i]) return
+    let best: { id: string; d: number } | null = null
+    for (const c of counters) {
+      const b = bbox(c.poly)
+      const dx = Math.max(b.x0 - l.pos[0], 0, l.pos[0] - b.x1)
+      const dy = Math.max(b.y0 - l.pos[1], 0, l.pos[1] - b.y1)
+      const d = Math.hypot(dx, dy)
+      if (d <= 3 && (!best || d < best.d)) best = { id: c.id, d }
+    }
+    if (best) on.add(best.id)
+  })
+  return (id) => on.has(id)
 }
 
 const CODE: DotKind[] = ['shopper', 'passer', 'staff', 'group', 'waiting']
@@ -102,7 +166,7 @@ function zoneCands(b: Box, fs: number): Cand[] {
   ]
 }
 
-export function FloorPlan({ space, view, className }: { space: Space; view: FloorView; className?: string }) {
+export function FloorPlan({ space, view, className, network }: { space: Space; view: FloorView; className?: string; network?: NetModel | null }) {
   const { palette: P } = useTheme()
   const C = { wall: P.wall, ink: P.ink, sub: P.sub, dim: P.dim, fix: P.fix, fixL: P.fixL, link: P.link, blue: P.blue, red: P.red, amber: P.amber, green: P.green, bg: P.planBg }
   const DOT_COLOR = dotColors(P)
@@ -118,17 +182,22 @@ export function FloorPlan({ space, view, className }: { space: Space; view: Floo
   const queues = space.zones.filter((z) => z.kind === 'queue')
   const lanes = space.service_points.flatMap((sp) => sp.lanes)
   const counters = space.fixtures.filter((f) => f.kind === 'counter')
+  const openKey = JSON.stringify(view.openById ?? {}) + view.lanesOpen
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the open states' content
+  const laneOpen = useMemo(() => laneOpenFlags(space, view), [space, openKey])
+  const counterOn = useMemo(() => counterOpenFlags(space, laneOpen), [space, laneOpen])
 
   const spill = useMemo(() => (passage ? view.dots.filter((d) => d.k === 'waiting' && pointInPoly([d.x, d.y], passage.poly)) : []), [view.dots, passage])
   const spillKey = spill.length === 0 ? '' : `${Math.round(Math.min(...spill.map((d) => d.x)))}-${Math.round(Math.max(...spill.map((d) => d.x)))}`
 
-  // label layout: tills first, then areas, then the spill callout; each avoids what is already placed
+  // label layout: checkouts first, then areas, then the spill callout; each avoids what is already placed
   const layout = useMemo(() => {
     const taken: Box[] = []
+    const vw = venueWords(space)
     for (const f of space.fixtures) if (f.kind !== 'barrier') taken.push(bbox(f.poly))
     const tillBadges = lanes.map((l, i) => {
-      const open = i < view.lanesOpen
-      const text = `Till ${i + 1} · ${open ? 'open' : 'closed'}`
+      const open = laneOpen[i]
+      const text = `${l.label ?? `${l.kind === 'self_checkout' ? 'Self-checkout' : l.kind === 'kiosk' ? 'Kiosk' : vw.Lane} ${i + 1}`} · ${open ? 'open' : 'closed'}`
       const near = counters
         .map((c) => ({ c, b: bbox(c.poly) }))
         .sort((a, b) => Math.hypot(l.pos[0] - (a.b.x0 + a.b.x1) / 2, l.pos[1] - (a.b.y0 + a.b.y1) / 2) - Math.hypot(l.pos[0] - (b.b.x0 + b.b.x1) / 2, l.pos[1] - (b.b.y0 + b.b.y1) / 2))[0]
@@ -141,7 +210,7 @@ export function FloorPlan({ space, view, className }: { space: Space; view: Floo
     const areas: Placed[] = []
     const fs = 0.42
     if (passage) areas.push(place('Walkway', fs, C.ink, zoneCands(bbox(passage.poly), fs), taken, bounds))
-    queues.forEach((q, i) => areas.push(place(`Line for till ${i + 1}`, fs, C.ink, zoneCands(bbox(q.poly), fs), taken, bounds)))
+    queues.forEach((q, i) => areas.push(place(`Line for ${vw.lane} ${i + 1}`, fs, C.ink, zoneCands(bbox(q.poly), fs), taken, bounds)))
     if (entry) areas.push(place('Entrance', fs, C.ink, zoneCands(bbox(entry.poly), fs), taken, bounds))
     let spillLbl: Placed | null = null
     let br: Box | null = null
@@ -155,7 +224,7 @@ export function FloorPlan({ space, view, className }: { space: Space; view: Floo
     }
     return { tillBadges, areas, spillLbl, br }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [space, view.lanesOpen, spillKey, P])
+  }, [space, laneOpen, spillKey, P])
 
   const heat = view.heat
   const heatCells = useMemo(() => {
@@ -205,8 +274,7 @@ export function FloorPlan({ space, view, className }: { space: Space; view: Floo
             </g>
           )
         }
-        const counterIdx = f.kind === 'counter' ? counters.findIndex((c) => c.id === f.id) : -1
-        const on = counterIdx >= 0 && counterIdx < view.lanesOpen
+        const on = f.kind === 'counter' && counterOn(f.id)
         return (
           <polygon
             key={f.id}
@@ -260,6 +328,32 @@ export function FloorPlan({ space, view, className }: { space: Space; view: Floo
         })}
       </g>
 
+      {/* task pins and team markers (W1 team) */}
+      {(view.pins ?? []).map((p, i) => (
+        <g key={`pin${i}`} transform={`translate(${p.x} ${p.y})`}>
+          <circle r={0.95} fill={C.link} fillOpacity={0.18} stroke={C.link} strokeWidth={0.07} strokeDasharray={p.state === 'sent' ? '0.2 0.15' : undefined} />
+          <circle r={0.28} fill={C.link} />
+          {p.label && (
+            <text y={-1.15} textAnchor="middle" fontFamily="Inter, sans-serif" fontSize={0.42} fontWeight={600} fill={C.ink} {...halo}>
+              {p.state === 'sent' ? `${p.label} · waiting` : `${p.label} · on it`}
+            </text>
+          )}
+        </g>
+      ))}
+      {(view.team ?? []).map((t) => {
+        const col = t.status === 'free' ? C.green : t.status === 'on_task' ? C.link : C.sub
+        return (
+          <g key={`tm${t.id}`} transform={`translate(${t.x} ${t.y})`} opacity={t.status === 'offline' ? 0.55 : 1}>
+            <circle r={0.62} fill={C.bg} stroke={col} strokeWidth={0.13} strokeDasharray={t.status === 'offline' ? '0.2 0.15' : undefined} />
+            <text y={0.2} textAnchor="middle" fontFamily="Inter, sans-serif" fontSize={0.55} fontWeight={700} fill={C.ink}>
+              {t.name.trim().charAt(0).toUpperCase()}
+            </text>
+          </g>
+        )
+      })}
+
+      {network && <NetworkLayer2D space={space} m={network} />}
+
       {/* labels, one each */}
       {layout.areas.map((a) => (
         <text key={a.text} x={a.x} y={a.y} textAnchor={a.anchor} fontFamily="Inter, sans-serif" fontSize={a.fs} fontWeight={500} fill={a.fill} {...halo}>
@@ -281,6 +375,15 @@ export function FloorPlan({ space, view, className }: { space: Space; view: Floo
         <text x={layout.spillLbl.x} y={layout.spillLbl.y} textAnchor={layout.spillLbl.anchor} fontFamily="Inter, sans-serif" fontSize={layout.spillLbl.fs} fontWeight={600} fill={C.red} {...halo}>
           {layout.spillLbl.text}
         </text>
+      )}
+      {view.preview && view.preview.length > 1 && (
+        <g className="line-preview" pointerEvents="none">
+          <polyline points={view.preview.map((q) => q.join(',')).join(' ')} fill="none" stroke="#7ED79B" strokeOpacity={0.3} strokeWidth={0.7} strokeLinecap="round" strokeLinejoin="round" />
+          <polyline points={view.preview.map((q) => q.join(',')).join(' ')} fill="none" stroke="#7ED79B" strokeOpacity={0.9} strokeWidth={0.06} strokeDasharray="0.25 0.2" strokeLinecap="round" strokeLinejoin="round" />
+          <text x={view.preview[view.preview.length - 1][0]} y={view.preview[view.preview.length - 1][1] - 0.55} textAnchor="middle" fontFamily="Inter, sans-serif" fontSize={0.42} fontWeight={600} fill="#7ED79B" {...halo}>
+            line waits here
+          </text>
+        </g>
       )}
     </svg>
   )

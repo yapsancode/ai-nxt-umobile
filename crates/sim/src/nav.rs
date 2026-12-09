@@ -139,29 +139,48 @@ pub struct Nav {
     line_of_sight: bool,
 }
 
+/// A hash of everything the walkability grid and the straight-line test depend on.
+fn geometry_hash(space: &Space) -> u64 {
+    use std::hash::{Hash, Hasher};
+    fn pts(h: &mut impl Hasher, poly: &[Pt]) {
+        for p in poly {
+            p[0].to_bits().hash(h);
+            p[1].to_bits().hash(h);
+        }
+        poly.len().hash(h);
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for f in &space.fixtures {
+        pts(&mut h, &f.poly);
+        (f.kind == FixtureKind::Barrier).hash(&mut h);
+    }
+    for w in &space.walls {
+        pts(&mut h, &[w.a, w.b]);
+    }
+    h.finish()
+}
+
 /// Navigation is a pure function of the floor plan, so every `Sim` (a plan's fresh start, each
 /// what-if fork, a rebuilt floor) of the same plan shares one grid and one cache of distance fields.
 static SHARED: OnceLock<Mutex<HashMap<String, Nav>>> = OnceLock::new();
 
 impl Nav {
     pub fn new(space: &Space) -> Nav {
+        // A plan edited in the floor-plan editor keeps its id, so the key covers the geometry itself.
         let key = format!(
-            "{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{:x}",
             space.id,
             space.width_m,
             space.depth_m,
-            space.fixtures.len(),
-            space.walls.len(),
-            space.zones.len()
+            geometry_hash(space)
         );
         let shared = SHARED.get_or_init(|| Mutex::new(HashMap::new()));
         let mut map = shared.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= 12 && !map.contains_key(&key) {
+            // plans edited many times: forget the old grids (running sims keep their own copy)
+            map.clear();
+        }
         map.entry(key).or_insert_with(|| Nav::build(space)).clone()
-    }
-
-    /// Distance fields computed so far (a memory gauge: each is one f32 per grid cell).
-    pub fn cached_fields(&self) -> usize {
-        self.cache.lock().expect("nav cache").len()
     }
 
     fn build(space: &Space) -> Nav {

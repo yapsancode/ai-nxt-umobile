@@ -3,10 +3,17 @@ target/
 node_modules/
 dist/
 
+# WIP explainer-video project: ~5 GB of renders/media; not part of Flowline.
+# Kept on disk, hidden from git so a `git add -A` can't stage it.
+docs/flowline-explainer-video/
+# WIP "why" video: ~3 GB of renders/media; same rule as above.
+docs/flowline-why-video/
+
 # local data (settings with API keys)
 data/
 web/node_modules/
 web/dist/
 
-# local agent workspace data
-.workbuddy-ai/
+# logs and backups
+*.log
+*.bak

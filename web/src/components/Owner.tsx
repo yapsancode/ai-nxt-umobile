@@ -1,9 +1,10 @@
 import type { Frame, Level } from '../api/types'
-import { LEVEL_TONE, LEVEL_WORD, pointInPoly } from '../util'
+import { pointInPoly } from '../geometry'
+import { LEVEL_TONE, LEVEL_WORD } from '../util'
 import type { Space } from '../api/types'
 import { Icon, type IconName } from './Icon'
 
-export const LEVEL_ICON: Record<Level, IconName> = { clear: 'check', busy: 'clock', crowded: 'alert', blocked: 'ban' }
+const LEVEL_ICON: Record<Level, IconName> = { clear: 'check', busy: 'clock', crowded: 'alert', blocked: 'ban' }
 
 export function LevelChip({ level }: { level: Level }) {
   return (
@@ -14,7 +15,7 @@ export function LevelChip({ level }: { level: Level }) {
   )
 }
 
-export const PLAN_STARTING = 'Planner is starting up, try again in a moment.'
+const PLAN_STARTING = 'Planner is starting up, try again in a moment.'
 
 export function planErrorText(e: unknown): string {
   const m = e instanceof Error ? e.message : ''

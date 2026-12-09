@@ -22,6 +22,13 @@ export interface Ctl {
   cuzp: number
   cpx: number
   cpz: number
+  /** 3D view: how far the view has been dragged, in metres along screen right / up (target and damped) */
+  sx: number
+  sy: number
+  csx: number
+  csy: number
+  /** pixels per metre the rig last drew with, so a drag moves the floor exactly under the finger */
+  zoom: number
 }
 
 export const ISO_AZ = (45 * Math.PI) / 180
@@ -49,6 +56,11 @@ export function newCtl(mode: 'plan' | '3d'): Ctl {
     cuzp: 1,
     cpx: 0,
     cpz: 0,
+    sx: 0,
+    sy: 0,
+    csx: 0,
+    csy: 0,
+    zoom: 20,
   }
 }
 

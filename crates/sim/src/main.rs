@@ -5,7 +5,7 @@
 //!   cargo run -p sim -- --preset spot --minutes 4 --whatif
 //!   cargo run -p sim -- --eval
 //!   cargo run -p sim -- --site mall-supermarket --preset spot --seed 42 --minutes 10
-//!   cargo run -p sim -- --site mall-supermarket --erlang      (queueing-theory check of the tills)
+//!   cargo run -p sim -- --site mall-supermarket --erlang      (queueing-theory check of the checkouts)
 //!   cargo run -p sim -- --preset spot --json        (one snapshot per 30 s as JSON lines)
 
 use sim::{Barrier, Controls, DT, Preset, ScenarioEvent, Sim, evaluate, whatif};
@@ -13,7 +13,7 @@ use space::Space;
 
 fn usage() -> ! {
     eprintln!(
-        "usage: sim [--preset observe|spot|respond] [--seed N] [--minutes M]\n           [--checkout PER_MIN] [--passers PER_MIN] [--service S] [--walk M_PER_S]\n           [--site demo-concourse|mall-supermarket] [--tills N] [--lane2] [--folded] [--reroute] [--single-line]\n           [--event rush|group|camera|break|observe|spot|respond@SECONDS]\n           [--whatif] [--eval] [--runs N] [--erlang] [--json]"
+        "usage: sim [--preset observe|spot|respond] [--seed N] [--minutes M]\n           [--checkout PER_MIN] [--passers PER_MIN] [--service S] [--walk M_PER_S]\n           [--site demo-concourse|mall-supermarket] [--checkouts N] [--lane2] [--folded] [--reroute] [--single-line]\n           [--event rush|group|camera|break|observe|spot|respond@SECONDS]\n           [--whatif] [--eval] [--runs N] [--erlang] [--json]"
     );
     std::process::exit(2)
 }
@@ -37,7 +37,7 @@ fn main() {
     let mut do_whatif = false;
     let mut do_eval = false;
     let mut do_erlang = false;
-    let mut runs = 3u64;
+    let mut runs = sim::eval::EVAL_RUNS;
     let mut json = false;
     let mut events: Vec<(f64, ScenarioEvent)> = vec![];
     let mut presets_at: Vec<(f64, Preset)> = vec![];
@@ -59,7 +59,7 @@ fn main() {
             "--site" => {
                 val(&mut i);
             }
-            "--tills" => c.tills = num(val(&mut i)) as u32,
+            "--tills" | "--checkouts" => c.tills = num(val(&mut i)) as u32,
             "--lane2" => {
                 c.lane2 = true;
                 c.tills = c.tills.max(2);
@@ -73,7 +73,7 @@ fn main() {
             "--runs" => runs = num(val(&mut i)).max(1.0) as u64,
             "--json" => json = true,
             "--plan" => {
-                // --plan lunch_rush:30:1   (situation : crowd % : tills at start)
+                // --plan lunch_rush:30:1   (situation : crowd % : checkouts at start)
                 let v = val(&mut i);
                 let mut it = v.split(':');
                 let situation =
@@ -90,9 +90,7 @@ fn main() {
                         crowd_pct,
                         lanes,
                         minutes,
-                        service_s: None,
-                        action: None,
-                        action_at_s: None,
+                        ..sim::plan::PlanRequest::default()
                     },
                 );
                 println!(
@@ -141,7 +139,7 @@ fn main() {
     if do_erlang {
         let tills = c.tills.max(1);
         println!(
-            "{}: {} staffed tills as one M/G/c pool, service {:.0} s (gamma, CV 0.5); simulation: tills only, 3 seeds x 300 min, walk to the queue taken off
+            "{}: {} staffed checkouts as one M/G/c pool, service {:.0} s (gamma, CV 0.5); simulation: checkouts only, 3 seeds x 300 min, walk to the queue taken off
 ",
             space.name, tills, c.service_s
         );

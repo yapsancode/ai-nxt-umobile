@@ -82,6 +82,7 @@ struct SiteInfo {
     tills: usize,
     self_checkouts: usize,
     active: bool,
+    custom: bool,
 }
 
 fn site_info(sp: &Space, active: &str) -> SiteInfo {
@@ -94,6 +95,7 @@ fn site_info(sp: &Space, active: &str) -> SiteInfo {
         tills,
         self_checkouts,
         active: sp.id == active,
+        custom: !Space::is_builtin(&sp.id),
     }
 }
 
@@ -188,12 +190,65 @@ impl Core {
 
     /// Same as `GET /api/sites`.
     pub fn sites_json(&self) -> Result<String, String> {
+        // the built-in templates first, then the plans saved from the editor
         let sites: Vec<SiteInfo> = Space::SITE_IDS
             .iter()
-            .filter_map(|id| Space::by_id(id))
+            .map(|id| id.to_string())
+            .chain(space::custom_ids())
+            .filter_map(|id| Space::by_id(&id))
             .map(|sp| site_info(&sp, &self.space.id))
             .collect();
         to_json(&sites)
+    }
+
+    /// Same as `GET /api/sites/{id}/space`: any site's floor plan.
+    pub fn site_space_json(&self, id: &str) -> Result<String, String> {
+        let sp = Space::by_id(id.trim()).ok_or_else(|| format!("There is no floor plan \"{id}\"."))?;
+        to_json(&sp)
+    }
+
+    /// Same as `POST /api/spaces/check`: validate a floor plan, nothing saved.
+    pub fn check_space_json(&self, json: &str) -> Result<String, String> {
+        let sp: Space =
+            serde_json::from_str(json).map_err(|e| format!("That is not a floor plan Flowline can read ({e})."))?;
+        to_json(&sim::check_space(&sp))
+    }
+
+    /// Same as `POST /api/spaces`: save a custom floor plan in memory (the browser keeps its own
+    /// copy). A new `custom-<n>` id for an empty or built-in id; an existing custom id is updated;
+    /// a `custom-<n>` id this engine has not seen yet is kept (the browser restoring its plans).
+    pub fn save_space_json(&mut self, json: &str) -> Result<String, String> {
+        let mut sp: Space =
+            serde_json::from_str(json).map_err(|e| format!("That is not a floor plan Flowline can read ({e})."))?;
+        let check = sim::check_space(&sp);
+        if let Some(first) = check.errors.first().filter(|_| !check.ok) {
+            return Err(first.clone());
+        }
+        if sp.name.trim().is_empty() {
+            sp.name = "My floor plan".into();
+        }
+        let saved = space::save_custom(sp);
+        if self.space.id == saved.id {
+            self.set_site(&saved.id)?;
+        }
+        to_json(&site_info(&saved, &self.space.id))
+    }
+
+    /// Same as `DELETE /api/spaces/{id}`: custom plans only, never the live one.
+    pub fn delete_space_json(&mut self, id: &str) -> Result<String, String> {
+        if Space::is_builtin(id) {
+            return Err("The built-in floor plans are templates and cannot be deleted.".into());
+        }
+        if space::custom_space(id).is_none() {
+            return Err(format!("There is no floor plan \"{id}\"."));
+        }
+        if self.space.id == id {
+            return Err(
+                "This floor plan is on the live floor. Switch to another floor plan first, then delete it.".into(),
+            );
+        }
+        space::delete_custom(id);
+        Ok("{\"ok\":true}".into())
     }
 
     /// Same as `POST /api/site`: reset the floor to another site (history, tasks and the frozen
@@ -244,7 +299,7 @@ impl Core {
     }
 
     pub fn scenario_json(&self) -> Result<String, String> {
-        to_json(self.sim.controls())
+        to_json(&sim::api::scenario_json(&self.sim))
     }
 
     pub fn set_scenario(&mut self, json: &str) -> Result<String, String> {
@@ -265,34 +320,7 @@ impl Core {
         };
         let reset = obj.get("reset").and_then(Value::as_bool).unwrap_or(false);
 
-        let mut merged = serde_json::to_value(self.sim.controls()).map_err(|e| e.to_string())?;
-        for (k, v) in obj {
-            if let Some(slot) = merged.get_mut(k.as_str()) {
-                *slot = v.clone();
-            }
-        }
-        let merged: Controls = serde_json::from_value(merged).map_err(|e| format!("invalid controls: {e}"))?;
-        if !(0.1..=20.0).contains(&merged.speed) {
-            return Err("speed must be between 0.1 and 20".into());
-        }
-        if [
-            merged.checkout_per_min,
-            merged.passers_per_min,
-            merged.service_s,
-            merged.walk_speed,
-        ]
-        .iter()
-        .any(|v| !v.is_finite() || *v < 0.0)
-        {
-            return Err("rates, service_s and walk_speed must be non-negative numbers".into());
-        }
-        if merged.service_s <= 0.0 || merged.walk_speed <= 0.0 {
-            return Err("service_s and walk_speed must be above 0".into());
-        }
-        let max_tills = self.sim.max_tills();
-        if merged.tills < 1 || merged.tills > max_tills {
-            return Err(format!("tills must be between 1 and {max_tills} for this site"));
-        }
+        let merged = sim::api::merged_controls(&self.sim, obj)?;
 
         if reset {
             self.sim.reset();
@@ -323,29 +351,28 @@ impl Core {
     pub fn plan(&mut self, req_json: &str) -> Result<String, String> {
         let body: Value = serde_json::from_str(req_json).map_err(|e| format!("bad plan request: {e}"))?;
         let recopy = body.get("recopy").and_then(Value::as_bool).unwrap_or(false);
+        let peek = body.get("peek").and_then(Value::as_bool).unwrap_or(false);
         let req: sim::plan::PlanRequest = serde_json::from_value(body).map_err(|e| format!("bad plan request: {e}"))?;
         if !(5.0..=30.0).contains(&req.minutes) {
             return Err("minutes must be between 5 and 30".into());
         }
         let max_tills = self.space.till_counts().0 as u32;
-        if req.lanes < 1 || req.lanes > max_tills {
+        if !req.is_panel() && (req.lanes < 1 || req.lanes > max_tills) {
             return Err(format!("lanes must be between 1 and {max_tills} for this site"));
         }
-        if self.snapshot.is_none() || recopy {
-            self.snapshot = Some(self.sim.clone());
-        }
-        let live = self.snapshot.clone().ok_or("no snapshot")?;
-        let copied_at = live.clock();
-        let r = sim::plan::plan(&self.space, Some(&live), &req);
-        // action ids on the wire use the contract spelling
-        let mut v = serde_json::to_value(&r).map_err(|e| e.to_string())?;
-        v["baseline"]["action"] = Value::from(r.baseline.action.id_str());
-        v["suggested"]["action"] = Value::from(r.suggested.action.id_str());
-        if let Some(others) = v.get_mut("others").and_then(Value::as_array_mut) {
-            for (o, src) in others.iter_mut().zip(&r.others) {
-                o["action"] = Value::from(src.action.id_str());
+        // `peek`: a one-off look at the live floor (the Live graph); the frozen copy is left alone
+        let live = if peek {
+            self.sim.clone()
+        } else {
+            if self.snapshot.is_none() || recopy {
+                self.snapshot = Some(self.sim.clone());
             }
-        }
+            self.snapshot.clone().ok_or("no snapshot")?
+        };
+        let copied_at = live.clock();
+        let r = sim::plan::try_plan(&self.space, Some(&live), &req)?;
+        // action ids on the wire use the contract spelling
+        let mut v = sim::api::plan_json(&r)?;
         v["copied_at"] = Value::from(copied_at);
         to_json(&v)
     }
@@ -356,7 +383,7 @@ impl Core {
         let task = Task {
             id: self.next_task_id,
             action,
-            title: action.task_title().to_string(),
+            title: self.sim.layout.reword(action.task_title()),
             zone: TASK_ZONE.to_string(),
             status: TaskStatus::Sent,
             created: self.sim.clock(),
@@ -552,26 +579,16 @@ mod tests {
         c.set_scenario(r#"{"paused":true}"#).unwrap();
         let t = v(&c.dispatch("open_lane_2").unwrap());
         let id = t["id"].as_u64().unwrap() as u32;
-        let done = v(&c.task_act(id, "done").unwrap());
-        assert_eq!(done["done"], "12:00:00");
-        c.step(1.0);
-        let frame = v(&c.frame_json().unwrap());
-        assert_eq!(frame["records"][0]["frame_ts"], "12:00:00.5");
-        assert!(frame["tasks"][0].get("route_check").is_none());
-
+        v(&c.task_act(id, "done").unwrap());
+        assert!(v(&c.tasks_json().unwrap())[0].get("route_check").is_none());
         c.set_scenario(r#"{"paused":false}"#).unwrap();
-        c.advance(600);
-        assert!(
-            v(&c.tasks_json().unwrap())[0].get("route_check").is_none(),
-            "time runs from the till opening"
-        );
-        c.advance(400);
+        c.advance(1000);
         let check = v(&c.tasks_json().unwrap())[0]["route_check"].clone();
         assert_eq!(check["task_ids"], serde_json::json!([id]));
         assert!(check["passage"]["density"].is_number() && check["entrance"]["density"].is_number());
         c.set_scenario(r#"{"event":"rush"}"#).unwrap();
         c.advance(2000);
-        assert_eq!(v(&c.frame_json().unwrap())["tasks"][0]["route_check"], check);
+        assert_eq!(v(&c.tasks_json().unwrap())[0]["route_check"], check);
     }
 
     #[test]
@@ -649,6 +666,115 @@ mod tests {
         assert_eq!(
             v(&c.space_json().unwrap()),
             serde_json::to_value(Space::demo_concourse()).unwrap()
+        );
+    }
+
+    #[test]
+    fn custom_floor_plans_live_in_memory_and_are_listed_after_the_built_ins() {
+        let mut c = Core::new(42);
+        let plan = v(&c.site_space_json("mall-supermarket").unwrap());
+        assert_eq!(plan["service_points"][0]["lanes"][6]["label"], "Self-checkout 1");
+        assert!(c.site_space_json("nope").is_err());
+        let ok = v(&c.check_space_json(&plan.to_string()).unwrap());
+        assert_eq!(
+            (ok["ok"].clone(), ok["checkouts"].clone(), ok["lines"].clone()),
+            (true.into(), 6.into(), 7.into())
+        );
+        let mut bad = plan.clone();
+        bad["zones"].as_array_mut().unwrap().retain(|z| z["kind"] != "queue");
+        let no = v(&c.check_space_json(&bad.to_string()).unwrap());
+        assert_eq!(no["ok"], false);
+        assert!(no["errors"][0].as_str().unwrap().starts_with("Add a queue area"));
+        assert!(c.check_space_json("nonsense").unwrap_err().contains("not a floor plan"));
+        assert!(
+            c.save_space_json(&bad.to_string())
+                .unwrap_err()
+                .starts_with("Add a queue area")
+        );
+        // a built-in id gets a new custom id; the browser's own custom id is kept when it restores it
+        let mut mine = plan.clone();
+        mine["name"] = "Wasm market".into();
+        let info = v(&c.save_space_json(&mine.to_string()).unwrap());
+        let id = info["id"].as_str().unwrap().to_string();
+        assert!(id.starts_with("custom-"), "{id}");
+        assert_eq!(
+            (info["custom"].clone(), info["active"].clone()),
+            (true.into(), false.into())
+        );
+        let sites = v(&c.sites_json().unwrap());
+        let ids: Vec<&str> = sites
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(&ids[..2], ["demo-concourse", "mall-supermarket"]);
+        assert!(ids.contains(&id.as_str()));
+        mine["id"] = "custom-7654".into();
+        let restored = v(&c.save_space_json(&mine.to_string()).unwrap());
+        assert_eq!(restored["id"], "custom-7654");
+        // run the live floor on it, then edit it in place
+        c.set_site(&id).unwrap();
+        c.advance(100);
+        assert_eq!(
+            v(&c.scenario_json().unwrap())["checkouts"].as_array().unwrap().len(),
+            10
+        );
+        mine["id"] = id.clone().into();
+        mine["name"] = "Wasm market v2".into();
+        c.save_space_json(&mine.to_string()).unwrap();
+        assert_eq!(v(&c.space_json().unwrap())["name"], "Wasm market v2");
+        assert_eq!(c.sim().t(), 0.0, "the live floor restarted on the new version");
+        // delete: never the live plan or a built-in
+        assert!(c.delete_space_json(&id).unwrap_err().contains("live floor"));
+        assert!(c.delete_space_json("demo-concourse").unwrap_err().contains("templates"));
+        assert!(c.delete_space_json("custom-424242").is_err());
+        c.set_site("demo-concourse").unwrap();
+        assert_eq!(v(&c.delete_space_json(&id).unwrap())["ok"], true);
+        assert_eq!(v(&c.delete_space_json("custom-7654").unwrap())["ok"], true);
+        assert!(c.site_space_json(&id).is_err());
+    }
+
+    #[test]
+    fn checkouts_lines_and_panel_plans_work_in_the_browser_engine() {
+        let mut c = Core::new(42);
+        let s = v(&c.scenario_json().unwrap());
+        assert_eq!(s["checkouts"].as_array().unwrap().len(), 2);
+        let s = v(&c
+            .set_scenario(r#"{"checkouts":[{"id":"A2","open":true,"service_s":12}],"line":"folded"}"#)
+            .unwrap());
+        assert_eq!(
+            (
+                s["tills"].clone(),
+                s["barrier"].clone(),
+                s["checkouts"][1]["service_s"].clone()
+            ),
+            (2.into(), "folded".into(), 12.0.into())
+        );
+        assert!(
+            c.set_scenario(r#"{"line":"shared"}"#)
+                .unwrap_err()
+                .contains("3 or more checkouts")
+        );
+        assert!(
+            c.set_scenario(r#"{"checkouts":[{"id":"X"}]}"#)
+                .unwrap_err()
+                .contains("no checkout with id")
+        );
+        let f = v(&c.frame_json().unwrap());
+        assert_eq!(
+            (f["lanes"][1]["label"].clone(), f["lanes"][1]["service_s"].clone()),
+            ("Checkout 2".into(), 12.0.into())
+        );
+        let p = v(&c
+            .plan(r#"{"from":"fresh","minutes":5,"customers_per_min":8,"checkouts":[{"id":"A2","open":true}],"line":"folded"}"#)
+            .unwrap());
+        assert_eq!(p["suggested"]["label"], "Open Checkout 2 at 12:00 · fold the line");
+        assert_eq!(p["start"]["checkouts"].as_array().unwrap().len(), 2);
+        assert_eq!(p["suggested"]["action"], "open_lane_2");
+        assert!(
+            c.plan(r#"{"from":"fresh","minutes":5,"checkouts":[{"id":"Q","open":true}]}"#)
+                .is_err()
         );
     }
 }

@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type MutableRefObject } from 'react'
-import { useFrame, useThree } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber/legacy'
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import type { Level, Pt, Space } from '../../api/types'
-import type { Dot } from '../FloorPlan'
+import { counterOpenFlags, laneOpenFlags, type Dot } from '../FloorPlan'
 import { People } from './People'
+import { NetworkLayer3D } from '../network/NetworkLayer3D'
+import type { NetModel } from '../network/netModel'
 import { useTheme } from '../../theme'
 import {
   CUT_WALL_H,
@@ -81,6 +83,8 @@ function Rig({ space, ctl }: { space: Space; ctl: Ctl }) {
     ctl.cuzp += (ctl.uzp - ctl.cuzp) * k
     ctl.cpx += (ctl.panx - ctl.cpx) * k
     ctl.cpz += (ctl.panz - ctl.cpz) * k
+    ctl.csx += (ctl.sx - ctl.csx) * k
+    ctl.csy += (ctl.sy - ctl.csy) * k
     const e = ctl.e
     const az = lerp(ctl.caz, 0, e)
     const el = lerp(ctl.cel, PLAN_EL, e)
@@ -94,6 +98,8 @@ function Rig({ space, ctl }: { space: Space; ctl: Ctl }) {
     t.addScaledVector(r, cur.ox).addScaledVector(u, cur.oy)
     t.x += ctl.cpx * e
     t.z += ctl.cpz * e
+    // 3D: the view angle is fixed (isometric); dragging slides the floor across the screen
+    t.addScaledVector(r, ctl.csx * (1 - e)).addScaledVector(u, ctl.csy * (1 - e))
     cam.position.copy(t).addScaledVector(dir, 90)
     cam.up.set(0, 1, 0)
     cam.lookAt(t)
@@ -102,6 +108,7 @@ function Rig({ space, ctl }: { space: Space; ctl: Ctl }) {
       cam.near = 1
       cam.far = 300
     }
+    ctl.zoom = zoom
     cam.updateProjectionMatrix()
   })
   return null
@@ -346,16 +353,18 @@ function Fixture({ f, r, ctl, open, shadowTex }: { f: Space['fixtures'][number];
   )
 }
 
-function Fixtures({ space, ctl, lanesOpen }: { space: Space; ctl: Ctl; lanesOpen: number }) {
+function Fixtures({ space, ctl, lanesOpen, openById }: { space: Space; ctl: Ctl; lanesOpen: number; openById?: Record<string, boolean> }) {
   const shadowTex = useMemo(() => softShadowTexture(), [])
   useEffect(() => () => shadowTex.dispose(), [shadowTex])
-  const counters = space.fixtures.filter((f) => f.kind === 'counter')
+  const openKey = JSON.stringify(openById ?? {})
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the open states' content
+  const counterOn = useMemo(() => counterOpenFlags(space, laneOpenFlags(space, { lanesOpen, openById })), [space, lanesOpen, openKey])
   return (
     <>
       {space.fixtures
         .filter((f) => f.kind !== 'barrier')
         .map((f) => (
-          <Fixture key={f.id} f={f} r={bboxOf(f.poly)} ctl={ctl} open={f.kind === 'counter' && counters.findIndex((c) => c.id === f.id) < lanesOpen} shadowTex={shadowTex} />
+          <Fixture key={f.id} f={f} r={bboxOf(f.poly)} ctl={ctl} open={f.kind === 'counter' && counterOn(f.id)} shadowTex={shadowTex} />
         ))}
     </>
   )
@@ -675,12 +684,43 @@ export interface SceneProps {
   walkway: Level
   entrance: Level
   lanesOpen: number
+  /** Open state per checkout id (live); replays leave it out. */
+  openById?: Record<string, boolean>
   hatch: Rect | null
   defsRef: MutableRefObject<LabelDef[]>
   rootRef: MutableRefObject<HTMLElement | null>
+  /** Where the line would stand under a line option the owner is looking at (metres, head first). */
+  preview?: [number, number][] | null
+  /** The Network layer (devices and links), or null when it is off. */
+  network?: NetModel | null
 }
 
-export function Scene({ space, ctl, dots, smooth, walkway, entrance, lanesOpen, hatch, defsRef, rootRef }: SceneProps) {
+/** The previewed line path: a translucent green band on the floor, one flat strip per segment. */
+function LinePreview({ path }: { path: [number, number][] }) {
+  const segs = useMemo(() => {
+    const out: { x: number; z: number; len: number; ang: number }[] = []
+    for (let i = 1; i < path.length; i++) {
+      const [ax, ay] = path[i - 1]
+      const [bx, by] = path[i]
+      const len = Math.hypot(bx - ax, by - ay)
+      if (len < 0.05) continue
+      out.push({ x: (ax + bx) / 2, z: (ay + by) / 2, len: len + 0.5, ang: Math.atan2(by - ay, bx - ax) })
+    }
+    return out
+  }, [path])
+  return (
+    <group position={[0, 0.03, 0]}>
+      {segs.map((s, i) => (
+        <mesh key={i} position={[s.x, 0, s.z]} rotation={[-Math.PI / 2, 0, -s.ang]} renderOrder={5}>
+          <planeGeometry args={[s.len, 0.55]} />
+          <meshBasicMaterial color="#7ED79B" transparent opacity={0.45} depthWrite={false} />
+        </mesh>
+      ))}
+    </group>
+  )
+}
+
+export function Scene({ space, ctl, dots, smooth, walkway, entrance, lanesOpen, openById, hatch, defsRef, rootRef, preview, network }: SceneProps) {
   const passage = useMemo(() => space.zones.find((z) => z.kind === 'passage')?.poly ?? null, [space])
   const gl = useThree((s) => s.gl)
   const { theme, palette } = useTheme()
@@ -697,10 +737,12 @@ export function Scene({ space, ctl, dots, smooth, walkway, entrance, lanesOpen, 
       <Rig space={space} ctl={ctl} />
       <Floor space={space} />
       <Zones space={space} walkway={walkway} entrance={entrance} lanesOpen={lanesOpen} hatch={hatch} />
-      <Fixtures space={space} ctl={ctl} lanesOpen={lanesOpen} />
+      <Fixtures space={space} ctl={ctl} lanesOpen={lanesOpen} openById={openById} />
       <Barriers space={space} ctl={ctl} />
       <Walls space={space} ctl={ctl} />
+      {preview && preview.length > 1 && <LinePreview path={preview} />}
       <People dots={dots} smooth={smooth} passage={passage} ctl={ctl} />
+      {network && <NetworkLayer3D m={network} rootRef={rootRef} />}
       <Projector defsRef={defsRef} rootRef={rootRef} ctl={ctl} />
     </>
   )

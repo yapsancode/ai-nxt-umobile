@@ -1,217 +1,450 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { ApiError, adminPin, api, isSolo } from '../api/client'
-import type { ProviderPreset, Settings as S, SettingsTest, TeamModels } from '../api/types'
+import { useEffect, useState } from 'react'
+import { ApiError, adminPin, api, type SettingsPatch } from '../api/client'
+import type { CliStatus, ProviderPreset, Settings as S, SettingsTest, TelegramTest } from '../api/types'
 import { DataKept, Pill } from '../components/Widgets'
 
 export function Settings() {
+  const [s, setS] = useState<S | null>(null)
+  const [presets, setPresets] = useState<ProviderPreset[]>([])
+  const [key, setKey] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
+  const [test, setTest] = useState<SettingsTest | null>(null)
+  const [busy, setBusy] = useState<'save' | 'test' | null>(null)
+  const [cliKey, setCliKey] = useState('')
+  const [cli, setCli] = useState<CliStatus | null>(null)
+  const [cliBusy, setCliBusy] = useState<'login' | 'check' | null>(null)
+  const [cliErr, setCliErr] = useState<string | null>(null)
+  const [opened, setOpened] = useState(false)
+
+  const [pin, setPin] = useState(adminPin.get())
+  const [needPin, setNeedPin] = useState(false)
+
+  const load = () => {
+    api
+      .settings()
+      .then((v) => {
+        setS(v)
+        setNeedPin(false)
+        setErr(null)
+      })
+      .catch((e: Error) => {
+        setErr(e.message)
+        if (e instanceof ApiError && e.status === 403) setNeedPin(true)
+      })
+  }
+
+  useEffect(load, [])
+  useEffect(() => {
+    api.aiProviders().then(setPresets).catch(() => setPresets([]))
+  }, [])
+
+  // Installed + version only: the sign-in probe is a real model call and runs only on Check.
+  const cliOn = s?.engine === 'cli'
+  useEffect(() => {
+    if (cliOn) api.cliStatus().then(setCli).catch((e: Error) => setCliErr(e.message))
+  }, [cliOn])
+
+  // PIN lives in this tab's sessionStorage only
+  const applyPin = () => {
+    adminPin.set(pin.trim())
+    load()
+  }
+
+  if (!s) {
+    return (
+      <div className="page">
+        <div className="page-head">
+          <h1>Settings</h1>
+        </div>
+        {needPin ? (
+          <div className="card form">
+            <label>
+              Admin PIN
+              <input className="input mono" type="password" inputMode="numeric" autoComplete="off" value={pin} onChange={(e) => setPin(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && applyPin()} />
+              <span className="hint">Settings are locked on a shared demo. The host knows the PIN. It stays in this tab only.</span>
+            </label>
+            <div className="actions">
+              <button type="button" className="btn primary" onClick={applyPin}>
+                Unlock
+              </button>
+            </div>
+            {err && <div className="err">{err}</div>}
+          </div>
+        ) : err ? (
+          <div className="err">{err}</div>
+        ) : (
+          <div className="card empty">Loading</div>
+        )}
+        <DataKept defaultOpen />
+      </div>
+    )
+  }
+
+  const up = (p: Partial<S>) => setS({ ...s, ...p })
+  const custom = s.provider === 'custom'
+  const preset = presets.find((p) => p.provider === s.provider)
+
+  // A preset brings its endpoint and model; Custom keeps whatever is typed. The server drops a saved key
+  // when the endpoint changes, so the field is cleared too.
+  const pick = (value: string) => {
+    const next = presets.find((p) => p.provider === value)
+    if (!next) return up({ provider: 'custom' })
+    if (next.base_url !== s.base_url) setKey('')
+    up({ provider: next.provider, base_url: next.base_url, fast_model: next.model, deep_model: next.model })
+  }
+
+  const save = () => {
+    setBusy('save')
+    setMsg(null)
+    // Telegram has its own form below, so its fields are not part of this save.
+    const body: SettingsPatch = {
+      provider: s.provider,
+      base_url: s.base_url,
+      fast_model: s.fast_model,
+      deep_model: s.deep_model,
+      engine: s.engine,
+      timeout_s: s.timeout_s,
+      cli_model: s.cli_model,
+    }
+    if (key.trim()) body.api_key = key.trim()
+    if (cliKey.trim()) body.cli_api_key = cliKey.trim()
+    api
+      .saveSettings(body)
+      .then((v) => {
+        setS(v)
+        setKey('')
+        setCliKey('')
+        setErr(null)
+        setMsg('Saved')
+        if (v.engine === 'cli') api.cliStatus().then(setCli).catch(() => {})
+      })
+      .catch((e: Error) => setErr(e.message))
+      .finally(() => setBusy(null))
+  }
+
+  const removeKey = () => {
+    setBusy('save')
+    setMsg(null)
+    api
+      .saveSettings({ clear_key: true })
+      .then((v) => {
+        setS((cur) => (cur ? { ...cur, api_key_set: v.api_key_set, api_key_hint: v.api_key_hint } : v))
+        setKey('')
+        setErr(null)
+        setMsg(v.api_key_set ? 'Saved key removed; the server key still applies' : 'Key removed')
+      })
+      .catch((e: Error) => setErr(e.message))
+      .finally(() => setBusy(null))
+  }
+
+  const runTest = () => {
+    setBusy('test')
+    setTest(null)
+    api
+      .testSettings()
+      .then((t) => {
+        setTest(t)
+        setErr(null)
+      })
+      .catch((e: Error) => setErr(e.message))
+      .finally(() => setBusy(null))
+  }
+
+  const removeCliKey = () => {
+    setBusy('save')
+    setMsg(null)
+    api
+      .saveSettings({ clear_cli_key: true })
+      .then((v) => {
+        setS((cur) => (cur ? { ...cur, cli_key_set: v.cli_key_set, cli_key_hint: v.cli_key_hint } : v))
+        setCliKey('')
+        setCli((c) => (c ? { ...c, signed_in: 'unknown', checked_at: null, detail: 'Not checked yet. Press Check.' } : c))
+        setMsg('CodeBuddy key removed')
+      })
+      .catch((e: Error) => setErr(e.message))
+      .finally(() => setBusy(null))
+  }
+
+  const signIn = () => {
+    setCliBusy('login')
+    setCliErr(null)
+    api
+      .cliLogin()
+      .then(() => setOpened(true))
+      .catch((e: Error) => {
+        setOpened(false)
+        setCliErr(e.message)
+      })
+      .finally(() => setCliBusy(null))
+  }
+
+  // A typed CodeBuddy key or a new model is saved first: the check uses the saved settings.
+  const check = () => {
+    setCliBusy('check')
+    setCliErr(null)
+    const pending: SettingsPatch | null = cliKey.trim() ? { cli_api_key: cliKey.trim(), cli_model: s.cli_model } : null
+    ;(pending ? api.saveSettings(pending).then((v) => { setS((cur) => (cur ? { ...cur, cli_key_set: v.cli_key_set, cli_key_hint: v.cli_key_hint } : v)); setCliKey('') }) : Promise.resolve())
+      .then(() => api.cliCheck())
+      .then(setCli)
+      .catch((e: Error) => setCliErr(e.message))
+      .finally(() => setCliBusy(null))
+  }
+
+  const engine = s.engine
+
   return (
     <div className="page settings">
-      <div className="page-head"><h1>AI settings</h1></div>
-      {isSolo() ? <p className="muted">Join a live Flowline session to use the team’s AI connection.</p> : <Connections />}
+      <div className="page-head">
+        <div>
+          <div className="kicker">Settings</div>
+          <h1>AI provider</h1>
+          <p className="muted">Choose where the AI comes from. Save before testing: the test uses the saved settings. One saved connection is used by everyone on this server. With AI off, or when it fails, every screen uses the built-in text.</p>
+        </div>
+      </div>
+
+      <div className="card form">
+        <label>
+          Admin PIN (only on a shared demo)
+          <input className="input mono" type="password" inputMode="numeric" autoComplete="off" value={pin} placeholder="Only needed when the host set one" onChange={(e) => { setPin(e.target.value); adminPin.set(e.target.value.trim()) }} />
+        </label>
+        <div className="seg set-seg-start" role="radiogroup" aria-label="Where the AI comes from">
+          {(
+            [
+              ['api', 'Own API key'],
+              ['cli', 'WorkBuddy CLI'],
+              ['off', 'Off'],
+            ] as const
+          ).map(([v, label]) => (
+            <button key={v} type="button" role="radio" aria-checked={engine === v} className={engine === v ? 'on' : ''} onClick={() => { up({ engine: v }); setTest(null) }}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {engine === 'off' && <p className="muted small">Recommendations, Ask, staff briefs, Telegram wording and the video frame all use the built-in text.</p>}
+        {engine === 'cli' && (
+          <CliPanel
+            s={s}
+            cli={cli}
+            err={cliErr}
+            busy={cliBusy}
+            opened={opened}
+            cliKey={cliKey}
+            setCliKey={setCliKey}
+            onModel={(m) => up({ cli_model: m })}
+            onSignIn={signIn}
+            onCheck={check}
+            onRemoveKey={removeCliKey}
+            saving={busy !== null}
+          />
+        )}
+        {engine === 'api' && (<>
+        <div className="two">
+          <label>
+            Provider
+            <select className="input" value={s.provider} onChange={(e) => pick(e.target.value)}>
+              {presets.map((p) => (
+                <option key={p.provider} value={p.provider}>
+                  {p.name}
+                </option>
+              ))}
+              {!presets.some((p) => p.provider === s.provider) && !custom && <option value={s.provider}>{s.provider}</option>}
+              <option value="custom">Custom OpenAI-compatible</option>
+            </select>
+          </label>
+          <label>
+            Model
+            <input className="input mono" value={s.fast_model} placeholder={preset?.model ?? 'model name'} onChange={(e) => up({ fast_model: e.target.value, deep_model: e.target.value })} spellCheck={false} />
+          </label>
+        </div>
+        <label>
+          Base URL
+          <input className="input mono" value={s.base_url} readOnly={!custom} onChange={(e) => up({ base_url: e.target.value })} spellCheck={false} />
+          {!custom && <span className="hint">Set by the provider. Choose Custom to use another endpoint.</span>}
+        </label>
+        <div className="two">
+          <label>
+            API key
+            <input className="input mono" type="password" autoComplete="new-password" value={key} placeholder={s.api_key_set ? 'Leave empty to keep the saved key' : 'Paste key'} onChange={(e) => setKey(e.target.value)} />
+            <span className="hint">{s.api_key_set ? `Key saved · ${s.api_key_hint}` : 'No key saved'}</span>
+          </label>
+          <label>
+            Timeout (s)
+            <input className="input mono" type="number" min={1} max={120} value={s.timeout_s} onChange={(e) => up({ timeout_s: Number(e.target.value) })} />
+          </label>
+        </div>
+        </>)}
+        <div className="actions">
+          <button type="button" className="btn primary" onClick={save} disabled={busy !== null}>
+            {busy === 'save' ? 'Saving' : 'Save'}
+          </button>
+          {engine !== 'off' && (
+            <button type="button" className="btn" onClick={runTest} disabled={busy !== null}>
+              {busy === 'test' ? (engine === 'cli' ? 'Testing… about 30 s' : 'Testing') : 'Test connection'}
+            </button>
+          )}
+          {engine === 'api' && (
+            <button type="button" className="btn" onClick={removeKey} disabled={busy !== null || !s.api_key_set}>
+              Remove key
+            </button>
+          )}
+          {msg && <span className="muted mono">{msg}</span>}
+        </div>
+        {test && (
+          <div className={`check ${test.ok ? 'ok' : 'red'}`}>
+            <Pill tone={test.ok ? 'green' : 'red'}>{test.ok ? 'OK' : 'Failed'}</Pill> <span className="mono">{test.latency_ms} ms · {test.model}</span>
+            <div>{test.message}</div>
+          </div>
+        )}
+        {err && <div className="err">{err}</div>}
+      </div>
+
+      <TelegramCard s={s} onSaved={setS} />
+
       <DataKept defaultOpen />
     </div>
   )
 }
 
-function Connections() {
-  const [team, setTeam] = useState<TeamModels | null>(null)
-  const [presets, setPresets] = useState<ProviderPreset[]>([])
-  const [error, setError] = useState('')
-  const [editing, setEditing] = useState(false)
+// Optional floor alerts. Off unless both a bot token and a chat id are saved (or set in the server environment).
+function TelegramCard({ s, onSaved }: { s: S; onSaved: (v: S) => void }) {
+  const [token, setToken] = useState('')
+  const [chat, setChat] = useState(s.telegram_chat_id)
+  const [busy, setBusy] = useState<'save' | 'off' | 'test' | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
+  const [test, setTest] = useState<TelegramTest | null>(null)
 
-  useEffect(() => {
-    let mounted = true
-    Promise.all([api.teamModels(), api.providers()]).then(([summary, options]) => {
-      if (mounted) {
-        setTeam(summary)
-        setPresets(options)
-        setEditing(summary.editable && !summary.telegram_model && !summary.recommendation_model)
-      }
-    }).catch((e: Error) => { if (mounted) setError(e.message) })
-    return () => { mounted = false }
-  }, [])
+  const run = (kind: 'save' | 'off', patch: SettingsPatch) => {
+    setBusy(kind)
+    setErr(null)
+    setMsg(null)
+    api
+      .saveSettings(patch)
+      .then((v) => {
+        onSaved(v)
+        setToken('')
+        setChat(v.telegram_chat_id)
+        setMsg(kind === 'off' ? 'Token removed' : 'Saved')
+      })
+      .catch((e: Error) => setErr(e.message))
+      .finally(() => setBusy(null))
+  }
+  const runTest = () => {
+    setBusy('test')
+    setTest(null)
+    api
+      .testTelegram()
+      .then(setTest)
+      .catch((e: Error) => setErr(e.message))
+      .finally(() => setBusy(null))
+  }
 
-  if (error) return <p className="err" role="alert">{error}</p>
-  if (!team) return <p className="muted">Loading team connection…</p>
   return (
-    <section className="card form">
-      <h2>Team AI connection</h2>
-      <p className="muted">One saved key powers supervisor recommendations and briefings for the staff Telegram group.</p>
-      {team.telegram_model === team.recommendation_model ? (
-        <div><span className="hint">Current model</span><div className="mono">{team.telegram_model ?? 'Built-in advice and briefings'}</div></div>
-      ) : (
-        <div className="two">
-          <div><span className="hint">Telegram briefings</span><div className="mono">{team.telegram_model ?? 'Built-in wording'}</div></div>
-          <div><span className="hint">Supervisor recommendations</span><div className="mono">{team.recommendation_model ?? 'Built-in advice'}</div></div>
+    <div className="card form">
+      <div className="row">
+        <h2>Telegram floor alerts</h2>
+        <Pill tone={s.telegram_on ? 'green' : 'neutral'}>{s.telegram_on ? 'On' : 'Off'}</Pill>
+      </div>
+      <p className="muted">
+        Optional. When on, a dispatch and floor alerts (blockage, stale counts, cleared) send a short text to one chat. Counts and times only; no video or images.
+      </p>
+      <label>
+        Bot token
+        <input className="input mono" type="password" autoComplete="new-password" value={token} placeholder={s.telegram_token_set ? 'Leave empty to keep the saved token' : '123456789:AA…'} onChange={(e) => setToken(e.target.value)} />
+        <span className="hint">{s.telegram_token_set ? `Token saved · ${s.telegram_token_hint}` : 'No token saved'}</span>
+      </label>
+      <label>
+        Chat ID
+        <input className="input mono" inputMode="numeric" value={chat} placeholder="-1001234567890" onChange={(e) => setChat(e.target.value)} spellCheck={false} />
+      </label>
+      <div className="actions">
+        <button type="button" className="btn primary" disabled={busy !== null} onClick={() => run('save', { telegram_chat_id: chat.trim(), ...(token.trim() ? { telegram_token: token.trim() } : {}) })}>
+          {busy === 'save' ? 'Saving' : 'Save'}
+        </button>
+        <button type="button" className="btn" disabled={busy !== null || !s.telegram_on} onClick={runTest}>
+          {busy === 'test' ? 'Sending' : 'Send test'}
+        </button>
+        <button type="button" className="btn" disabled={busy !== null || !s.telegram_token_set} onClick={() => run('off', { clear_telegram_token: true })}>
+          Remove token
+        </button>
+        {msg && <span className="muted mono">{msg}</span>}
+      </div>
+      {test && (
+        <div className={`check ${test.ok ? 'ok' : 'red'}`}>
+          <Pill tone={test.ok ? 'green' : 'red'}>{test.ok ? 'Sent' : 'Failed'}</Pill> {test.message}
         </div>
       )}
-      {team.editable && !editing && (
-        <div className="actions">
-          <button className="btn" type="button" onClick={() => setEditing(true)}>Configure team connection</button>
-        </div>
-      )}
-      {editing && <TeamEditor presets={presets} onSaved={setTeam} />}
-    </section>
+      {err && <div className="err">{err}</div>}
+    </div>
   )
 }
 
-function TeamEditor({ presets, onSaved }: { presets: ProviderPreset[]; onSaved: (summary: TeamModels) => void }) {
-  const [saved, setSaved] = useState<S | null>(null)
-  const [draft, setDraft] = useState<S | null>(null)
-  const [mode, setMode] = useState('')
-  const [key, setKey] = useState('')
-  const [pin, setPin] = useState(adminPin.get)
-  const [locked, setLocked] = useState(false)
-  const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
-  const [testing, setTesting] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [test, setTest] = useState<SettingsTest | null>(null)
-  const choices = presets.filter((p) => p.openrouter_model)
-  const gateway = presets.find((p) => p.provider === 'openrouter')
+const CLI_INSTALL = 'npm install -g @tencent-ai/codebuddy-code'
 
-  function accept(v: S) {
-    setSaved(v)
-    setDraft(v)
-    const preset = v.engine === 'api' && v.fast_model === v.deep_model
-      ? choices.find((p) => (p.base_url === v.base_url && p.model === v.fast_model)
-        || (gateway?.base_url === v.base_url && p.openrouter_model === v.fast_model))
-      : undefined
-    // Preserve existing custom settings, including the original TokenHub models.
-    const fresh = !v.api_key_set && v.provider === 'tokenhub' && v.engine === 'api'
-      && v.fast_model === 'hy4-flash' && v.deep_model === 'hy4'
-      && choices.some((p) => p.provider === 'tokenhub' && p.base_url === v.base_url)
-    setMode(preset?.provider ?? (fresh ? '' : 'custom'))
-    setLocked(false)
-  }
-
-  async function load() {
-    setBusy(true)
-    setError('')
-    try {
-      accept(await api.settings())
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 403) setLocked(true)
-      setError(e instanceof Error ? e.message : 'Could not load team settings')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  useEffect(() => { void load() }, [])
-
-  if (locked) return (
-    <form className="form" onSubmit={(e) => { e.preventDefault(); adminPin.set(pin.trim()); void load() }}>
-      <label>Host PIN<input className="input" type="password" autoComplete="off" value={pin} onChange={(e) => setPin(e.target.value)} /></label>
-      <div className="actions"><button className="btn" disabled={busy}>Unlock team settings</button></div>
-      {error && <div className="err" role="alert">{error}</div>}
-    </form>
-  )
-  if (!draft || !saved) return <p className={error ? 'err' : 'muted'}>{error || 'Loading settings…'}</p>
-  const s = draft
-  const keySaved = saved.api_key_set && saved.base_url === s.base_url.trim().replace(/\/+$/, '')
-  const dirty = s !== saved || key.trim() !== ''
-  const canTest = s.engine !== 'off' && (keySaved || Boolean(key.trim()))
-  const saveOnly = mode === 'custom' && !canTest
-  const submitLabel = saveOnly ? 'Save for team' : keySaved && !dirty ? 'Test connection' : 'Save and test'
-
-  function change(patch: Partial<S>) {
-    setDraft({ ...s, ...patch })
-    setMessage('')
-    setError('')
-    setTest(null)
-  }
-
-  function select(value: string, viaGateway = s.base_url === gateway?.base_url) {
-    setMode(value)
-    const preset = choices.find((p) => p.provider === value)
-    if (preset) {
-      const endpoint = viaGateway && gateway ? gateway : preset
-      const model = viaGateway && gateway ? preset.openrouter_model! : preset.model
-      if (s.base_url !== endpoint.base_url) setKey('')
-      change({ provider: endpoint.provider, base_url: endpoint.base_url, fast_model: model, deep_model: model, engine: 'api' })
-    } else {
-      change({ provider: 'custom' })
-    }
-  }
-
-  async function save(e: FormEvent) {
-    e.preventDefault()
-    setBusy(true)
-    setError('')
-    setMessage('')
-    setTest(null)
-    try {
-      if (dirty) {
-        const v = await api.saveSettings({
-          provider: s.provider, base_url: s.base_url, fast_model: s.fast_model, deep_model: s.deep_model,
-          engine: s.engine, codebuddy_cmd: s.codebuddy_cmd, timeout_s: s.timeout_s, api_key: key.trim() || undefined,
-        })
-        accept(v)
-        setKey('')
-        setMessage('Saved for the team.')
-        onSaved(await api.teamModels())
-      }
-      if (canTest) {
-        setTesting(true)
-        setTest(await api.testSettings())
-      }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not finish setting up the team connection')
-    } finally {
-      setTesting(false)
-      setBusy(false)
-    }
-  }
-
+/** The WorkBuddy / CodeBuddy CLI: is it there, is it signed in, and a way to sign in on this computer. */
+function CliPanel(p: {
+  s: S
+  cli: CliStatus | null
+  err: string | null
+  busy: 'login' | 'check' | null
+  opened: boolean
+  cliKey: string
+  setCliKey: (v: string) => void
+  onModel: (m: string) => void
+  onSignIn: () => void
+  onCheck: () => void
+  onRemoveKey: () => void
+  saving: boolean
+}) {
+  const { cli, s } = p
+  const tone = !cli ? 'neutral' : !cli.installed ? 'amber' : cli.signed_in === 'yes' ? 'green' : cli.signed_in === 'no' ? 'amber' : 'neutral'
+  const state = !cli ? 'Looking for the CLI…' : !cli.installed ? 'CLI not installed' : `CLI ${cli.version ?? ''} · ${cli.signed_in === 'yes' ? 'Signed in' : cli.signed_in === 'no' ? 'Not signed in' : 'Sign-in not checked'}`
+  const via = cli?.signed_in === 'yes' && cli.how ? (cli.how === 'api_key' ? ' with your CodeBuddy API key' : ' with the account signed in on this computer') : ''
   return (
-    <form className="form" onSubmit={save}>
-      <label>Team model
-        <select className="input" value={mode} required disabled={busy} onChange={(e) => select(e.target.value)}>
-          <option value="" disabled>Choose a model</option>
-          {choices.map((p) => <option key={p.provider} value={p.provider}>{p.name}</option>)}
-          <option value="custom">Custom configuration</option>
-        </select>
-      </label>
-      {mode && mode !== 'custom' && (
-        <label>API key issuer
-          <select className="input" value={s.base_url === gateway?.base_url ? 'openrouter' : 'direct'} disabled={busy} onChange={(e) => select(mode, e.target.value === 'openrouter')}>
-            <option value="direct">Model provider (direct)</option>
-            {gateway && <option value="openrouter">OpenRouter (one key for all three models)</option>}
-          </select>
-        </label>
-      )}
-      {mode === 'custom' && (
-        <>
-          <label>Provider base URL<input className="input mono" type="url" value={s.base_url} required disabled={busy} onChange={(e) => { setKey(''); change({ base_url: e.target.value }) }} /></label>
-          <div className="two">
-            <label>Telegram model ID<input className="input mono" value={s.fast_model} required disabled={busy} onChange={(e) => change({ fast_model: e.target.value })} /></label>
-            <label>Recommendation model ID<input className="input mono" value={s.deep_model} required disabled={busy} onChange={(e) => change({ deep_model: e.target.value })} /></label>
-          </div>
-          <label>Recommendation engine
-            <select className="input" value={s.engine} disabled={busy} onChange={(e) => change({ engine: e.target.value as S['engine'] })}>
-              <option value="api">Direct API</option><option value="codebuddy">CodeBuddy CLI</option><option value="off">Off</option>
-            </select>
-          </label>
-          {s.engine === 'codebuddy' && <label>CodeBuddy command<input className="input mono" value={s.codebuddy_cmd} required disabled={busy} onChange={(e) => change({ codebuddy_cmd: e.target.value })} /></label>}
-          <label>Recommendation timeout (seconds)<input className="input mono" type="number" min={1} max={120} value={s.timeout_s} required disabled={busy} onChange={(e) => change({ timeout_s: Number(e.target.value) })} /></label>
-        </>
-      )}
-      <label>Team API key
-        <input className="input mono" type="password" autoComplete="new-password" disabled={busy || !window.isSecureContext}
-          required={mode !== 'custom' && !keySaved} value={key} placeholder={keySaved ? 'Leave blank to keep the saved key' : 'Enter a key from the selected provider'}
-          onChange={(e) => { setKey(e.target.value); setMessage(''); setError(''); setTest(null) }} />
-        <span className="hint">{!window.isSecureContext ? 'Open Flowline over HTTPS or localhost to enter a key.' : keySaved ? `Saved on the host · ${saved.api_key_hint}` : 'The team shares this provider’s quota.'}</span>
-      </label>
-      <div className="actions">
-        <button className="btn primary" disabled={busy || !mode || (!dirty && !canTest) || (mode !== 'custom' && !keySaved && !key.trim())}>
-          {busy ? (testing ? 'Testing…' : 'Saving…') : submitLabel}
-        </button>
+    <div className="set-col">
+      <div className="actions set-wrap">
+        <Pill tone={tone}>{state.trim()}</Pill>
+        {cli && cli.installed && via && <span className="muted small">{via.trim()}</span>}
+        {cli && !cli.installed && (
+          <span className="small">
+            Install it on this computer: <code className="mono set-code">{CLI_INSTALL}</code>
+          </span>
+        )}
+        {cli?.installed && cli.signed_in !== 'yes' && cli.detail && <span className="muted small">{cli.detail}</span>}
       </div>
-      {message && <p className="muted" role="status">{message}</p>}
-      {testing && <p className="muted" role="status">Waiting for {s.fast_model} to reply (up to {Math.max(60, s.timeout_s)} seconds)…</p>}
-      {test && <div role="status" className={`check ${test.ok ? 'ok' : 'red'}`}><Pill tone={test.ok ? 'green' : 'red'}>{test.ok ? 'Connected' : 'Failed'}</Pill> {test.message}</div>}
-      {error && <p className="err" role="alert">{error}</p>}
-    </form>
+      <div className="two">
+        <label>
+          Model
+          <input className="input mono" value={s.cli_model} placeholder="hy4-flash" onChange={(e) => p.onModel(e.target.value)} spellCheck={false} />
+        </label>
+        <div className="actions set-wrap set-end">
+          <button type="button" className="btn" onClick={p.onSignIn} disabled={p.busy !== null || (cli !== null && !cli.installed)}>
+            {p.busy === 'login' ? 'Opening…' : 'Sign in on this computer'}
+          </button>
+          <button type="button" className="btn" onClick={p.onCheck} disabled={p.busy !== null || (cli !== null && !cli.installed)}>
+            {p.busy === 'check' ? 'Checking… about 10-20 s' : 'Check'}
+          </button>
+        </div>
+      </div>
+      {p.opened && (
+        <ol className="small muted set-steps">
+          <li>A window opened on this computer. Type <code className="mono">/login</code> in it.</li>
+          <li>Choose Google or GitHub and finish in the browser.</li>
+          <li>Close that window, then press Check.</li>
+        </ol>
+      )}
+      {p.err && <div className="err">{p.err}</div>}
+      <details open={s.cli_key_set || undefined}>
+        <summary className="small muted set-more">Or use a CodeBuddy API key</summary>
+        <div className="actions set-key">
+          <input className="input mono set-grow" type="password" autoComplete="new-password" value={p.cliKey} placeholder={s.cli_key_set ? 'Leave empty to keep the saved key' : 'Paste CodeBuddy API key'} onChange={(e) => p.setCliKey(e.target.value)} />
+          <button type="button" className="btn" onClick={p.onRemoveKey} disabled={p.saving || !s.cli_key_set}>
+            Remove
+          </button>
+        </div>
+        <span className="hint">{s.cli_key_set ? `Key saved · ${s.cli_key_hint}` : 'No key saved. Save, then press Check.'}</span>
+      </details>
+    </div>
   )
 }

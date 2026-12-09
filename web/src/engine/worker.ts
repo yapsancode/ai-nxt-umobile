@@ -15,6 +15,12 @@ interface RawEngine {
   task_act(id: number, act: string): string
   tasks(): string
   history(): string
+  // custom floor plans (crates/wasm): JSON in, JSON out; throw with an owner-readable message on failure
+  site_space(id: string): string // Space
+  line_paths(): string // LinePreview[] for the active site
+  check_space(space_json: string): string // SpaceCheck
+  save_space(space_json: string): string // SiteInfo (assigns a "custom-<n>" id when needed)
+  delete_space(id: string): string // { ok: true }
 }
 
 const ctx = self as unknown as { postMessage(m: unknown): void; onmessage: ((e: MessageEvent) => void) | null }

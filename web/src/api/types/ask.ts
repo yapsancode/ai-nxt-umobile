@@ -1,0 +1,59 @@
+// Ask AI (spec w1 B3): a question in plain words -> grounded answer from seeded simulation runs.
+
+export interface AskIntent {
+  kind?: 'expected_crowd' | 'staffing' | 'closing' | 'kiosks' | 'layout' | 'advise' | 'other' | string
+  expected_people?: number | null
+  date?: string | null
+  weekday?: string | null
+  open?: string | null
+  close?: string | null
+  target_wait_min?: number | null
+}
+
+export interface AskInputs {
+  /** How many past days the profile was built from (a number, or the list of dates). */
+  days_used?: number | string[] | null
+  synthetic?: boolean
+  /** Mean arrivals per 15 min over those days (or scaled to the expected total). */
+  profile?: number[] | { t?: string; arrivals?: number }[] | null
+}
+
+export interface AskAnswer {
+  intent?: AskIntent
+  inputs_used?: AskInputs
+  /** The numbers the answer is built from; shape depends on the intent. */
+  result?: Record<string, unknown>
+  answer: string
+  source?: 'hy4' | 'template' | string
+  /** A control plan for the live floor (advise questions), when the simulator found a better way than doing nothing. */
+  proposal?: AskProposal | null
+}
+
+/** One setting of a control plan, as `from` -> `to`. */
+export interface AskChange {
+  control: 'lanes' | 'line' | 'line_limit'
+  label: string
+  from: string
+  to: string
+  /** lanes: the lane id to open or close */
+  lane?: string
+  /** lanes: 'open' | 'closed'; line: 'normal' | 'folded' | 'into_aisle' | 'shared'; line_limit: people */
+  value: 'open' | 'closed' | 'normal' | 'folded' | 'into_aisle' | 'shared' | number
+}
+
+export interface AskMetrics {
+  blocked_s: number
+  avg_wait_s: number
+  peak_queue: number
+  /** staffed lanes open */
+  staff: number
+}
+
+/** What the Ask box offers on an `advise` question: nothing is applied by asking. All numbers come from the simulator. */
+export interface AskProposal {
+  changes: AskChange[]
+  before: AskMetrics
+  after: AskMetrics
+  minutes: number
+  seed: number
+}

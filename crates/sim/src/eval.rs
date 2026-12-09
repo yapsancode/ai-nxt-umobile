@@ -71,7 +71,7 @@ pub fn scenario_text(space: &Space) -> String {
     }
     let r = |v: f64| format!("{:.1}", v * k);
     format!(
-        "Lunch rush, 20 min, {}: {}/min, rush {}/min (3-9 min), {}/min, bus group {}/min (14-16 min), {}/min; {:.0} passers/min; {} staffed tills open at the start",
+        "Lunch rush, 20 min, {}: {}/min, rush {}/min (3-9 min), {}/min, bus group {}/min (14-16 min), {}/min; {:.0} passers/min; {} staffed checkouts open at the start",
         space.name,
         r(6.0),
         r(12.0),
@@ -245,6 +245,9 @@ fn run(space: &Space, policy: Policy, seed: u64) -> RunResult {
     }
 }
 
+/// Seeded runs per policy for the quoted evaluation (CLI default, the API and the docs).
+pub const EVAL_RUNS: u64 = 20;
+
 pub fn evaluate(space: &Space, seeds: &[u64]) -> Evaluation {
     let results: Vec<(Policy, Vec<RunResult>)> = par_map(&Policy::ALL, |&p| {
         (p, seeds.iter().map(|&sd| run(space, p, sd)).collect::<Vec<_>>())
@@ -287,9 +290,9 @@ pub fn evaluate(space: &Space, seeds: &[u64]) -> Evaluation {
             "Blocked = passage at LOS D or worse (2 x 2 m window, 15 s smoothing).".into(),
             "An obstruction is the line standing in the passage for at least 5 s. An alert counts if it is raised from 60 s before to the end of the obstruction; earlier warnings count as 0 s.".into(),
             if space.id == "demo-concourse" {
-                "Both active policies wait 90 s for staff and keep lane 2 open at least 5 min.".into()
+                "Both active policies wait 90 s for staff and keep an opened checkout at least 5 min.".into()
             } else {
-                "Both active policies wait 90 s for staff and keep an opened till at least 5 min; the simple rule's threshold is 8 waiting per till open at the start.".into()
+                "Both active policies wait 90 s for staff and keep an opened checkout at least 5 min; the simple rule's threshold is 8 waiting per checkout open at the start.".into()
             },
         ],
     }

@@ -1,0 +1,19 @@
+{
+ "video": "ex007-embrace-interaction.mp4",
+ "src_fps": 25.0,
+ "frames_total": 324,
+ "processed_fps": 2.0833333333333335,
+ "frames_processed": 27,
+ "duration_s": 13.0,
+ "detector": "RF-DETR nano (Apache-2.0), CPU",
+ "tracker": "tracker.py: own ByteTrack-style two-stage IoU tracker (scipy Hungarian)",
+ "threshold": 0.3,
+ "runtime_s": 11.3,
+ "runtime_per_processed_frame_s": 0.42,
+ "tracks_total": 22,
+ "tracks_ge3_samples": 20,
+ "max_dets_in_a_frame": 20,
+ "detections_per_frame_median": 14.0,
+ "detection_counts_at_sampled_seconds": {},
+ "privacy": "no frames, crops or images written; JSON of counts/metres/timestamps only"
+}

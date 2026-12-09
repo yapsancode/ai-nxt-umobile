@@ -1,0 +1,184 @@
+/* ===== Responsive layer: phone, tablet (both ways up), laptop, large desktop =====
+   Loaded LAST on purpose: every media rule here comes after the base rule it overrides.
+   Breakpoints: <=760 phone · <=900 stacked Live/Simulate (tablet portrait) · >=1600 wide desktop. */
+
+/* ---- everywhere: keyboard focus, reduced motion ---- */
+:where(button, a, summary, [role='button'], select, input, textarea, [tabindex]):focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.seg button:focus-visible, .nav a:focus-visible, .sb-pages a:focus-visible { outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  .spin { animation: none; border-top-color: var(--line-blue); }
+}
+
+/* ---- the 5G chip stays reachable on every size (it opens the link panel) ---- */
+.link-pill { display: inline-flex; }
+.link-pop, .demo-pop, .ask-answer { max-width: calc(100vw - 16px); }
+
+/* ---- touch devices: tap targets of at least 40 px, text of at least 12 px ---- */
+@media (pointer: coarse), (max-width: 760px) {
+  .btn, .btn.small { min-height: 40px; height: 40px; }
+  .btn.small { padding: 0 12px; }
+  .input, .form select, .sendto select, .fe .btn.small { min-height: 40px; height: 40px; }
+  .seg button, .seg.fill button, .others-row .seg button, .cp-line .seg.fill button, .cp-next .seg.fill button, .f3d-seg button, .stage-head .seg button, .fc-tools .seg button, .pb-top .seg button { min-height: 40px; }
+  .chipbtn, .demo-presets .chipbtn { height: 40px; }
+  .step button { width: 40px; height: 40px; }
+  .step output { min-width: 44px; }
+  .theme-btn { width: 40px; height: 40px; }
+  .linkbtn, .linkbtn.small { min-height: 40px; display: inline-flex; align-items: center; }
+  .pill.link-pill { height: 32px; }
+  button.link-pill-btn { min-height: 32px; display: inline-flex; align-items: center; }
+  .sb-pages a { min-height: 44px; }
+  .cc-toggle { min-height: 40px; }
+  .x, .nc-x { width: 40px; height: 40px; }
+  .fkey.closed, .fkey.net-toggle { height: 40px; }
+  .f3d-reset, .f3d-try { min-height: 40px; }
+  .ask-input, .ask-row .btn { height: 40px; }
+  .ask-input { font-size: 16px; }
+  .ask-chip { height: 40px; font-size: 12px; }
+  .net-pin { min-width: 40px; min-height: 40px; }
+  .net-badge { min-height: 40px; }
+  .devices a, .sec a.small, .foot a { min-height: 40px; display: inline-flex; align-items: center; }
+  button.link-pill-btn, .src-tag, .f3d-reset, .others-row .olbl, .sidebar h4, .sb-running-v { font-size: 12px; }
+  .orow { min-height: 40px; align-items: center; }
+  .zrow { min-height: 40px; }
+  .pill, .zchip, .chip, .tag, .tile-label, .tile-sub, .pb-legend, .fc-legend, .livegraph .fc-legend, .sb-running-k, .rtbl th, .tbl th, .fl, .h4-sub, .cp-cap, .cp-always, .trow-sub, .net-pin .nt, .net-badge, .nc-k, .footer-note, .tech, .hint, .pane-cap, .verdict-s, .startline, .compare-tbl { font-size: 12px; }
+  .rpanel h4, .lab-title, .legend, .su-legend, .kicker, .bar-row, h4, .tile-label, .su-bar, .staff-chart .axis, .sidebar h4 { font-size: 12px; }
+  .collapse { min-height: 40px; align-items: center; }
+  .assumed, .feedlabel, .net-uplink { font-size: 12px; }
+  .cc-summary, .cc-toggle .muted, .stage-head .stage-now { font-size: 12px; }
+  .pill { height: 26px; }
+}
+
+/* ---- tablet portrait and below: Live / Simulate stack (floor on top, panel under it) ---- */
+@media (max-width: 900px) {
+  .main.fit { overflow-x: hidden; overflow-y: auto; }
+  .ctl { display: flex; flex-direction: column; height: auto; min-height: 0; }
+  .livecol { display: contents; }
+  .ctl > .rpanel, .livecol > .rpanel { flex: none; overflow: visible; }
+  .ctl .askbox { order: 0; }
+  .livecol > .stage, .simleft > .stage { flex: none; height: auto; }
+  .livecol > .stage > .stage-view, .simleft > .stage > .stage-view { flex: none; height: clamp(300px, 42vh, 560px); }
+  .simleft { display: contents; }
+  .simleft > .askbox { order: 0; }
+  .simleft > .stage { order: 1; }
+  .ctl > .rpanel { order: 2; }
+  .simleft > .chartcard, .livecol > .chartcard { order: 3; }
+  .chartcard.open, .chartcard.livegraph.open { height: 280px; }
+  .chartcard.livegraph.open.detailed { height: 340px; }
+  /* the recommendation (the thing to act on) comes first in the panel */
+  .rpanel > .sec.rec { order: -1; }
+  .simpanel { overflow: visible; }
+  .simpanel .simscroll { overflow: visible; }
+  .simfoot { bottom: 0; }
+  .teampage { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .fp-page { height: auto; }
+  .fp-scroll { overflow: visible; padding-right: 0; }
+  .tbl th { white-space: normal; }
+  .team-left > .card { overflow: visible; flex: none; }
+  .team-right { min-height: 0; }
+  .teamtasks-list { overflow: visible; }
+  .teammap-view { height: min(320px, 44vh); }
+}
+
+/* ---- phone ---- */
+@media (max-width: 760px) {
+  /* the page scrolls (body); the top bar sticks; the nav is a bottom bar */
+  .shell, .shell.compact { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); height: auto; min-height: 100vh; min-height: 100dvh; overflow: visible; padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+  .shell.guided-on { grid-template-rows: auto auto auto auto; }
+  .main, .main.fit { overflow: visible; padding: 8px; }
+  .topbar { height: auto; min-height: 48px; flex-wrap: wrap; padding: 4px 10px; gap: 4px 8px; overflow: visible; align-content: center; }
+  .topbar .wordmark { padding-right: 0; border-right: 0; }
+  .topbar .wordmark span { display: none; }
+  .topbar { position: relative; }
+  .topbar .spacer { flex: 1 1 8px; }
+  .topbar .link-wrap { order: 9; }
+  .stage-view .feedlabel { top: 56px; }
+  .stage-view .assumed { top: 86px; }
+  .topbar .btn-txt { display: none; }
+  .topbar .guided-btn, .topbar .demo > .btn:has(> .btn-txt) { padding: 0; width: 40px; justify-content: center; }
+  /* popovers hang from the top bar and use the full phone width */
+  .topbar .demo, .topbar .link-wrap { position: static; }
+  .demo-pop, .link-pop, .demo-pop.pop-narrow { position: absolute; left: 8px; right: 8px; top: calc(100% + 4px); width: auto; max-width: none; max-height: calc(100dvh - 140px); overflow-y: auto; }
+  .nav, .sidebar { min-height: 56px; }
+  .sidebar { padding: 4px 6px calc(4px + env(safe-area-inset-bottom, 0px)); }
+  .sb-pages a { min-height: 48px; font-size: 12px; }
+  .sb-pages a svg { width: 20px; height: 20px; }
+  .guided-strip { flex-wrap: wrap; gap: 6px; }
+  .gs-line { white-space: normal; flex: 1 1 100%; }
+  .gs-steps { flex-wrap: wrap; }
+
+  .livecol > .stage > .stage-view, .simleft > .stage > .stage-view { height: clamp(300px, 40vh, 380px); }
+  .ask-chips { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+  .ask-chip { flex: none; max-width: none; }
+  .cp-slider { grid-template-columns: minmax(0, 96px) minmax(0, 1fr) 54px; }
+  .pb-top { flex-wrap: wrap; }
+  .pb-legend { display: none; }
+  .panes.two { grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr 1fr; }
+  .panes.two .pane + .pane { border-left: 0; border-top: 1px solid var(--line); }
+  .stage-foot .strip { flex-basis: 100%; }
+  .simfoot { bottom: calc(56px + env(safe-area-inset-bottom, 0px)); }
+  .net-card { bottom: 8px; max-height: calc(100% - 16px); }
+  .rec-btns .btn, .simfoot .btn { height: 44px; }
+  .sendto { flex-wrap: wrap; }
+  .fr, .fr.tight, .fr.spaced { flex-wrap: wrap; }
+  .fr .seg { max-width: 100%; overflow-x: auto; }
+
+  /* tables with data-label cells become stacked cards: one card per row, label left, value right */
+  .table-wrap { overflow-x: auto; }
+  .tbl:has(td[data-label]), .tbl:has(td[data-label]) tbody, .tbl:has(td[data-label]) tr, .tbl:has(td[data-label]) td { display: block; width: 100%; }
+  .tbl:has(td[data-label]) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .tbl:has(td[data-label]) tr { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; margin: 0 0 8px; background: var(--raised); }
+  .tbl:has(td[data-label]) td { white-space: normal; border-bottom: 0; padding: 4px 0; text-align: left; }
+  .tbl:has(td[data-label]) td:first-child { border-bottom: 1px solid var(--line); padding-bottom: 6px; margin-bottom: 2px; }
+  .tbl:has(td[data-label]) td[data-label] { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .tbl:has(td[data-label]) td[data-label]::before { content: attr(data-label); color: var(--sub); font-size: 12px; text-align: left; }
+  .tbl:has(td[data-label]) td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .acc-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .spaceuse .su-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .su-bar { grid-template-columns: 92px 1fr 40px; }
+  .bar-row { grid-template-columns: 84px 1fr 48px; }
+  .bars { grid-template-columns: minmax(0, 1fr); }
+  .card { padding: 14px; }
+  h1 { font-size: 24px; }
+  .mem { grid-template-columns: 32px minmax(0, 1fr) auto; }
+  .mem > :nth-child(4) { grid-column: 2 / -1; }
+  .joinqr { flex-wrap: wrap; justify-content: center; }
+  .cant-reasons { grid-template-columns: 1fr 1fr; }
+  .teammap-view { height: 240px; }
+  .page.floor { max-width: none; }
+}
+
+/* ---- large desktop: use the width, do not stretch text ---- */
+@media (min-width: 1600px) {
+  .ctl { grid-template-columns: minmax(0, 1fr) 440px; gap: 12px; }
+  .main.fit { padding: 12px; }
+}
+@media (min-width: 1800px) {
+  .main:not(.fit) { padding-left: 40px; padding-right: 40px; }
+  .page, .now { max-width: 1400px; }
+  .settings { max-width: 860px; }
+}
+
+/* ---- floor editor on a phone: the plan stays viewable and the tools sit in a strip; drawing is best on a tablet or computer ---- */
+@media (max-width: 760px) {
+  .fe { height: auto; min-height: 0; }
+  .fe-head { flex-wrap: wrap; }
+  .fe-name { flex: 1 1 100%; order: -1; }
+  .fe-name input { width: 100%; max-width: none; }
+  .fe-body { display: flex; flex-direction: column; flex: none; gap: 8px; }
+  .fe-body::before { content: 'Drawing works best on a tablet or computer. Here you can look at the plan, check it and save it.'; order: -2; padding: 8px 12px; border: 1px solid var(--line-blue); border-radius: 8px; background: var(--blue-tint2); color: var(--text); font-size: 13px; line-height: 1.4; }
+  .fe-canvas { order: -1; height: min(56vh, 460px); flex: none; }
+  .fe-tools { flex-direction: row; overflow-x: auto; overflow-y: hidden; flex: none; padding: 4px; }
+  .fe-tools .fe-group { display: none; }
+  .fe-tool { width: auto; min-width: 48px; height: 44px; flex: none; justify-content: center; }
+  .fe-tool span { display: none; }
+  .fe-side { flex: none; }
+  .fe-panel-props, .fe-panel-check { max-height: none; overflow: visible; }
+  .fe-hint { max-width: calc(100% - 16px); }
+  .fe-start { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---- staff phone view opened on a tablet or computer: keep the task card a readable width, centred ---- */
+.staff-main { width: 100%; max-width: 680px; margin: 0 auto; }
+.staff-top { padding-left: max(14px, calc((100vw - 680px) / 2)); padding-right: max(14px, calc((100vw - 680px) / 2)); }
+@media (pointer: coarse), (max-width: 760px) { .staff-top .linkbtn { padding: 0 6px; } }

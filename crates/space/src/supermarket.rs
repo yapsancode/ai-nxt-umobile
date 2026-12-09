@@ -5,16 +5,17 @@
 //! the left and a separate exit gate on the right of the storefront. Produce sits by the entry,
 //! 8 gondola aisles (1.3 m shelves, 2.2 m aisles) fill the middle, chillers/freezers run along the
 //! back wall with a deli & bakery counter in the back corner. The checkout bank is near the front
-//! (each customer walks through a lane beside the till counter, then along the exit path to the exit gate):
-//! 6 staffed tills and 4 self-checkouts, customers queue "back" (north) toward a cross aisle, and a
+//! (each customer walks through a lane beside the checkout counter, then along the exit path to the exit gate):
+//! 6 staffed checkouts and 4 self-checkouts, customers queue "back" (north) toward a cross aisle, and a
 //! long line spills sideways into the entry vestibule and out of the gate into the walkway.
-//! Staffed till ~45 s per customer (gamma, CV 0.5), self-checkout ~90 s; normally 3 tills open.
+//! Staffed checkout ~45 s per customer (gamma, CV 0.5), self-checkout ~90 s; normally 3 checkouts open.
 
 use crate::{
-    Camera, Fixture, FixtureKind, Lane, LaneKind, Opening, OpeningKind, ServicePoint, Space, Wall, Zone, ZoneKind, rect,
+    Camera, Fixture, FixtureKind, Lane, LaneKind, Opening, OpeningKind, ServicePoint, Space, Wall, Zone, ZoneKind,
+    rect, templates,
 };
 
-/// Customer stand-point row (y) at the tills; the line extends from here toward smaller y.
+/// Customer stand-point row (y) at the checkouts; the line extends from here toward smaller y.
 const TILL_Y: f64 = 25.5;
 /// Storefront wall (between the shop and the mall walkway).
 const FRONT_Y: f64 = 30.0;
@@ -97,7 +98,7 @@ impl Space {
             fixtures.push(fixture(
                 &format!("t{}", k + 1),
                 FixtureKind::Counter,
-                &format!("Till {}", k + 1),
+                &format!("Checkout {}", k + 1),
                 rect(x + 0.4, 26.0, x + 1.4, 26.8),
             ));
             fixtures.push(fixture(
@@ -106,11 +107,12 @@ impl Space {
                 &format!("Queue barrier {}", k + 1),
                 rect(x - 0.8, 23.5, x + 0.8, 25.95),
             ));
-            lanes.push(Lane {
-                id: format!("T{}", k + 1),
-                pos: [x, TILL_Y],
-                kind: LaneKind::Staffed,
-            });
+            lanes.push(Lane::new(
+                &format!("T{}", k + 1),
+                [x, TILL_Y],
+                LaneKind::Staffed,
+                Some(&format!("Checkout {}", k + 1)),
+            ));
         }
         for (k, &x) in self_x.iter().enumerate() {
             fixtures.push(fixture(
@@ -119,11 +121,12 @@ impl Space {
                 &format!("Self-checkout {}", k + 1),
                 rect(x + 0.45, 26.0, x + 1.35, 26.8),
             ));
-            lanes.push(Lane {
-                id: format!("S{}", k + 1),
-                pos: [x, TILL_Y],
-                kind: LaneKind::SelfCheckout,
-            });
+            lanes.push(Lane::new(
+                &format!("S{}", k + 1),
+                [x, TILL_Y],
+                LaneKind::SelfCheckout,
+                Some(&format!("Self-checkout {}", k + 1)),
+            ));
         }
         Space {
             id: s("mall-supermarket"),
@@ -191,7 +194,7 @@ impl Space {
                 Zone {
                     id: s("tills"),
                     kind: ZoneKind::Service,
-                    label: s("Tills"),
+                    label: s("Checkouts"),
                     poly: rect(8.0, 26.0, 38.0, 28.2),
                 },
                 Zone {
@@ -228,6 +231,8 @@ impl Space {
                     range_m: 38.0,
                 },
             ],
+            hours: None,
+            network: Some(templates::supermarket_network()),
         }
     }
 }

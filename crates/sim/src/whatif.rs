@@ -135,9 +135,10 @@ pub fn whatif(base: &Sim, horizon: f64, seeds: &[u64]) -> WhatIf {
                 let extra = match id {
                     WhatIfId::DoNothing => "",
                     WhatIfId::OpenLane2 => "; one extra cashier",
-                    WhatIfId::SingleLine => "; one shared line, the next free till calls the head",
+                    WhatIfId::SingleLine => "; one shared line, the next free checkout calls the head",
                     WhatIfId::FoldLine => "; wait unchanged, line held inside the barriers",
                     WhatIfId::Reroute => "; line moves into the shop aisle, slows browsing",
+                    WhatIfId::CloseLane => "; one cashier freed for other work",
                 };
                 let entr = if e >= Los::C {
                     format!("; entrance reaches LOS {}", e.letter())
@@ -152,14 +153,14 @@ pub fn whatif(base: &Sim, horizon: f64, seeds: &[u64]) -> WhatIf {
                 };
                 let opt = WhatIfOption {
                     id,
-                    label: id.label().to_string(),
+                    label: base.layout.reword(id.label()),
                     blocked_s: blocked.round(),
                     avg_wait_s: wait.round(),
                     peak_queue: peak,
                     passage_los: p,
                     entrance_los: e,
                     staff_delta,
-                    note: format!("{clear_txt}{extra}{entr}{gave_txt}."),
+                    note: base.layout.reword(&format!("{clear_txt}{extra}{entr}{gave_txt}.")),
                     recommended: false,
                 };
                 (opt, gave_up)

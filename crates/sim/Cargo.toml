@@ -6,11 +6,11 @@ license.workspace = true
 description = "Scenario Lab: simulated floor (collision-free speed model, service stations), what-if engine, policy evaluation."
 
 [dependencies]
-libm.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 proto.workspace = true
 space.workspace = true
+libm.workspace = true
 
 [[bin]]
 name = "sim"
@@ -19,6 +19,3 @@ path = "src/main.rs"
 # Browser builds only: `std::time::Instant` panics on wasm32-unknown-unknown.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-time = "1"
-
-[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
-wasm-bindgen-test = "=0.3.80"
