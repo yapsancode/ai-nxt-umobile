@@ -102,10 +102,11 @@ Verified W0 myself: fmt + clippy clean, 117 tests pass, seeded eval identical to
 
 - [x] W1 Count accuracy on CUHK Mall dataset vs its hand labels; error figure on Results page (W2 shows it)  *(code + tests, checked in the app where it has UI)*
 - [x] W1 Clip -> detect/track -> metres (4-point calibration) -> same records as the simulator  *(code + tests, checked in the app where it has UI)*
-- [ ] W2 Calibrate the simulator from the footage (arrivals, service time, walking speed, patience)
-- [ ] W2 Replay real tracks as dots on the floor
+- [~] W2 Calibrate the simulator from the footage: people waiting, checkout busy %, cashiers, walking speed measured; arrivals and service time only from clips of 2+ min (null + why otherwise); patience not measured *(9 Dec)*
+- [x] W2 Replay real tracks as dots (Simulate, sample clip, camera view) *(9 Dec)*
+- [x] Upload your own clip (Floor plans → New from video): analysed on the server, clip + still deleted, draft floor plan opens in the editor with seen / assumed / HY4 tags; Simulate uses that floor's numbers *(9 Dec, `55aea62`; end to end on :8091 with the Auckland clip, ~100 s, draft passes the check; not on the public site: needs the server)*
 - [x] W1 Check whether CodeBuddy CLI accepts images  *(code + tests, checked in the app where it has UI)*
-- [ ] W2 HY4 drafts a floor plan from a video frame; opens in the editor for a person to fix
+- [x] W2 HY4 drafts a floor plan from a video frame; opens in the editor for a person to fix *(tracker places things in metres, HY4 names the place and objects on one blurred frame; no sizes from HY4)*
 
 ## 8. Team (renamed from Floor team)
 
@@ -128,7 +129,8 @@ Verified W0 myself: fmt + clippy clean, 117 tests pass, seeded eval identical to
 
 ## 10. Ship
 
-- [ ] W3 Team member's feedback reviewed (not received yet)
+- [~] W3 Team member's feedback (received 9 Dec 00:40, reviewed 9 Dec): still to apply: rename "Copy live again"; show where "Line into aisle" goes on the map before choosing; label the graph "Forecast replay" (1×/5×/20× = watch speed); show last-update age / round trip on the staff phone
+- [ ] Bug: Simulate says "Closing a checkout ... is not a task for the team", but Live can now send close_checkout
 - [ ] W3 Known gap: Simulate replay highlights the next checkout in order, not the one chosen
 - [ ] W3 Known gap: a copied built-in plan uses generic 20 s service times
 - [~] W3 Known gap: test on a real iPad / touch (editor gestures, Safari). Emulated touch verified 9 Dec at 1024x768 / 820x1180 / 768x1024 / 1366x1024 with touch events: all six pages fit with no scroll or overflow, 3D/Plan taps, graph collapse and editor load work. Real device + Safari still untested.
