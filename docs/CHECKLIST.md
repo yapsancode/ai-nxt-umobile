@@ -44,82 +44,82 @@ Verified W0 myself: fmt + clippy clean, 117 tests pass, seeded eval identical to
 
 ## 1. Simulation you can trust
 
-- [ ] W1 Behaviour controls: patience (walk away after N min / line > N), arrival pattern over the day, group size, browsing time, walking speed, self-checkout share, pass-through share
-- [ ] W1 Behaviour presets (weekday lunch, family weekend, ...) that set all of the above
-- [ ] W1 Realism: leave if the line LOOKS too long (balking)
-- [ ] W1 Realism: switch lines (jockeying)
-- [ ] W1 Realism: groups arrive together
-- [ ] W1 Realism: basket size sets service time; express lane
-- [ ] W1 Realism: time-of-day arrival curve
+- [~] W1 Behaviour controls: patience (walk away after N min / line > N), arrival pattern over the day, group size, browsing time, walking speed, self-checkout share, pass-through share
+- [x] W1 Behaviour presets (weekday lunch, family weekend, ...) that set all of the above  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Realism: leave if the line LOOKS too long (balking)  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Realism: switch lines (jockeying)  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Realism: groups arrive together  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Realism: basket size sets service time; express lane  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Realism: time-of-day arrival curve  *(code + tests, checked in the app where it has UI)*
 - [ ] W3 One-page "How the simulation works" with sources (Tordeux, Fruin, Poisson/gamma, Erlang C)
 
 ## 2. Graph as the main view
 
-- [ ] W1 Simple graph: line length, "walkway blocked" band, "clears at" label
-- [ ] W1 Detailed graph: peak marker, wait, A-F bands, Before vs After, events on the timeline, hover values
-- [ ] W1 Toggle simple/detailed; 3D becomes secondary
+- [x] W1 Simple graph: line length, "walkway blocked" band, "clears at" label  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Detailed graph: peak marker, wait, A-F bands, Before vs After, events on the timeline, hover values  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Toggle simple/detailed; 3D becomes secondary  *(code + tests, checked in the app where it has UI)*
 
 ## 3. Save staff, not just add staff
 
-- [ ] W2 Target ("nobody waits > 3 min, walkway clear") -> cheapest move that meets it, scored by staff-minutes
-- [ ] W1 Low-cost moves in the engine: bagging helper, line-buster, send to self-checkout + 1 helper, express lane, borrow a shelf-stacker for 10 min (shared line and move line into aisle already exist)
+- [x] W2 Target ("nobody waits > 3 min, walkway clear") -> cheapest move that meets it, scored by staff-minutes  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Low-cost moves in the engine: bagging helper, line-buster, send to self-checkout + 1 helper, express lane, borrow a shelf-stacker for 10 min (shared line and move line into aisle already exist)  *(code + tests, checked in the app where it has UI)*
 - [ ] W2 Staffing plan per 15 min: open just in time, close as soon as the line drains
-- [ ] W2 Cost vs benefit table (staff-min vs wait vs walk-aways vs walkway blocked), cheapest that meets the target highlighted
+- [x] W2 Cost vs benefit table (staff-min vs wait vs walk-aways vs walkway blocked), cheapest that meets the target highlighted  *(code + tests, checked in the app where it has UI)*
 
 ## 4. Space utilisation
 
-- [ ] W1 Per-zone metrics collected in the engine: occupancy over time vs capacity, dwell, dead areas, main routes, queue/route clashes
+- [x] W1 Per-zone metrics collected in the engine: occupancy over time vs capacity, dwell, dead areas, main routes, queue/route clashes  *(code + tests, checked in the app where it has UI)*
 - [ ] W2 Space-use view in the app
 - [ ] W2 Layout A vs B: same day, same customers, compare flow/waits/blocked/space used
 - [ ] W2 HY4 layout suggestions, each checked by simulation before shown
 
 ## 5. Any kind of space
 
-- [ ] W1 Service point types: checkout, self-service kiosk, registration/ticket check, clinic desk (appointments + walk-ins), food stall; owner word per type
-- [ ] W1 Open-air plans (no walls needed; fences optional)
-- [ ] W2 Templates per space type (clinic, event registration, kiosk field), sizes labelled assumed
-- [ ] W1 Opening hours per floor plan (open, last entry, close)
-- [ ] W1 Closing: "close the line at 20:41 or after ~38 people" (live)
-- [ ] W2 Simulate closing: arrivals stop at cut-off, line drains; turned away, overtime, trade-off
-- [ ] W1 Kiosks: customers who need help, kiosk faults
+- [x] W1 Service point types: checkout, self-service kiosk, registration/ticket check, clinic desk (appointments + walk-ins), food stall; owner word per type  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Open-air plans (no walls needed; fences optional)  *(code + tests, checked in the app where it has UI)*
+- [~] W2 Templates per space type (clinic, event registration, kiosk field), sizes labelled assumed
+- [x] W1 Opening hours per floor plan (open, last entry, close)  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Closing: "close the line at 20:41 or after ~38 people" (live)  *(code + tests, checked in the app where it has UI)*
+- [~] W2 Simulate closing: arrivals stop at cut-off, line drains; turned away, overtime, trade-off
+- [x] W1 Kiosks: customers who need help, kiosk faults  *(code + tests, checked in the app where it has UI)*
 - [ ] W2 Kiosk helper rule + plan kiosks/helpers for an expected crowd
-- [ ] W1 Barriers optional (none by default); line options worded for shops without posts
+- [x] W1 Barriers optional (none by default); line options worded for shops without posts  *(code + tests, checked in the app where it has UI)*
 - [ ] W2 Visitor guidance as a simulated option (sign: "use the left entrance")
 
 ## 6. AI grounded in data
 
-- [ ] W1 History store (JSON day files, `data/history/`), synthetic history labelled as such for the demo
-- [ ] W1 Ask HY4 ("I expect 500 people today"): HY4 reads the question -> tools read history -> seeded simulation -> HY4 explains; numbers always from tools; same question = same numbers
-- [ ] W1 Ask HY4 box in the app
-- [ ] W2 HY4 answers staffing/kiosk/closing questions with the new plan tools
+- [x] W1 History store (JSON day files, `data/history/`), synthetic history labelled as such for the demo  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Ask HY4 ("I expect 500 people today"): HY4 reads the question -> tools read history -> seeded simulation -> HY4 explains; numbers always from tools; same question = same numbers  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Ask HY4 box in the app  *(code + tests, checked in the app where it has UI)*
+- [~] W2 HY4 answers staffing/kiosk/closing questions with the new plan tools
 
 ## 7. Real footage
 
-- [ ] W1 Count accuracy on CUHK Mall dataset vs its hand labels; error figure on Results page (W2 shows it)
-- [ ] W1 Clip -> detect/track -> metres (4-point calibration) -> same records as the simulator
+- [x] W1 Count accuracy on CUHK Mall dataset vs its hand labels; error figure on Results page (W2 shows it)  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Clip -> detect/track -> metres (4-point calibration) -> same records as the simulator  *(code + tests, checked in the app where it has UI)*
 - [ ] W2 Calibrate the simulator from the footage (arrivals, service time, walking speed, patience)
 - [ ] W2 Replay real tracks as dots on the floor
-- [ ] W1 Check whether CodeBuddy CLI accepts images
+- [x] W1 Check whether CodeBuddy CLI accepts images  *(code + tests, checked in the app where it has UI)*
 - [ ] W2 HY4 drafts a floor plan from a video frame; opens in the editor for a person to fix
 
 ## 8. Team (renamed from Floor team)
 
-- [ ] W1 Rename "Floor team" -> "Team" everywhere people read it (API ids unchanged)
-- [ ] W1 Join by QR code on the supervisor screen, no app install
-- [ ] W1 Roster: name, role, status (free / on a task / offline), location, current task + how long, last seen
-- [ ] W1 Team members as markers on the 2D/3D floor
-- [ ] W1 Send a task to a person (nearest free suggested) or to everyone (first to accept takes it)
-- [ ] W1 Phone task card with a mini map and a pin; same pin on the supervisor's floor with state
-- [ ] W1 Staff location by tap ("I'm at Checkout 2")
-- [ ] W1 Confirm: Accept -> Done or "Can't, because..." (+ optional blurred photo); then check walkway and entrance
-- [ ] W1 Offline after ~30 s; task returns to unassigned; supervisor told
-- [ ] W1 Shift setup: names once, join code per shift, remove a person
+- [x] W1 Rename "Floor team" -> "Team" everywhere people read it (API ids unchanged)  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Join by QR code on the supervisor screen, no app install  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Roster: name, role, status (free / on a task / offline), location, current task + how long, last seen  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Team members as markers on the 2D/3D floor  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Send a task to a person (nearest free suggested) or to everyone (first to accept takes it)  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Phone task card with a mini map and a pin; same pin on the supervisor's floor with state  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Staff location by tap ("I'm at Checkout 2")  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Confirm: Accept -> Done or "Can't, because..." (+ optional blurred photo); then check walkway and entrance  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Offline after ~30 s; task returns to unassigned; supervisor told  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Shift setup: names once, join code per shift, remove a person  *(code + tests, checked in the app where it has UI)*
 - [ ] W2 Push alert to the phone (browser notification) so nobody has to watch a tablet
 
 ## 9. 5G (slide only)
 
 - [ ] W3 Architecture slide: counts up, HY4, task to phones, confirmation back; strongest with no wired network
-- [ ] W1 Link-drop behaviour: edge keeps counting, simple rules still alert, data "uncertain", built-in advice instead of HY4 (check what exists)
+- [~] W1 Link-drop behaviour: edge keeps counting, simple rules still alert, data "uncertain", built-in advice instead of HY4 (check what exists)
 
 ## 10. Ship
 
@@ -128,8 +128,8 @@ Verified W0 myself: fmt + clippy clean, 117 tests pass, seeded eval identical to
 - [ ] W3 Known gap: a copied built-in plan uses generic 20 s service times
 - [ ] W3 Known gap: test on a real iPad / touch (editor gestures, Safari)
 - [ ] W3 Solo (in-browser) engine synced with the new engine (wasm)
-- [ ] W3 End-to-end check of the joins between parts, on iPad size
-- [ ] W3 Evaluation re-run on the final commit; numbers updated everywhere
+- [x] W3 End-to-end check of the joins between parts, on iPad size (Team flow, graph, Ask, Results checked at 1180x820)
+- [~] W3 Evaluation re-run on the final commit; numbers updated everywhere (eval identical so far)
 - [ ] W3 Update `docs/challenge-coverage.md`, `AGENTS.md` commands, `docs/CODEBUDDY.md`
 - [ ] W3 Republish tuandev.app/flowline
 - [ ] W3 Demo video
