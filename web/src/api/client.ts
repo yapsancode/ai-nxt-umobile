@@ -5,6 +5,7 @@ import type {
   Frame,
   Health,
   Me,
+  ProviderPreset,
   Role,
   PlanRequest,
   PlanResult,
@@ -18,6 +19,7 @@ import type {
   SiteInfo,
   Space,
   Task,
+  TeamModels,
   WhatIf,
   WhatIfId,
 } from './types'
@@ -113,7 +115,9 @@ async function http<T>(path: string, method = 'GET', body?: unknown): Promise<T>
     } catch {
       /* not JSON */
     }
-    if (res.status === 401 && path !== '/api/me' && path !== '/api/join') window.dispatchEvent(new Event(UNAUTH_EVENT))
+    if (res.status === 401 && path !== '/api/me' && path !== '/api/join') {
+      window.dispatchEvent(new Event(UNAUTH_EVENT))
+    }
     if (res.status === 429) throw new ApiError(429, 'Busy, try again in a moment')
     if (res.status === 403) throw new ApiError(403, said || 'Manager only')
     if (res.status === 401) throw new ApiError(401, said || 'join required')
@@ -150,7 +154,7 @@ export const api = {
   setScenario: (p: ScenarioPatch) =>
     local ? viaLocal((e) => e.setScenario(p as Parameters<LocalEngine['setScenario']>[0])) : http<ScenarioControls>('/api/scenario', 'POST', p),
   whatif: () => (local ? viaLocal((e) => e.whatif()) : http<WhatIf>('/api/whatif')),
-  recommend: () => (local ? needsServer('AI advice') : http<Recommendation>('/api/recommend', 'POST', {})),
+  recommend: () => (local ? needsServer('AI advice') : http<Recommendation>('/api/recommend', 'POST')),
   dispatch: (action: WhatIfId) => (local ? viaLocal((e) => e.dispatch(action)) : http<Task>('/api/dispatch', 'POST', { action })),
   taskAct: (id: number, act: 'ack' | 'done' | 'decline') =>
     local ? viaLocal((e) => e.taskAct(id, act)) : http<Task>(`/api/tasks/${id}/${act}`, 'POST', {}),
@@ -160,13 +164,18 @@ export const api = {
   settings: () => (local ? needsServer('Settings') : http<Settings>('/api/settings')),
   saveSettings: (p: SettingsPatch) => (local ? needsServer('Settings') : http<Settings>('/api/settings', 'POST', p)),
   testSettings: () => (local ? needsServer('Settings') : http<SettingsTest>('/api/settings/test', 'POST', {})),
+  providers: () => http<ProviderPreset[]>('/api/ai/providers'),
+  teamModels: () => http<TeamModels>('/api/ai/team'),
   plan: (r: PlanRequest) => (local ? viaLocal<PlanResult>((e) => e.plan(r)) : planWithRetry(r)),
   health: () =>
     local ? Promise.resolve<Health>({ ok: true, room_required: false, started_at: started, devices: 0 }) : http<Health>('/api/health'),
   me: () => (local ? Promise.resolve(SOLO_ME) : http<Me>('/api/me')),
   join: (code: string, name: string, role: Role) =>
     local ? Promise.resolve(SOLO_ME) : http<Me>('/api/join', 'POST', { code, name, role }),
-  leave: () => (local ? Promise.resolve({ ok: true }) : http<{ ok: boolean }>('/api/leave', 'POST', {})),
+  leave: () => {
+    adminPin.set('')
+    return local ? Promise.resolve({ ok: true }) : http<{ ok: boolean }>('/api/leave', 'POST', {})
+  },
   dataKept: () => (local ? needsServer('Data kept') : http<DataKept>('/api/data-kept')),
 }
 

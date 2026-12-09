@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ApiError, UNAUTH_EVENT, api, findLiveSession, isSolo, useStream } from './api/client'
+import { ApiError, UNAUTH_EVENT, adminPin, api, findLiveSession, isSolo, useStream } from './api/client'
 import type { Me, Space } from './api/types'
 import { DemoControls } from './components/DemoControls'
 import { ThemeToggle } from './components/ThemeToggle'
@@ -133,6 +133,7 @@ export function App() {
 
   useEffect(() => {
     const f = () => {
+      adminPin.set('')
       setMe(null)
       setNotice('Your session ended (the host may have restarted). Join again.')
       setPhase('join')

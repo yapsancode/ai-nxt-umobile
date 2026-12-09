@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     Hy4,
+    Api,
     Codebuddy,
     Fallback,
 }
@@ -33,7 +34,7 @@ pub struct Recommendation {
 }
 
 pub const SYSTEM_PROMPT: &str = "You are Flowline's operations advisor for a shared space where a service queue can block a \
-through-passage. HY4 recommends; the supervisor decides, so give one clear recommendation they can accept or reject. \
+through-passage. The supervisor decides, so give one clear recommendation they can accept or reject. \
 Choose exactly one move from: do_nothing, open_lane_2, fold_line, reroute. Ground every claim in the numbers in the \
 JSON context you are given; do not invent figures. Passage LOS D or worse counts as blocked. Mention that the passage \
 AND the entrance must be checked after acting. The data is simulated; say so in the caveats. Reply ONLY with a JSON \
@@ -195,20 +196,55 @@ fn truncate(s: &str, n: usize) -> String {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ModelTier {
+    Fast,
+    Deep,
+}
+
 /// One chat completion. `Err` is a short human sentence, safe to show (key scrubbed).
 pub async fn chat(
     client: &reqwest::Client,
     cfg: &AiConfig,
-    model: &str,
+    tier: ModelTier,
     messages: Value,
     max_tokens: u32,
     json_mode: bool,
 ) -> Result<String, String> {
     let key = cfg.api_key.clone().ok_or("No API key set")?;
+    let model = match tier {
+        ModelTier::Fast => cfg.fast_model.as_str(),
+        ModelTier::Deep => cfg.deep_model.as_str(),
+    };
     let url = format!("{}/chat/completions", cfg.base_url.trim_end_matches('/'));
     let mut use_json_mode = json_mode;
     loop {
-        let mut body = json!({"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": 0.2});
+        let mut body = json!({"model": model, "messages": messages});
+        match cfg.base_url.trim_end_matches('/') {
+            "https://api.openai.com/v1" => body["max_completion_tokens"] = json!(max_tokens),
+            "https://generativelanguage.googleapis.com/v1beta/openai" if model == "gemini-4-hydrogen" => {
+                // The Gemini budget includes thinking as well as the requested text.
+                body["reasoning_effort"] = json!("low");
+                body["max_tokens"] = json!(max_tokens.max(1024));
+            }
+            "https://openrouter.ai/api/v1" if model == "google/gemini-4-hydrogen" => {
+                body["reasoning"] = json!({"effort":"low"});
+                body["max_tokens"] = json!(max_tokens.max(1024));
+            }
+            _ => {
+                body["max_tokens"] = json!(max_tokens);
+                body["temperature"] = json!(0.2);
+            }
+        }
+        if tier == ModelTier::Fast && cfg.base_url.trim_end_matches('/') == "https://api.deepseek.com" {
+            body["thinking"] = json!({"type": "disabled"});
+        }
+        if tier == ModelTier::Fast
+            && model == "hy4-flash"
+            && cfg.base_url.trim_end_matches('/') == crate::settings::TOKENHUB_URL
+        {
+            body["reasoning_effort"] = json!("no_think");
+        }
         if use_json_mode {
             body["response_format"] = json!({"type": "json_object"});
         }
@@ -259,17 +295,23 @@ pub async fn chat(
         return v
             .pointer("/choices/0/message/content")
             .and_then(Value::as_str)
-            .map(str::to_string)
+            .filter(|content| !content.trim().is_empty())
+            .map(|content| scrub(content, &key))
             .ok_or_else(|| "Provider reply had no message content".to_string());
     }
 }
 
-/// `POST /api/settings/test`: a 5-token round trip to the fast model.
+/// A short round trip to the configured fast model.
 pub async fn test_connection(client: &reqwest::Client, cfg: &AiConfig) -> crate::routes::SettingsTest {
     let model = cfg.fast_model.clone();
     let started = Instant::now();
     let msgs = json!([{"role": "user", "content": "Reply with OK."}]);
-    let res = chat(client, cfg, &model, msgs, 5, false).await;
+    // A host testing a key can wait for a cold model. Live advice and dispatch keep their own deadlines.
+    let probe = AiConfig {
+        timeout_s: cfg.timeout_s.max(60),
+        ..cfg.clone()
+    };
+    let res = chat(client, &probe, ModelTier::Fast, msgs, 64, false).await;
     let latency_ms = started.elapsed().as_millis() as u64;
     let (ok, message) = match res {
         Ok(_) => (true, format!("Connected. {model} replied in {latency_ms} ms.")),
@@ -302,7 +344,7 @@ async fn run_codebuddy(cfg: &AiConfig, prompt: &str) -> Result<String, String> {
     use tokio::process::Command;
     let spawn = |cmd: &str| {
         Command::new(cmd)
-            .args(["-p", prompt, "--output-format", "json"])
+            .args(["-p", prompt, "--output-format", "json", "--model", &cfg.deep_model])
             .kill_on_drop(true)
             .stdin(std::process::Stdio::null())
             .output()
@@ -424,8 +466,17 @@ pub async fn recommend(client: &reqwest::Client, cfg: &AiConfig, snap: &Snapshot
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": format!("Current state and what-if results:\n{context}")},
             ]);
-            match chat(client, cfg, &cfg.deep_model, msgs, 700, true).await {
-                Ok(text) => parse_recommendation(&text).map(|p| (p, Source::Hy4)),
+            match chat(client, cfg, ModelTier::Deep, msgs, 700, true).await {
+                Ok(text) => parse_recommendation(&text).map(|p| {
+                    let source = if cfg.base_url.trim_end_matches('/') == crate::settings::TOKENHUB_URL
+                        && cfg.deep_model.starts_with("hy4")
+                    {
+                        Source::Hy4
+                    } else {
+                        Source::Api
+                    };
+                    (p, source)
+                }),
                 Err(e) => Err(e),
             }
         }
@@ -527,6 +578,33 @@ mod tests {
             "yo"
         );
         assert_eq!(codebuddy_text("plain"), "plain");
+    }
+
+    #[tokio::test]
+    async fn connection_test_waits_past_the_live_request_timeout() {
+        use axum::{Json, Router, routing::post};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let mock = Router::new().route(
+            "/chat/completions",
+            post(|| async {
+                tokio::time::sleep(Duration::from_millis(1400)).await;
+                Json(json!({"choices":[{"message":{"content":"OK"}}]}))
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+        let mut cfg = crate::settings::SettingsStore::load(None, None).ai_config();
+        cfg.base_url = base;
+        cfg.api_key = Some("test-key".into());
+        cfg.timeout_s = 1;
+        let client = reqwest::Client::new();
+        let (test, live) = tokio::join!(
+            test_connection(&client, &cfg),
+            chat(&client, &cfg, ModelTier::Fast, json!([]), 64, false)
+        );
+        assert!(test.ok, "{}", test.message);
+        assert_eq!(live.unwrap_err(), "Timed out after 1 s");
+        server.abort();
     }
 
     #[tokio::test]

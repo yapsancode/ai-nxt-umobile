@@ -10,11 +10,16 @@ import { AlertCard, DataKept, ForecastLine, Measures, RecordsTable, Trend } from
 import { useTheme } from '../theme'
 import { ACTION_LABEL, LEVEL_TONE, LEVEL_WORD, clockSecs, levelOf, minutes, mmss, owner, taskLine, useApp } from '../util'
 
-const SOURCE: Record<Recommendation['source'], string> = { hy4: 'HY4', codebuddy: 'CodeBuddy', fallback: 'Built-in advice' }
+function adviceSource(rec: Recommendation) {
+  if (rec.source === 'fallback') return 'Built-in advice'
+  if (rec.source === 'codebuddy') return 'CodeBuddy'
+  return rec.model ?? (rec.source === 'hy4' ? 'HY4' : 'AI advice')
+}
 const TELEGRAM_STATUS = {
   pending: 'Sending to Telegram…',
   sent: 'Sent to Telegram',
   unconfirmed: 'Telegram delivery unconfirmed',
+  skipped: 'Task closed before Telegram send',
 }
 
 function pickOption(w: WhatIf | null): { best: WhatIfOption | null; dn: WhatIfOption | null; others: WhatIfOption[] } {
@@ -184,7 +189,7 @@ export function Now() {
       .finally(() => setBusy(null))
   }, [])
 
-  const askHy4 = () => {
+  const askAdvice = () => {
     setPop(true)
     if (rec || recBusy) return
     setRecBusy(true)
@@ -286,7 +291,7 @@ export function Now() {
                   <Icon name="send" size={16} />
                   {active(best.id) ? 'Sent' : busy === best.id ? 'Sending…' : 'Send'}
                 </button>
-                <button type="button" className="btn icon" onClick={askHy4} title="Ask HY4" aria-label="Ask HY4" aria-expanded={pop}>
+                <button type="button" className="btn icon" onClick={askAdvice} title="Ask for AI advice" aria-label="Ask for AI advice" aria-expanded={pop}>
                   <Icon name="spark" size={16} />
                 </button>
               </div>
@@ -306,14 +311,14 @@ export function Now() {
           )}
           {wErr && <div className="err">{wErr}</div>}
           {pop && (
-            <div className="popover" role="dialog" aria-label="HY4 advice">
+            <div className="popover" role="dialog" aria-label="AI advice">
               <div className="pop-head">
-                <span className="chip">{rec ? SOURCE[rec.source] : 'HY4'}</span>
+                <span className="chip">{rec ? adviceSource(rec) : 'AI advice'}</span>
                 <button type="button" className="x" aria-label="Close" onClick={() => setPop(false)}>
                   <Icon name="close" size={16} />
                 </button>
               </div>
-              {recBusy && <div className="muted">Asking HY4…</div>}
+              {recBusy && <div className="muted">Requesting advice…</div>}
               {recErr && <div className="err">{recErr}</div>}
               {rec && (
                 <>

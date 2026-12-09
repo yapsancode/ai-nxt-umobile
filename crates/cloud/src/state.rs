@@ -322,7 +322,10 @@ impl AppState {
             writer: tokio::sync::Mutex::new(()),
             settings: Mutex::new(settings),
             tx,
-            http: reqwest::Client::new(),
+            http: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("HTTP client"),
             telegram,
         })
     }

@@ -75,7 +75,7 @@ export interface Task {
   title: string
   zone: string
   status: 'sent' | 'acknowledged' | 'done' | 'declined'
-  telegram?: 'pending' | 'sent' | 'unconfirmed'
+  telegram?: 'pending' | 'sent' | 'unconfirmed' | 'skipped'
   created: string
   ack: string | null
   done: string | null
@@ -196,7 +196,7 @@ export interface Recommendation {
   evidence: string[]
   confidence: number
   caveats: string[]
-  source: 'hy4' | 'codebuddy' | 'fallback'
+  source: 'hy4' | 'api' | 'codebuddy' | 'fallback'
   model?: string | null
   latency_ms: number
   error?: string | null
@@ -232,7 +232,7 @@ export interface Evaluation {
 }
 
 export interface Settings {
-  provider: 'tokenhub' | 'workbuddy' | 'custom'
+  provider: 'tokenhub' | 'gemini' | 'openrouter' | 'deepseek' | 'openai' | 'workbuddy' | 'custom'
   base_url: string
   api_key_set: boolean
   api_key_hint: string // e.g. "sk-…a9F2", never the full key
@@ -250,6 +250,20 @@ export interface SettingsTest {
   message: string
 }
 
+export interface ProviderPreset {
+  provider: Settings['provider']
+  name: string
+  base_url: string
+  model: string
+  openrouter_model: string | null
+}
+
+export interface TeamModels {
+  telegram_model: string | null
+  recommendation_model: string | null
+  editable: boolean
+}
+
 export interface DataKept {
   stored: string[]
   never_stored: string[]
@@ -263,7 +277,9 @@ Endpoints (all JSON; dev server proxies /api to http://localhost:8080):
   GET  /api/scenario                      → ScenarioControls
   POST /api/scenario  Partial<ScenarioControls> & { preset?: Preset; event?: ScenarioEvent; reset?: boolean } → ScenarioControls
   GET  /api/whatif                        → WhatIf          (forks the live state, runs 10 min ahead)
-  POST /api/recommend                     → Recommendation  (HY4 / CodeBuddy / fallback)
+  GET  /api/ai/providers                  → ProviderPreset[]
+  GET  /api/ai/team                       → TeamModels
+  POST /api/recommend                     → Recommendation
   POST /api/dispatch  { action: WhatIfId } → Task
   POST /api/tasks/{id}/ack | /done | /decline → Task      (done applies the action to the floor)
   GET  /api/tasks                         → Task[]

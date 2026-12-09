@@ -39,7 +39,17 @@ tuandev.app/flowline/ (always on)  --reads-->  flowline/live.json {url}  --Join-
 
 ## Telegram notifications for floor staff
 
+Open **Settings → Team AI connection**, choose **Gemini 4 Hydrogen**, **Tencent HY4 Flash**, or **DeepSeek V4.1 Flash**, enter the API key over HTTPS or localhost, and click **Save and test**. The host saves the connection for everyone using that live host, including after a reload or restart. It keeps the key in its git-ignored `data/settings.json` (`FLOWLINE_DATA_DIR` overrides the directory). Keep this directory across restarts. The saved key is available in plaintext to anyone with access to that file. Managers in a PIN-protected room can see and use the selected model. Editing the connection requires the host PIN.
+
+Each preset uses one model for supervisor recommendations and Telegram briefings. Choose the model provider for its own key, or choose **OpenRouter** to switch between all three models with one OpenRouter key. The picker fills in the model ID. **Custom configuration** accepts an OpenAI-compatible Chat Completions endpoint and separate model IDs. Models used for advice must produce text and follow JSON instructions.
+
+The connection test asks the configured Telegram model for a short reply and allows 60 seconds, or longer if the host configured a longer timeout. It does not send a Telegram message. Use **Configure team connection → Test connection** to check the saved key again. Set the single `TELEGRAM_CHAT_ID` to the staff group for the demo.
+
 On the shared server, **Send** creates a floor task and sends its details to the configured Telegram chat. Each message includes the site, simulated time, task number, approved action and queue forecast. When the queue observation is stale or missing, the message asks staff to check the floor. Staff use **Got it** and **Done** in the Flowline floor team view.
+
+The selected model can highlight walkway spillover or checkout capacity. The server supplies the approved action and inserts the figures from the moment of dispatch. The message credits the model when its wording is used. With AI off for the selected connection, missing credentials, stale data, an invalid reply or a draft taking more than four seconds, the message reads **Queue brief · built-in**. The floor team can see and acknowledge the task while the briefing is being written.
+
+To preview a staff message, set `TOKENHUB_API_KEY` in the host environment or the repo’s ignored `.env` and run `cargo test -p cloud live_tokenhub_staff_brief -- --ignored --nocapture`. This calls TokenHub with a simulated checkout and prints the briefing in the terminal.
 
 1. Create the bot with BotFather. Tap **Start** in the bot’s private chat, or add it to the intended staff group and send `/start@your_bot_username` there.
 2. Add these two entries to the git-ignored `.env` at the repository root. Use the numeric ID of the chosen chat, including the minus sign for a group. For a new bot, its pending start message contains the ID in `message.chat.id`. [Telegram getUpdates](https://core.telegram.org/bots/api#getupdates)
