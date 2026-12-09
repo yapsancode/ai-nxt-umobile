@@ -58,6 +58,7 @@ Verified W0 myself: fmt + clippy clean, 117 tests pass, seeded eval identical to
 - [x] W1 Simple graph: line length, "walkway blocked" band, "clears at" label  *(code + tests, checked in the app where it has UI)*
 - [x] W1 Detailed graph: peak marker, wait, A-F bands, Before vs After, events on the timeline, hover values  *(code + tests, checked in the app where it has UI)*
 - [x] W1 Toggle simple/detailed; 3D becomes secondary  *(code + tests, checked in the app where it has UI)*
+- [x] W1 Graph collapsible: floor is the main view; graph sits UNDER it and collapses to a one-line summary (checked at 1180x820: floor 434px -> 626px, graph 236px -> 44px; simple/detailed toggle still inside)
 
 ## 3. Save staff, not just add staff
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { PlanResult, PlanRun, Space } from '../api/types'
 import { Floor3D } from './Floor3D'
 import { FloorLegend } from './FloorLegend'
@@ -11,6 +11,27 @@ import { LEVEL_TONE, LEVEL_WORD, mmss } from '../util'
 
 type Mode = 'mine' | 'nothing' | 'side'
 const SPEEDS = [1, 5, 20]
+const OPEN_KEY = 'flowline.chart.open'
+
+/** Whether the graph under the floor is expanded. Remembered on this device. */
+function useGraphOpen(): [boolean, (v: boolean) => void] {
+  const [open, setOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(OPEN_KEY) !== 'closed'
+    } catch {
+      return true
+    }
+  })
+  const set = useCallback((v: boolean) => {
+    setOpen(v)
+    try {
+      window.localStorage.setItem(OPEN_KEY, v ? 'open' : 'closed')
+    } catch {
+      /* private mode: keep going */
+    }
+  }, [])
+  return [open, set]
+}
 
 function Pane({ title, run, space, pos }: { title: string; run: PlanRun; space: Space; pos: number }) {
   const interp = useInterp(run)
@@ -43,8 +64,9 @@ function Pane({ title, run, space, pos }: { title: string; run: PlanRun; space: 
 }
 
 /**
- * Simulate's main view: the graph (line length, walkway blocked, clears at, Before dashed vs After solid)
- * with the play bar, and the floor as a smaller panel underneath. `above` is rendered on top (the Ask box).
+ * Simulate's main view: the floor (2D or 3D) is the large view. The graph sits UNDER it in a
+ * collapsible strip: expanded it shows the simple/detailed chart, collapsed it keeps the floor
+ * big and shows one line of numbers. `above` is rendered on top (the Ask box).
  */
 export function SimGraphStage({ res, space, markers, above, noDoNothing }: { res: PlanResult; space: Space; markers: ChartMarker[]; above?: ReactNode; noDoNothing?: boolean }) {
   const mine = res.suggested
@@ -56,6 +78,7 @@ export function SimGraphStage({ res, space, markers, above, noDoNothing }: { res
   const [speed, setSpeed] = useState(5)
   const posRef = useRef(0)
   const [cmode, setCmode] = useChartMode()
+  const [graphOpen, setGraphOpen] = useGraphOpen()
 
   // a new run starts from the beginning, playing at 5x
   useEffect(() => {
@@ -105,56 +128,38 @@ export function SimGraphStage({ res, space, markers, above, noDoNothing }: { res
   const clear = useMemo(() => clearInfo(mine), [mine])
   const beforeClear = useMemo(() => clearInfo(nothing), [nothing])
 
+  const sum = mine.summary
+  const clearTxt = sum.walkway_clear_from_s === 0
+    ? 'Never crowded'
+    : sum.walkway_clear_clock
+      ? `Clears at ${sum.walkway_clear_clock.slice(0, 5)}`
+      : 'Still crowded'
+  const short = `${clearTxt} · peak ${sum.peak_queue} · blocked ${sum.blocked_min} min`
+
+  const playBar = (
+    <div className="pb-top pb-inline" role="group" aria-label="Replay">
+      <button type="button" className="btn primary round" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'}>
+        <Icon name={playing ? 'pause' : 'play'} size={16} />
+      </button>
+      <div className="seg" role="group" aria-label="Speed">
+        {SPEEDS.map((s) => (
+          <button key={s} type="button" className={speed === s ? 'on' : ''} onClick={() => setSpeed(s)}>
+            {s}x
+          </button>
+        ))}
+      </div>
+      <span className="mono pb-clock">{clock.slice(0, 8)}</span>
+    </div>
+  )
+
   return (
     <div className="simleft">
       {above}
-      <section className="chartcard">
-        <FlowChart
-          after={noDoNothing ? before : after}
-          before={noDoNothing ? null : before}
-          clear={noDoNothing ? beforeClear : clear}
-          markers={markers}
-          mode={cmode}
-          pos={pos * 2}
-          onSeek={seekS}
-          startClock={startClock}
-          afterName={noDoNothing ? 'Doing nothing' : 'After'}
-          beforeName="Before"
-          title={
-            <>
-              <b>Line and walkway over time</b>
-            </>
-          }
-          toggle={
-            <div className="fc-tools">
-              <ChartModeToggle mode={cmode} onChange={setCmode} />
-              <span className="pill amber" title="This is a simulation, not the camera feed">
-                SIMULATED
-              </span>
-            </div>
-          }
-        />
-        <div className="pb-top">
-          <button type="button" className="btn primary round" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'}>
-            <Icon name={playing ? 'pause' : 'play'} size={16} />
-          </button>
-          <div className="seg" role="group" aria-label="Speed">
-            {SPEEDS.map((s) => (
-              <button key={s} type="button" className={speed === s ? 'on' : ''} onClick={() => setSpeed(s)}>
-                {s}x
-              </button>
-            ))}
-          </div>
-          <span className="mono pb-clock">{clock.slice(0, 8)}</span>
-          <span className="spacer" />
-          <span className="muted small">Click or drag on the graph to jump in time.</span>
-        </div>
-      </section>
 
-      <section className="stage mini">
+      <section className="stage">
         <div className="stage-head">
           <div className="seg" role="group" aria-label="Floor view">
-            {/* before → after: doing nothing on the left, the change on the right */}
+            {/* before -> after: doing nothing on the left, the change on the right */}
             <button type="button" className={mode === 'nothing' ? 'on' : ''} onClick={() => setMode('nothing')}>
               Before
             </button>
@@ -165,7 +170,7 @@ export function SimGraphStage({ res, space, markers, above, noDoNothing }: { res
               Side by side
             </button>
           </div>
-          <span className="muted small">Floor at this moment</span>
+          <span className="muted small stage-now">Floor at this moment</span>
         </div>
         <div className="stage-view">
           <div className={`panes ${mode === 'side' ? 'two' : ''}`}>
@@ -175,7 +180,45 @@ export function SimGraphStage({ res, space, markers, above, noDoNothing }: { res
         </div>
         <div className="stage-foot">
           <FloorLegend />
+          {playBar}
         </div>
+      </section>
+
+      <section className={`chartcard ${graphOpen ? 'open' : 'closed'}`}>
+        <div className="cc-head">
+          <button type="button" className="cc-toggle" onClick={() => setGraphOpen(!graphOpen)} aria-expanded={graphOpen} aria-controls="sim-chart" title={graphOpen ? 'Collapse the graph to make the floor bigger' : 'Expand the graph'}>
+            <Icon name="chevron" size={14} style={{ transform: graphOpen ? 'rotate(180deg)' : undefined }} />
+            <b>Line and walkway over time</b>
+            <span className="muted small">{graphOpen ? 'Collapse' : 'Expand'}</span>
+          </button>
+          {!graphOpen && <span className="muted small cc-summary">{short}</span>}
+          <span className="spacer" />
+          {graphOpen && (
+            <>
+              <ChartModeToggle mode={cmode} onChange={setCmode} />
+              <span className="pill amber" title="This is a simulation, not the camera feed">
+                SIMULATED
+              </span>
+            </>
+          )}
+        </div>
+        {graphOpen && (
+          <div id="sim-chart" className="cc-body">
+            <FlowChart
+              after={noDoNothing ? before : after}
+              before={noDoNothing ? null : before}
+              clear={noDoNothing ? beforeClear : clear}
+              markers={markers}
+              mode={cmode}
+              pos={pos * 2}
+              onSeek={seekS}
+              startClock={startClock}
+              afterName={noDoNothing ? 'Doing nothing' : 'After'}
+              beforeName="Before"
+            />
+            <div className="muted small cc-hint">Click or drag on the graph to jump the floor to that moment.</div>
+          </div>
+        )}
       </section>
     </div>
   )
