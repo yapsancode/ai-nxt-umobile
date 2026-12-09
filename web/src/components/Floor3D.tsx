@@ -198,7 +198,7 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
   // off-screen there. Either one used to set frameloop="never", so the 3D floor never drew a
   // single frame (blank black canvas). The scene is cheap; always render it.
 
-  // pointer input: orbit (3D) or pan (Plan), wheel zoom
+  // pointer input: drag to move the floor (3D and Plan), wheel zoom
   useEffect(() => {
     const el = rootRef.current
     if (!el) return
@@ -216,8 +216,11 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
       const dy = e.clientY - drag.y
       drag = { x: e.clientX, y: e.clientY }
       if (c.mode === '3d') {
-        c.az -= dx * 0.008
-        c.el = Math.min((82 * Math.PI) / 180, Math.max((12 * Math.PI) / 180, c.el + dy * 0.006))
+        // fixed isometric angle: a drag slides the floor, it never turns it
+        const lim = Math.max(space.width_m, space.depth_m) * 0.75
+        const z = Math.max(1, c.zoom)
+        c.sx = Math.min(lim, Math.max(-lim, c.sx - dx / z))
+        c.sy = Math.min(lim, Math.max(-lim, c.sy + dy / z))
       } else {
         const zoom = Math.max(1, (el.clientWidth * 0.9) / (space.width_m * 1.15)) * c.cuzp
         c.panx = Math.min(space.width_m / 2, Math.max(-space.width_m / 2, c.panx - dx / zoom))
@@ -254,6 +257,7 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
     c.az = ISO_AZ
     c.el = ISO_EL
     c.uz = 1
+    c.sx = c.sy = 0
   }
   const resetPlan = () => {
     const c = ctl.current

@@ -83,6 +83,8 @@ function Rig({ space, ctl }: { space: Space; ctl: Ctl }) {
     ctl.cuzp += (ctl.uzp - ctl.cuzp) * k
     ctl.cpx += (ctl.panx - ctl.cpx) * k
     ctl.cpz += (ctl.panz - ctl.cpz) * k
+    ctl.csx += (ctl.sx - ctl.csx) * k
+    ctl.csy += (ctl.sy - ctl.csy) * k
     const e = ctl.e
     const az = lerp(ctl.caz, 0, e)
     const el = lerp(ctl.cel, PLAN_EL, e)
@@ -96,6 +98,8 @@ function Rig({ space, ctl }: { space: Space; ctl: Ctl }) {
     t.addScaledVector(r, cur.ox).addScaledVector(u, cur.oy)
     t.x += ctl.cpx * e
     t.z += ctl.cpz * e
+    // 3D: the view angle is fixed (isometric); dragging slides the floor across the screen
+    t.addScaledVector(r, ctl.csx * (1 - e)).addScaledVector(u, ctl.csy * (1 - e))
     cam.position.copy(t).addScaledVector(dir, 90)
     cam.up.set(0, 1, 0)
     cam.lookAt(t)
@@ -104,6 +108,7 @@ function Rig({ space, ctl }: { space: Space; ctl: Ctl }) {
       cam.near = 1
       cam.far = 300
     }
+    ctl.zoom = zoom
     cam.updateProjectionMatrix()
   })
   return null

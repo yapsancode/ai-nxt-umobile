@@ -1,6 +1,6 @@
 // The Network layer in the 3D scene: small calm meshes (mast, cabinet, router, phone stands), thin flat
 // lines on the floor, a pulse that travels the active uplink. Tap targets are DOM buttons (NetworkHits3D)
-// that follow the devices on screen, so taps work on a tablet and are not hurt by the drag-to-orbit handler.
+// that follow the devices on screen, so taps work on a tablet and are not hurt by the drag-to-move handler.
 import { useMemo, type MutableRefObject, type ReactNode } from 'react'
 import { useFrame } from '@react-three/fiber/legacy'
 import * as THREE from 'three'
