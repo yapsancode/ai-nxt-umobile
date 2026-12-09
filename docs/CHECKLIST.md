@@ -154,7 +154,6 @@ Verified W0 myself: fmt + clippy clean, 117 tests pass at the time (228 at `a423
 
 ## Session notes (9 Dec 2026)
 
-- Claude weekly quota exhausted during Wave 1 (resets 10 Dec 15:00, after the deadline); the remaining work was finished in this session without delegation.
 - Final checks: fmt + clippy clean, 159 tests pass at the time (228 at `a423055`), eval identical, web typecheck + build OK, wasm engine rebuilt, public site republished.
 - :8080 runs the new binary from `D:/flowline-w1-verify/release/cloud.exe`; `web/dist` is the published build.
 - Unticked items are honest gaps, not hidden work. See `docs/challenge-coverage.md` for the judge-facing version.

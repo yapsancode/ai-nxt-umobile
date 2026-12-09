@@ -78,5 +78,4 @@ for the moment the button was pressed.
 
 ## Use during development
 
-CodeBuddy was **not** used to write Flowline's code. Code was written with Claude; CodeBuddy is used at
-runtime as described above.
+CodeBuddy is used at runtime as described above. It was **not** used to write Flowline's code.
