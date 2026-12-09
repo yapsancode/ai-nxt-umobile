@@ -279,7 +279,7 @@ export function Simulate() {
     setSendErr(null)
   }, [edits, from, nonce])
 
-  /** Switch between "A fix" and "Two situations". A fix's edits stay as they are; A and B are seeded from them the first time. */
+  /** Switch between "From live" (one fix against doing nothing) and "Custom situations" (A and B). A fix's edits stay as they are; A and B are seeded from them the first time. */
   const switchCompare = (m: CompareMode) => {
     if (m === cmp) return
     immediate.current = true
@@ -478,11 +478,19 @@ export function Simulate() {
                 <section className="cp-sec">
                   <h4>Compare</h4>
                   <div className="seg fill" role="group" aria-label="Compare">
-                    <button type="button" className={!two ? 'on' : ''} onClick={() => switchCompare('fix')}>
-                      A fix
+                    <button
+                      type="button"
+                      className={!two && from === 'live' ? 'on' : ''}
+                      title="A copy of the live floor: doing nothing against your change"
+                      onClick={() => {
+                        switchCompare('fix')
+                        if (from !== 'live') restart('live')
+                      }}
+                    >
+                      From live
                     </button>
-                    <button type="button" className={two ? 'on' : ''} onClick={() => switchCompare('two')}>
-                      Two situations
+                    <button type="button" className={two ? 'on' : ''} title="Two situations of your own, A and B, each with its own customers and controls" onClick={() => switchCompare('two')}>
+                      Custom situations
                     </button>
                   </div>
                   {two && (
@@ -507,6 +515,8 @@ export function Simulate() {
                   <h4>Starting point</h4>
                   <div className="startline">{startText}</div>
                   <div className="fr tight">
+                    {/* From live always starts from the live copy; the choice belongs to Custom situations (and to a start from a clip or an Ask answer) */}
+                    {(two || from === 'fresh') && (
                     <div className="seg fill" role="group" aria-label="Start from">
                       <button type="button" className={from === 'live' ? 'on' : ''} onClick={() => from !== 'live' && restart('live')}>
                         Live copy
@@ -515,6 +525,7 @@ export function Simulate() {
                         Empty shop
                       </button>
                     </div>
+                    )}
                     <button type="button" className="btn small" onClick={copyAgain} title="Takes a fresh copy of the live floor and clears your changes.">
                       ↻ Start again from now
                     </button>
@@ -636,7 +647,7 @@ export function Simulate() {
 
         {two && (
           <footer className="simfoot">
-            <span className="muted small">Switch to A fix to send a change to the team.</span>
+            <span className="muted small">Switch to From live to send a change to the team.</span>
           </footer>
         )}
         {!two && from === 'live' && changed && (

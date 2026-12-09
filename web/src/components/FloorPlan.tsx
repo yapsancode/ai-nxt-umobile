@@ -6,6 +6,7 @@ import { useTheme, type Palette } from '../theme'
 import { venueWords } from '../venueWords'
 import { NetworkLayer2D } from './network/NetworkLayer2D'
 import type { NetModel } from './network/netModel'
+import { useLabelsOn } from './labelStore'
 
 export type DotKind = 'shopper' | 'passer' | 'staff' | 'group' | 'waiting'
 export interface Dot {
@@ -168,6 +169,7 @@ function zoneCands(b: Box, fs: number): Cand[] {
 
 export function FloorPlan({ space, view, className, network }: { space: Space; view: FloorView; className?: string; network?: NetModel | null }) {
   const { palette: P } = useTheme()
+  const labelsOn = useLabelsOn()
   const C = { wall: P.wall, ink: P.ink, sub: P.sub, dim: P.dim, fix: P.fix, fixL: P.fixL, link: P.link, blue: P.blue, red: P.red, amber: P.amber, green: P.green, bg: P.planBg }
   const DOT_COLOR = dotColors(P)
   const levelColor: Record<Level, string> = { clear: P.green, busy: P.amber, crowded: P.amber, blocked: P.red }
@@ -354,13 +356,13 @@ export function FloorPlan({ space, view, className, network }: { space: Space; v
 
       {network && <NetworkLayer2D space={space} m={network} />}
 
-      {/* labels, one each */}
-      {layout.areas.map((a) => (
+      {/* labels, one each; the Labels switch under the floor hides them */}
+      {labelsOn && layout.areas.map((a) => (
         <text key={a.text} x={a.x} y={a.y} textAnchor={a.anchor} fontFamily="Inter, sans-serif" fontSize={a.fs} fontWeight={500} fill={a.fill} {...halo}>
           {a.text}
         </text>
       ))}
-      {layout.tillBadges.map((t) => {
+      {labelsOn && layout.tillBadges.map((t) => {
         const w = t.box.x1 - t.box.x0 + 0.3
         return (
           <g key={t.text}>
@@ -371,7 +373,7 @@ export function FloorPlan({ space, view, className, network }: { space: Space; v
           </g>
         )
       })}
-      {layout.spillLbl && (
+      {labelsOn && layout.spillLbl && (
         <text x={layout.spillLbl.x} y={layout.spillLbl.y} textAnchor={layout.spillLbl.anchor} fontFamily="Inter, sans-serif" fontSize={layout.spillLbl.fs} fontWeight={600} fill={C.red} {...halo}>
           {layout.spillLbl.text}
         </text>

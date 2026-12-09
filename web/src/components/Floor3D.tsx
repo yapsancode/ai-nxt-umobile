@@ -11,6 +11,7 @@ import { Scene } from './floor3d/Scene'
 import { NetworkHits3D } from './network/NetworkLayer3D'
 import { NetworkOverlay } from './network/NetworkOverlay'
 import { useNetModel, type NetModel } from './network/netModel'
+import { useLabelsOn } from './labelStore'
 import { useNetOn, type NetScope } from './network/netStore'
 import { ISO_AZ, ISO_EL, bboxOf, newCtl, type Ctl, type LabelDef, type Rect } from './floor3d/shared'
 
@@ -190,6 +191,7 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
   ctl.current.mode = mode
 
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const labelsOn = useLabelsOn()
   const defsRef = useRef<LabelDef[]>([])
   const [renderer, setRenderer] = useState('')
 
@@ -335,7 +337,7 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
     // Uses fiber's /legacy (classic WebGLRenderer) entry — see the import at the top. The main
     // entry is WebGPU-only with an async init() that never resolves in embedded panes. The 3D floor
     // therefore paints everywhere, without waiting on a GPU adapter that may never appear.
-    <div ref={rootRef} className={`f3d ${className ?? ''}`} data-renderer={renderer} data-mode={mode} role="img" aria-label={`3D floor view of ${space.name}`}>
+    <div ref={rootRef} className={`f3d ${labelsOn ? '' : 'no-labels'} ${className ?? ''}`} data-renderer={renderer} data-mode={mode} role="img" aria-label={`3D floor view of ${space.name}`}>
       <Canvas
         orthographic
         frameloop="always"
