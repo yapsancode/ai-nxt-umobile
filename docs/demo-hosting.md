@@ -39,6 +39,17 @@ tuandev.app/flowline/ (always on)  --reads-->  flowline/live.json {url}  --Join-
 
 ## Telegram notifications for floor staff
 
+With the bot configured, the shared server watches the floor even when nobody has the dashboard open. Automatic messages carry the **SCENARIO** label, site and simulated time. These alerts use the floor observations directly and work with AI turned off.
+
+| Staff notification | When it arrives |
+|---|---|
+| **Blockage confirmed** | The checkout queue overlaps the passage and either passage LOS reaches D or the overlap lasts 10 seconds. The entrance independently triggers at LOS D or worse. Staff get one alert per affected location during an incident. A stationary group stays in Review. |
+| **Queue heads-up** | Fresh observations forecast spillover in under 3 minutes or place the queue at the edge of the passage. The heads-up can repeat for a new risk after 10 simulated seconds outside the forecast window. |
+| **Floor check needed** | A required count is missing or the last observation is at least 15 seconds old. The message names the affected areas. If the outage spreads to the entrance, staff get an update. A short Wi-Fi delay alone stays quiet. Accelerated playback takes the actual age of the delayed scenario frame into account. |
+| **Passage and entrance clear** | After a confirmed blockage, fresh readings show both areas below LOS D and the passage free of queue overlap for 10 simulated seconds. A pending Review holds the all-clear. |
+
+These messages ask staff to check or monitor the floor. The supervisor still approves and sends interventions such as opening another till. Automatic notices use one Telegram delivery attempt. During a slow delivery, the server keeps monitoring and combines superseded notices. Scenario resets and site changes discard pending notices from the previous floor.
+
 Open **Settings → Team AI connection**, choose **Gemini 4 Hydrogen**, **Tencent HY4 Flash**, or **DeepSeek V4.1 Flash**, enter the API key over HTTPS or localhost, and click **Save and test**. The host saves the connection for everyone using that live host, including after a reload or restart. It keeps the key in its git-ignored `data/settings.json` (`FLOWLINE_DATA_DIR` overrides the directory). Keep this directory across restarts. The saved key is available in plaintext to anyone with access to that file. Managers in a PIN-protected room can see and use the selected model. Editing the connection requires the host PIN.
 
 Each preset uses one model for supervisor recommendations and Telegram briefings. Choose the model provider for its own key, or choose **OpenRouter** to switch between all three models with one OpenRouter key. The picker fills in the model ID. **Custom configuration** accepts an OpenAI-compatible Chat Completions endpoint and separate model IDs. Models used for advice must produce text and follow JSON instructions.
@@ -47,7 +58,7 @@ The connection test asks the configured Telegram model for a short reply and all
 
 On the shared server, **Send** creates a floor task and sends its details to the configured Telegram chat. Each message includes the site, simulated time, task number, approved action and queue forecast. When the queue observation is stale or missing, the message asks staff to check the floor. Staff use **Got it** and **Done** in the Flowline floor team view.
 
-The selected model can highlight walkway spillover or checkout capacity. The server supplies the approved action and inserts the figures from the moment of dispatch. The message credits the model when its wording is used. With AI off for the selected connection, missing credentials, stale data, an invalid reply or a draft taking more than four seconds, the message reads **Queue brief · built-in**. The floor team can see and acknowledge the task while the briefing is being written.
+The selected model can highlight walkway spillover or checkout capacity. The server supplies the approved action and uses the latest queue observation received over the simulated link, checking its age when the supervisor sends the task. A stale or missing observation produces a floor-check request alongside the approved instruction. The message credits the model when its wording is used. With AI off for the selected connection, missing credentials, stale data, an invalid reply or a draft taking more than four seconds, the message reads **Queue brief · built-in**. The floor team can see and acknowledge the task while the briefing is being written.
 
 To preview a staff message, set `TOKENHUB_API_KEY` in the host environment or the repo’s ignored `.env` and run `cargo test -p cloud live_tokenhub_staff_brief -- --ignored --nocapture`. This calls TokenHub with a simulated checkout and prints the briefing in the terminal.
 

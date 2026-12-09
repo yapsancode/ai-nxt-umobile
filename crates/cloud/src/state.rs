@@ -1,6 +1,7 @@
 //! Shared server state: the live sim, history, tasks, link and the sim loop.
 
 use crate::auth::{Auth, Device};
+use crate::floor_alerts::FloorAlerts;
 use crate::link::LinkSim;
 use crate::settings::SettingsStore;
 use crate::telegram::{Delivery, Telegram};
@@ -14,7 +15,6 @@ use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 
 const HISTORY_CAP: usize = 500;
-pub const TASK_ZONE: &str = "checkout_a";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -122,6 +122,7 @@ pub struct Inner {
     /// Measured operator decision times, seconds (alert shown → dispatch pressed).
     pub decisions: Vec<f64>,
     pub link: LinkSim,
+    pub floor_alerts: FloorAlerts,
     /// The evaluation per site (computed once, then cached).
     pub evals: HashMap<String, Evaluation>,
 }
@@ -141,6 +142,7 @@ impl Inner {
             was_alert: false,
             decisions: Vec::new(),
             link: LinkSim::new(0x5EED_F10E),
+            floor_alerts: FloorAlerts::default(),
             evals: HashMap::new(),
         }
     }
@@ -223,7 +225,7 @@ impl Inner {
         self.queue_event(None);
         self.sample_bucket = 0;
         self.tasks.clear();
-        self.link.clear();
+        self.reset_observations();
         self.alert_since = None;
         self.was_alert = false;
         self.log("scenario", "Scenario reset".into());
@@ -244,7 +246,7 @@ impl Inner {
         let _ = self.sim.take_history();
         self.history.clear();
         self.tasks.clear();
-        self.link.clear();
+        self.reset_observations();
         self.alert_since = None;
         self.was_alert = false;
         self.log("scenario", format!("Site set to {name}"));
@@ -252,6 +254,17 @@ impl Inner {
 
     pub fn frame(&self) -> Frame {
         Frame::from_sim(&self.sim, self.tasks.clone())
+    }
+
+    fn reset_observations(&mut self) {
+        self.link.clear();
+        self.floor_alerts = FloorAlerts::default();
+    }
+
+    pub(super) fn receive_frame(&mut self, notify_staff: bool, now: Instant) -> (Option<Frame>, bool) {
+        let frame = self.link.process(self.frame(), self.sim.controls().link);
+        let pending = notify_staff && self.floor_alerts.update(frame.as_ref(), &self.sim, now);
+        (frame, pending)
     }
 
     fn sample_floor(&mut self) {
@@ -401,6 +414,10 @@ impl AppState {
 /// The sim loop. Ticks every 50 ms: the floor steps every 100 ms (`speed` steps of DT each, so
 /// speed 1 is real time), and a frame goes through the simulated link every 250 ms.
 pub async fn run_sim_loop(state: Shared) {
+    let notices = state
+        .telegram
+        .as_ref()
+        .map(|_| crate::telegram::floor_sender(state.clone()));
     let mut tick = tokio::time::interval(Duration::from_millis(50));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut n: u64 = 0;
@@ -413,26 +430,30 @@ pub async fn run_sim_loop(state: Shared) {
             continue;
         }
         n += 1;
-        let mut inner = state.lock();
-        if n.is_multiple_of(2) {
-            let c = inner.sim.controls();
-            if !c.paused {
-                let steps = (c.speed.round() as usize).max(1);
-                inner.advance(steps);
-                inner.sample_floor();
-            }
-        }
-        if n.is_multiple_of(5) {
-            let live = inner.frame();
-            let mode = inner.sim.controls().link;
-            if let Some(mut out) = inner.link.process(live, mode) {
-                drop(inner);
-                out.devices = state.auth.devices();
-                if let Ok(json) = serde_json::to_string(&out) {
-                    // No receivers is fine: nobody is watching.
-                    let _ = state.tx.send(Arc::new(json));
+        let (frame, pending) = {
+            let mut inner = state.lock();
+            if n.is_multiple_of(2) {
+                let c = inner.sim.controls();
+                if !c.paused {
+                    let steps = (c.speed.round() as usize).max(1);
+                    inner.advance(steps);
+                    inner.sample_floor();
                 }
             }
+            if !n.is_multiple_of(5) {
+                continue;
+            }
+            inner.receive_frame(notices.is_some(), Instant::now())
+        };
+        if let Some(mut out) = frame {
+            out.devices = state.auth.devices();
+            if let Ok(json) = serde_json::to_string(&out) {
+                let _ = state.tx.send(Arc::new(json));
+            }
+        }
+        if pending && let Some(sender) = &notices {
+            // A full channel means the worker already has a wake-up. It drains the floor's queue.
+            let _ = sender.try_send(());
         }
     }
 }
