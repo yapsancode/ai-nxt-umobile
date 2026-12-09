@@ -134,7 +134,7 @@ export function AskBox({ onOpened }: { onOpened?: () => void }) {
           </div>
           {waiting && (
             <div className="muted">
-              <span className="spin" /> Asking HY4… {elapsed} s <span className="small">(usually 15–30 s)</span>
+              <span className="spin" /> Asking the AI… {elapsed} s <span className="small">(usually a few seconds)</span>
             </div>
           )}
           {err && !waiting && <div className="notice">{err}</div>}

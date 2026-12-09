@@ -1,6 +1,7 @@
 //! The rules: which observations become a floor notice (blockage, forecast, clearance, check).
 
 use super::*;
+use crate::staff_brief::{duration_words, forecast_duration, people_waiting};
 use crate::state::Frame;
 use proto::{AlertLevel, Los};
 
@@ -13,29 +14,28 @@ impl FloorAlerts {
         {
             return None;
         }
-        let names = [sim.layout.queue_name.as_str(), "passage", "entrance"];
+        let names = [sim.layout.queue_name.as_str(), "Walkway", "Entrance"];
         let mut affected = Vec::new();
         for (i, z) in zones.iter().enumerate().filter(|(_, z)| z.check) {
             self.check_reported[i] = true;
             let name = names[i];
             affected.push(match z.age_s {
-                Some(age) => format!("{name} (last observation {age:.0} s ago)"),
-                None => format!("{name} (no observation)"),
+                Some(age) => format!("{name} — last update {} ago", duration_words(age)),
+                None => format!("{name} — no reading available"),
             });
         }
         let cause = if link_gap {
-            "Waiting for a current update on the simulated link."
+            "The simulated connection hasn’t delivered a fresh count."
         } else {
-            "Counts are unreliable."
+            "The counts for these areas are missing or out of date."
         };
-        Some(FloorNotice {
-            kind: NoticeKind::Check,
-            text: format!(
-                "Flowline · SCENARIO · {} · {clock}\nFloor check needed. {cause} Check {} on site.",
-                sim.space.name,
-                affected.join(", ")
-            ),
-        })
+        Some(FloorNotice::new(
+            NoticeKind::Check,
+            "Please check the floor in person".into(),
+            format!("{cause}\n{}", affected.join("\n")),
+            sim,
+            clock,
+        ))
     }
 
     pub(super) fn observe(&mut self, frame: Option<&Frame>, sim: &Sim, now: Instant) -> Vec<FloorNotice> {
@@ -95,48 +95,41 @@ impl FloorAlerts {
         let [queue, passage, entrance] = zones;
         let all_fresh = zones.iter().all(|z| z.fresh);
         let mut messages = Vec::new();
-        let mut notice = |kind, body| {
-            messages.push(FloorNotice {
-                kind,
-                text: format!("Flowline · SCENARIO · {} · {}\n{body}", sim.space.name, f.clock),
-            })
-        };
+        let mut notice = |kind, lead, details| messages.push(FloorNotice::new(kind, lead, details, sim, &f.clock));
 
         let passage_blocked = queue.fresh && passage.fresh && f.alert.level >= AlertLevel::Alert;
         let entrance_blocked = entrance.fresh && f.entrance.los >= Los::D;
         let new_passage = passage_blocked && !self.passage_reported;
         let new_entrance = entrance_blocked && !self.entrance_reported;
-        let mut newly_blocked = Vec::new();
-        if new_passage {
-            newly_blocked.push(format!(
-                "passage beside {} (LOS {}, queue overlap {:.0} s)",
-                sim.layout.queue_name,
-                f.passage.los.letter(),
-                f.alert.overlap_s
-            ));
-            self.passage_reported = true;
-        }
-        if new_entrance {
-            newly_blocked.push(format!(
-                "entrance (LOS {}, {:.2} people/m²)",
-                f.entrance.los.letter(),
-                f.entrance.density
-            ));
-            self.entrance_reported = true;
-        }
-        if !newly_blocked.is_empty() {
-            let kind = match (new_passage, new_entrance) {
-                (true, true) => NoticeKind::BothBlocked,
-                (true, false) => NoticeKind::Passage,
-                _ => NoticeKind::Entrance,
-            };
-            notice(
-                kind,
-                format!(
-                    "Blockage confirmed at the {}. Check the affected area.",
-                    newly_blocked.join(" and the ")
+        if new_passage || new_entrance {
+            let (kind, headline, action) = match (new_passage, new_entrance) {
+                (true, true) => (
+                    NoticeKind::BothBlocked,
+                    "The queue is blocking the walkway and the entrance is crowded",
+                    "Please check whether people can get through both areas.",
                 ),
-            );
+                (true, false) => (
+                    NoticeKind::Passage,
+                    "The queue is blocking the walkway",
+                    "Please check whether people can get past the end of the line.",
+                ),
+                _ => (
+                    NoticeKind::Entrance,
+                    "The entrance is crowded",
+                    "Please check whether people can get through the entrance.",
+                ),
+            };
+            let mut body = headline.to_string();
+            if new_passage && f.alert.overlap_s > 0.0 {
+                body.push_str(&format!(
+                    "\nThe line at {} has been in the walkway for {}.",
+                    sim.layout.queue_name,
+                    duration_words(f.alert.overlap_s)
+                ));
+            }
+            notice(kind, action.into(), body);
+            self.passage_reported |= new_passage;
+            self.entrance_reported |= new_entrance;
         }
 
         let incident = self.passage_reported || self.entrance_reported;
@@ -148,10 +141,10 @@ impl FloorAlerts {
         if stable(&mut self.clear_since, incident && clear, f.t) {
             notice(
                 NoticeKind::Clear,
+                "All clear".into(),
                 format!(
-                    "Passage and entrance clear. Passage LOS {}, entrance LOS {}.",
-                    f.passage.los.letter(),
-                    f.entrance.los.letter()
+                    "The walkway and entrance have both been clear for at least {}.",
+                    duration_words(STABLE_S)
                 ),
             );
             self.passage_reported = false;
@@ -169,18 +162,26 @@ impl FloorAlerts {
         }
         if passage_blocked {
             self.forecast_reported = true;
-        } else if let Some(seconds) = spill.filter(|_| all_fresh && !incident && !self.forecast_reported) {
+        } else if let Some(seconds) = spill.filter(|_| all_fresh && !incident && !self.forecast_reported)
+            && let Some((waiting, _)) = &self.last_queue
+        {
             let outlook = if seconds < 1.0 {
-                "was at the edge of the passage at the observation time above".to_owned()
+                "The line may already be at the edge of the walkway.".to_owned()
             } else {
-                format!("could reach the passage about {seconds:.0} s after this observation")
+                format!(
+                    "At this pace, the line could reach the walkway in about {}.",
+                    forecast_duration(seconds)
+                )
+            };
+            let open_now = if seconds > 0.0 && clear && f.passage.los <= Los::B && f.entrance.los <= Los::B {
+                " The walkway and entrance are clear for now."
+            } else {
+                ""
             };
             notice(
                 NoticeKind::Forecast,
-                format!(
-                    "Queue heads-up. The line at {} {outlook}. {} waiting. Monitor the passage.",
-                    sim.layout.queue_name, f.forecast.queue_now
-                ),
+                format!("Keep an eye on the line at {}", sim.layout.queue_name),
+                format!("{}{open_now}\n{outlook}", people_waiting(*waiting)),
             );
             self.forecast_reported = true;
         }

@@ -1,5 +1,6 @@
 //! The fast model writes the checkout briefing. The server owns the action, quantities and time horizon.
 use crate::ai::chat;
+use crate::floor_alerts::{FloorNotice, NoticeKind};
 use crate::settings::{AiConfig, Engine};
 use proto::{Forecast, WhatIfId};
 use serde::Deserialize;
@@ -11,6 +12,39 @@ pub struct StaffForecast {
     pub waiting: u32,
     pub forecast: Forecast,
     pub action: WhatIfId,
+}
+
+pub fn people_waiting(count: u32) -> String {
+    match count {
+        0 => "Nobody is waiting.".into(),
+        1 => "One person is waiting.".into(),
+        n => format!("{n} people are waiting."),
+    }
+}
+
+pub fn duration_words(seconds: f64) -> String {
+    let seconds = seconds.round() as u64;
+    let minutes = seconds / 60;
+    let remaining = seconds % 60;
+    let mins = if minutes == 1 { "minute" } else { "minutes" };
+    let secs = if remaining == 1 { "second" } else { "seconds" };
+    match (minutes, remaining) {
+        (0, 0) => "less than a second".into(),
+        (0, s) => format!("{s} {secs}"),
+        (m, 0) => format!("{m} {mins}"),
+        (m, s) => format!("{m} {mins} {s} {secs}"),
+    }
+}
+
+pub fn forecast_duration(seconds: f64) -> String {
+    let step = if seconds >= 60.0 {
+        15.0
+    } else if seconds >= 10.0 {
+        5.0
+    } else {
+        1.0
+    };
+    duration_words((seconds / step).round() * step)
 }
 
 const PROMPT: &str = "Write a short checkout update for floor staff in plain English. The supervisor has already chosen the action; Flowline prints it separately. \
@@ -50,7 +84,7 @@ impl StaffForecast {
     }
 
     pub async fn draft(&self, client: &reqwest::Client, cfg: &AiConfig) -> Option<String> {
-        // Only the direct API is fast enough for a dispatch; CodeBuddy and Off use the built-in text.
+        // Off, or no key: the built-in text.
         if cfg.engine != Engine::Api || cfg.api_key.is_none() {
             return None;
         }
@@ -95,13 +129,16 @@ impl StaffForecast {
             Detail::Walkway => {
                 let seconds = self.forecast.spill_in_s?;
                 if seconds <= 0.0 {
-                    text.push_str(" The queue is at the estimated walkway threshold.");
+                    text.push_str(" The queue may already be at the edge of the walkway.");
                 } else {
-                    text.push_str(&format!(" The queue could reach the walkway in about {seconds:.0} s."));
+                    text.push_str(&format!(
+                        " The queue could reach the walkway in about {}.",
+                        forecast_duration(seconds)
+                    ));
                 }
             }
             Detail::Throughput => text.push_str(&format!(
-                " Checkout arrivals are {:.1}/min against capacity of {:.1}/min.",
+                " Each minute, about {:.1} people join the line and the tills can serve about {:.1}.",
                 self.forecast.arrivals_per_min, self.forecast.capacity_per_min
             )),
             Detail::None => {}
@@ -124,6 +161,117 @@ fn clause<'a>(raw: &'a str, slot: &str, verbs: &str, trend: &str) -> Option<&'a 
                     .any(|allowed| word.eq_ignore_ascii_case(allowed))
         })
         .then_some(text)
+}
+
+/// The model writes the staff-facing sentence and chooses where the verified details go.
+/// Only the server supplies locations, measurements, forecasts and approved instructions.
+impl FloorNotice {
+    pub async fn draft(&self, client: &reqwest::Client, cfg: &AiConfig) -> Option<String> {
+        if cfg.engine != Engine::Api || cfg.api_key.is_none() {
+            return None;
+        }
+        let guide = match self.kind {
+            NoticeKind::Forecast => "Ask staff to watch the line. Example: Please keep an eye on {area}.",
+            NoticeKind::Clear => {
+                "Say that people can move through both areas again. Example: People can get through {area} again."
+            }
+            NoticeKind::Check => "Ask staff to check on site. Example: Please take a look at {area} in person.",
+            _ => "Ask staff to check the affected location. Example: Can someone check {area}?",
+        };
+        let prompt = format!(
+            "Write a friendly Telegram alert for floor staff in plain English. {guide} \
+             Use your own short sentence with the literal placeholder {{area}} exactly once. \
+             A separate line must contain the literal {{details}}. Put these two lines in the order you would send them. \
+             Flowline will insert the actual location and readings. Do not add numbers, facts, urgency or interventions. \
+             Return JSON with one string field named message."
+        );
+        let facts = json!({"event": self.kind, "area": self.area, "details": self.details});
+        let messages = json!([
+            {"role":"system","content":prompt},
+            {"role":"user","content":facts.to_string()}
+        ]);
+        let completion = chat(client, cfg, &cfg.fast_model, messages, 160, true);
+        let reply = tokio::time::timeout(Duration::from_secs(4), completion)
+            .await
+            .ok()?
+            .ok()?;
+        let message = crate::ai::extract_json(&reply)?;
+        self.render_draft(message.get("message")?.as_str()?)
+    }
+
+    fn render_draft(&self, raw: &str) -> Option<String> {
+        let mut lines = raw.lines().map(str::trim).filter(|line| !line.is_empty());
+        let first = lines.next()?;
+        let second = lines.next()?;
+        let (sentence, details_first) = match (first, second) {
+            ("{details}", sentence) => (sentence, true),
+            (sentence, "{details}") => (sentence, false),
+            _ => return None,
+        };
+        // Every number in a notice comes from `details`: a digit in the model's sentence is refused.
+        if lines.next().is_some()
+            || sentence.len() > 110
+            || sentence.matches("{area}").count() != 1
+            || sentence.chars().any(|c| c.is_ascii_digit())
+        {
+            return None;
+        }
+        let phrase = sentence
+            .trim_end_matches(['.', '?'])
+            .to_ascii_lowercase()
+            .replace(',', " ");
+        if self.kind == NoticeKind::Clear
+            && (sentence.ends_with('?')
+                || !["{area} are ", "people can ", "you can "]
+                    .iter()
+                    .any(|start| phrase.starts_with(start))
+                || phrase.contains("open {area}")
+                || phrase.contains("clear {area}"))
+        {
+            return None;
+        }
+        let (terms, intent): (&str, &[&str]) = match self.kind {
+            NoticeKind::Forecast => (
+                "watch monitor keep an a close eye on out for closely",
+                &["watch", "monitor", "eye on", "eye out for"],
+            ),
+            NoticeKind::Clear => (
+                "people can get move walk pass through freely open clear again now are both",
+                &[
+                    "are clear",
+                    "are both clear",
+                    "are open",
+                    "are both open",
+                    "can get through",
+                    "can move through",
+                    "can walk through",
+                    "can pass through",
+                ],
+            ),
+            _ => (
+                "check take have a quick look at visit on site in person",
+                &["check", "look at", "visit"],
+            ),
+        };
+        let padded = format!(" {phrase} ");
+        let allowed = "please can could you someone team {area}";
+        if !phrase.split_whitespace().all(|w| {
+            allowed
+                .split_whitespace()
+                .chain(terms.split_whitespace())
+                .any(|term| term == w)
+        }) || !intent.iter().any(|i| padded.contains(&format!(" {i} ")))
+        {
+            return None;
+        }
+        let lead = sentence.replace("{area}", &self.area);
+        let body = if details_first {
+            format!("{}\n{lead}", self.details)
+        } else {
+            format!("{lead}\n{}", self.details)
+        };
+        Some(self.format(&body))
+    }
 }
 
 #[cfg(test)]
@@ -160,7 +308,7 @@ mod tests {
         let outlook = "the line could reach {projected}";
         assert_eq!(
             f.render(draft(outlook)).unwrap(),
-            "There are 7 customers in line. If current rates hold, the line could reach 20 in 3 minutes. The queue could reach the walkway in about 41 s."
+            "There are 7 customers in line. If current rates hold, the line could reach 20 in 3 minutes. The queue could reach the walkway in about 40 seconds."
         );
         for bad in [
             "the line could reach 95",
@@ -180,7 +328,7 @@ mod tests {
         assert!(
             f.render(rates)
                 .unwrap()
-                .ends_with("10.3/min against capacity of 6.0/min.")
+                .ends_with("about 10.3 people join the line and the tills can serve about 6.0.")
         );
         f.forecast.queue_in_3min = 2.0;
         let mut easing = draft("the queue could shrink to {projected}");
@@ -208,7 +356,7 @@ mod tests {
         let forecast = facts();
         assert!(forecast.draft(&client, &cfg).await.is_none());
         cfg.api_key = Some("local-test".into());
-        cfg.engine = Engine::Codebuddy;
+        cfg.engine = Engine::Off;
         assert!(forecast.draft(&client, &cfg).await.is_none());
         assert!(attempts.try_recv().is_err());
         cfg.engine = Engine::Api;

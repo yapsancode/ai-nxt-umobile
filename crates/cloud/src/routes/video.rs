@@ -59,7 +59,7 @@ pub(super) async fn upload(State(s): State<Shared>, headers: HeaderMap, body: Bo
         return e.into_response();
     }
     let ai = s.settings().ai_config();
-    tokio::spawn(video::run(job.clone(), clip, ai));
+    tokio::spawn(video::run(job.clone(), clip, ai, s.http.clone()));
     (StatusCode::ACCEPTED, Json(json!({ "job": job }))).into_response()
 }
 

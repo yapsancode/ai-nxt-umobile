@@ -10,7 +10,7 @@ const STAGE: Record<VideoStage, string> = {
   queued: 'Waiting to start',
   detect: 'Finding people',
   layout: 'Drawing the floor',
-  hy4: 'HY4 looks at one blurred frame',
+  hy4: 'The AI looks at one blurred frame',
   done: 'Done',
   error: 'Stopped',
 }
@@ -90,7 +90,7 @@ export function VideoUpload({ onClose }: { onClose: () => void }) {
           ×
         </button>
       </div>
-      <p className="muted small vu-priv">The clip goes only to your Flowline server, is deleted after analysis, and only positions and timestamps are kept. HY4 sees one still frame with everyone blurred.</p>
+      <p className="muted small vu-priv">The clip goes only to your Flowline server, is deleted after analysis, and only positions and timestamps are kept. With an AI key set, the model sees one still frame with everyone blurred.</p>
       {!busy && (
         <div className="vu-row">
           <input type="file" accept="video/*" aria-label="Video clip" onChange={(e) => pick(e.target.files?.[0] ?? null)} />

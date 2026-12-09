@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { Frame, Place, Space, Task } from '../../api/types'
+import type { Frame, Place, Space, Task, WhatIfId } from '../../api/types'
 import { LevelChip } from '../Owner'
 import { levelOf, owner, taskLine } from '../../util'
 import { MiniMap } from './MiniMap'
@@ -12,6 +12,26 @@ const STEPS: { key: 'sent' | 'accepted' | 'done'; t: string }[] = [
 ]
 
 const CANT_REASONS = ['Too far away', 'Busy with a customer', 'Nobody to cover my spot', 'Something else']
+
+/** One plain hint per action, shown before the person acts (adapted from team PR #9). */
+const BEFORE_YOU_ACT: Partial<Record<WhatIfId, string>> = {
+  open_lane_2: 'Open the checkout, then wave the back of the line over. Keep the entrance clear while people move.',
+  fold_line: 'Fold the line back and forth inside the barriers. Leave the shared walkway clear.',
+  reroute: 'Guide the back of the line into the store aisle. Keep the entrance and walkway clear.',
+  single_line: 'Make one line for all open checkouts and send the next customer to whichever is free.',
+  close_checkout: 'Serve the last customers in this line first, then close. Point new customers to an open checkout.',
+}
+
+/** After Done: where to look next if the walkway or entrance is still not clear (adapted from team PR #9). */
+function nextCheck(frame: Frame): string | null {
+  const w = levelOf(frame.passage.los)
+  const e = levelOf(frame.entrance.los)
+  const bad = (l: string) => l === 'crowded' || l === 'blocked'
+  if (bad(w) && bad(e)) return 'Both still crowded: check the walkway first, then the entrance.'
+  if (bad(w)) return 'Walkway still crowded: check where the line ends.'
+  if (bad(e)) return 'Entrance still crowded: check the doorway is not blocked.'
+  return null
+}
 
 export type TaskAct = (id: number, act: 'ack' | 'done' | 'decline', reason?: string) => void
 
@@ -48,6 +68,7 @@ export function TaskCard({ t, space, me, frame, busy, onAct }: { t: Task; space:
       {space && pin && open && <MiniMap space={space} pin={pin} me={me} />}
       <div className="mono muted small who">{taskLine(t)}</div>
       <Steps state={st} />
+      {open && BEFORE_YOU_ACT[t.action] && <p className="before-act">{BEFORE_YOU_ACT[t.action]}</p>}
 
       {!cant && st === 'sent' && (
         <div className="task-actions">
@@ -103,6 +124,7 @@ export function TaskCard({ t, space, me, frame, busy, onAct }: { t: Task; space:
           )}
         </div>
       )}
+      {st === 'done' && frame && nextCheck(frame) && <div className="check amber">{nextCheck(frame)}</div>}
       {st === 'cant' && <div className="check amber">Can't{t.cant_reason ? `: ${t.cant_reason}` : ''}. The supervisor has been told.</div>}
     </div>
   )

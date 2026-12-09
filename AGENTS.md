@@ -28,9 +28,9 @@ If code and these docs disagree, ask; don't silently change the plan.
 - **Rust** (stable, edition 2024) workspace: tokio, axum (REST + SSE), serde, sqlx, thiserror.
 - **PostgreSQL + TimescaleDB + PostGIS**, migrations with `sqlx-cli`.
 - **Web**: React + TypeScript + Vite in `web/`; three.js **r187** (WebGPURenderer + TSL), @react-three/fiber **v10 beta** (fallback v9), drei. Pin exact versions.
-- **AI**: Tencent **HY4** via TokenHub (OpenAI-compatible, `https://tokenhub.tencentmaas.com/v1`).
-  - `hy4-flash`: direct HTTP from Rust for fast text (alert sentence, staff message).
-  - Recommendation card via **CodeBuddy CLI headless**, no API key (uses the CLI's logged-in account): `codebuddy -p … --output-format json --model hy4-flash --tools= --max-turns 1`, data on stdin. `hy4-flash`, not `hy4`: through the CLI `hy4` took 98–150 s, `hy4-flash` 16–30 s. Flags and measurements in `docs/CODEBUDDY.md`. Read-only MCP tools are still planned, not built. Always keep the built-in (simulator) advice as the fallback.
+- **AI**: bring your own key (BYOK) over the OpenAI-compatible chat API, one client for everything (`ai::chat`). Default preset **Tencent HY4 Flash** via TokenHub (`https://tokenhub.tencentmaas.com/v1`, `hy4-flash`, key in `.env` as `TOKENHUB_API_KEY` or pasted in Settings); other presets: Gemini 4 Hydrogen, OpenRouter, DeepSeek V4.1 Flash, OpenAI, or Custom (`GET /api/ai/providers`).
+  - Used for: recommendation card, Ask, staff brief, Telegram alert wording, and the one blurred video still (as an `image_url` message). Numbers never come from the model; always keep the built-in (simulator) text as the fallback when AI is off, there is no key or the call fails.
+  - CodeBuddy is a **coding tool** we develop with (what it generated is logged in `docs/CODEBUDDY.md`), not part of the running app. Read-only MCP tools for the model are still planned, not built.
 - **Edge link**: MQTT 5 (rumqttc). Detection: RF-DETR on `ort` + jamtrack-rs (Phase 3). These two are current picks, not final.
 
 ## Layout (target)

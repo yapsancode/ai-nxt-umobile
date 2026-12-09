@@ -25,12 +25,13 @@ Endpoints (all JSON; dev server proxies /api to http://localhost:8080):
   GET  /api/scenario                      → ScenarioControls
   POST /api/scenario  Partial<ScenarioControls> & { preset?: Preset; event?: ScenarioEvent; reset?: boolean } → ScenarioControls
   GET  /api/whatif                        → WhatIf          (forks the live state, runs 10 min ahead)
-  POST /api/recommend                     → Recommendation  (HY4 / CodeBuddy / fallback)
+  POST /api/recommend                     → Recommendation  (the configured model / fallback)
   POST /api/dispatch  { action: WhatIfId } → Task
   POST /api/tasks/{id}/ack | /done | /decline → Task      (done applies the action to the floor)
   GET  /api/tasks                         → Task[]
   GET  /api/history                       → HistoryEvent[]
   GET  /api/evaluation                    → Evaluation      (seeded runs; may take ~1-2 s)
+  GET  /api/ai/providers                  → ProviderPreset[]
   GET  /api/settings                      → Settings
   POST /api/settings  Partial<Settings> & { api_key?: string } → Settings
   POST /api/settings/test                 → SettingsTest

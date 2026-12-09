@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react'
 import { ApiError, adminPin, api, type SettingsPatch } from '../api/client'
-import type { Settings as S, SettingsTest, TelegramTest } from '../api/types'
+import type { ProviderPreset, Settings as S, SettingsTest, TelegramTest } from '../api/types'
 import { DataKept, Pill } from '../components/Widgets'
-
-const TOKENHUB = 'https://tokenhub.tencentmaas.com/v1'
 
 export function Settings() {
   const [s, setS] = useState<S | null>(null)
+  const [presets, setPresets] = useState<ProviderPreset[]>([])
   const [key, setKey] = useState('')
   const [err, setErr] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
@@ -31,6 +30,9 @@ export function Settings() {
   }
 
   useEffect(load, [])
+  useEffect(() => {
+    api.aiProviders().then(setPresets).catch(() => setPresets([]))
+  }, [])
 
   // PIN lives in this tab's sessionStorage only
   const applyPin = () => {
@@ -69,14 +71,30 @@ export function Settings() {
   }
 
   const up = (p: Partial<S>) => setS({ ...s, ...p })
+  const custom = s.provider === 'custom'
+  const preset = presets.find((p) => p.provider === s.provider)
+
+  // A preset brings its endpoint and model; Custom keeps whatever is typed. The server drops a saved key
+  // when the endpoint changes, so the field is cleared too.
+  const pick = (value: string) => {
+    const next = presets.find((p) => p.provider === value)
+    if (!next) return up({ provider: 'custom' })
+    if (next.base_url !== s.base_url) setKey('')
+    up({ provider: next.provider, base_url: next.base_url, fast_model: next.model, deep_model: next.model })
+  }
 
   const save = () => {
     setBusy('save')
     setMsg(null)
     // Telegram has its own form below, so its fields are not part of this save.
-    const { api_key_set: _a, api_key_hint: _h, telegram_on: _o, telegram_token_set: _t, telegram_token_hint: _th, telegram_chat_id: _c, ...rest } = s
-    void [_a, _h, _o, _t, _th, _c]
-    const body: SettingsPatch = { ...rest }
+    const body: SettingsPatch = {
+      provider: s.provider,
+      base_url: s.base_url,
+      fast_model: s.fast_model,
+      deep_model: s.deep_model,
+      engine: s.engine,
+      timeout_s: s.timeout_s,
+    }
     if (key.trim()) body.api_key = key.trim()
     api
       .saveSettings(body)
@@ -85,6 +103,21 @@ export function Settings() {
         setKey('')
         setErr(null)
         setMsg('Saved')
+      })
+      .catch((e: Error) => setErr(e.message))
+      .finally(() => setBusy(null))
+  }
+
+  const removeKey = () => {
+    setBusy('save')
+    setMsg(null)
+    api
+      .saveSettings({ clear_key: true })
+      .then((v) => {
+        setS((cur) => (cur ? { ...cur, api_key_set: v.api_key_set, api_key_hint: v.api_key_hint } : v))
+        setKey('')
+        setErr(null)
+        setMsg(v.api_key_set ? 'Saved key removed; the server key still applies' : 'Key removed')
       })
       .catch((e: Error) => setErr(e.message))
       .finally(() => setBusy(null))
@@ -103,13 +136,15 @@ export function Settings() {
       .finally(() => setBusy(null))
   }
 
+  const on = s.engine === 'api'
+
   return (
     <div className="page settings">
       <div className="page-head">
         <div>
           <div className="kicker">Settings</div>
           <h1>AI provider</h1>
-          <p className="muted">Save before testing: the test uses the saved settings. One saved connection is used by everyone on this server.</p>
+          <p className="muted">Bring your own key. Save before testing: the test uses the saved settings. One saved connection is used by everyone on this server. With AI off, or no key, every screen uses the built-in text.</p>
         </div>
       </div>
 
@@ -118,69 +153,42 @@ export function Settings() {
           Admin PIN (only on a shared demo)
           <input className="input mono" type="password" inputMode="numeric" autoComplete="off" value={pin} placeholder="Only needed when the host set one" onChange={(e) => { setPin(e.target.value); adminPin.set(e.target.value.trim()) }} />
         </label>
-        <label>
-          Provider
-          <select
-            className="input"
-            value={s.provider}
-            onChange={(e) => {
-              const provider = e.target.value as S['provider']
-              up(provider === 'tokenhub' ? { provider, base_url: TOKENHUB } : { provider })
-            }}
-          >
-            <option value="tokenhub">Tencent TokenHub</option>
-            <option value="workbuddy">WorkBuddy</option>
-            <option value="custom">Custom OpenAI-compatible</option>
-          </select>
-        </label>
-        <label>
-          Base URL
-          <input className="input mono" value={s.base_url} onChange={(e) => up({ base_url: e.target.value })} spellCheck={false} />
-        </label>
-        <label>
-          API key
-          <input className="input mono" type="password" autoComplete="new-password" value={key} placeholder={s.api_key_set ? 'Leave empty to keep the saved key' : 'Paste key'} onChange={(e) => setKey(e.target.value)} />
-          <span className="hint">{s.api_key_set ? `Key saved · ${s.api_key_hint}` : 'No key saved'}</span>
+        <label className="radio">
+          <input type="checkbox" checked={on} onChange={(e) => up({ engine: e.target.checked ? 'api' : 'off' })} />
+          AI on (recommendations, Ask, staff briefs, Telegram wording, video frame)
         </label>
         <div className="two">
           <label>
-            Fast model
-            <input className="input mono" value={s.fast_model} placeholder="hy4-flash" list="model-choices" onChange={(e) => up({ fast_model: e.target.value })} />
+            Provider
+            <select className="input" value={s.provider} onChange={(e) => pick(e.target.value)}>
+              {presets.map((p) => (
+                <option key={p.provider} value={p.provider}>
+                  {p.name}
+                </option>
+              ))}
+              {!presets.some((p) => p.provider === s.provider) && !custom && <option value={s.provider}>{s.provider}</option>}
+              <option value="custom">Custom OpenAI-compatible</option>
+            </select>
           </label>
           <label>
-            Deep model
-            <input className="input mono" value={s.deep_model} placeholder="hy4" list="model-choices" onChange={(e) => up({ deep_model: e.target.value })} />
+            Model
+            <input className="input mono" value={s.fast_model} placeholder={preset?.model ?? 'model name'} onChange={(e) => up({ fast_model: e.target.value, deep_model: e.target.value })} spellCheck={false} />
           </label>
         </div>
-        <datalist id="model-choices">
-          <option value="hy4-flash">Tencent HY4 Flash (TokenHub)</option>
-          <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (base URL https://generativelanguage.googleapis.com/v1beta/openai)</option>
-          <option value="deepseek-flash">DeepSeek V4.1 Flash (base URL https://api.deepseek.com)</option>
-          <option value="hy4">Tencent HY4 (TokenHub)</option>
-        </datalist>
-        <fieldset>
-          <legend>Recommendation engine</legend>
-          {(
-            [
-              ['api', 'Direct API'],
-              ['codebuddy', 'CodeBuddy CLI'],
-              ['off', 'Off: simulator only'],
-            ] as [S['engine'], string][]
-          ).map(([v, t]) => (
-            <label key={v} className="radio">
-              <input type="radio" name="engine" checked={s.engine === v} onChange={() => up({ engine: v })} />
-              {t}
-            </label>
-          ))}
-        </fieldset>
+        <label>
+          Base URL
+          <input className="input mono" value={s.base_url} readOnly={!custom} onChange={(e) => up({ base_url: e.target.value })} spellCheck={false} />
+          {!custom && <span className="hint">Set by the provider. Choose Custom to use another endpoint.</span>}
+        </label>
         <div className="two">
           <label>
-            CodeBuddy command
-            <input className="input mono" value={s.codebuddy_cmd} onChange={(e) => up({ codebuddy_cmd: e.target.value })} spellCheck={false} />
+            API key
+            <input className="input mono" type="password" autoComplete="new-password" value={key} placeholder={s.api_key_set ? 'Leave empty to keep the saved key' : 'Paste key'} onChange={(e) => { setKey(e.target.value); if (e.target.value.trim() && s.engine === 'off') up({ engine: 'api' }) }} />
+            <span className="hint">{s.api_key_set ? `Key saved · ${s.api_key_hint}` : 'No key saved'}</span>
           </label>
           <label>
             Timeout (s)
-            <input className="input mono" type="number" min={1} max={300} value={s.timeout_s} onChange={(e) => up({ timeout_s: Number(e.target.value) })} />
+            <input className="input mono" type="number" min={1} max={120} value={s.timeout_s} onChange={(e) => up({ timeout_s: Number(e.target.value) })} />
           </label>
         </div>
         <div className="actions">
@@ -189,6 +197,9 @@ export function Settings() {
           </button>
           <button type="button" className="btn" onClick={runTest} disabled={busy !== null}>
             {busy === 'test' ? 'Testing' : 'Test connection'}
+          </button>
+          <button type="button" className="btn" onClick={removeKey} disabled={busy !== null || !s.api_key_set}>
+            Remove key
           </button>
           {msg && <span className="muted mono">{msg}</span>}
         </div>

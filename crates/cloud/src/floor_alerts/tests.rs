@@ -19,7 +19,7 @@ fn received(alerts: &mut FloorAlerts, sim: &Sim, f: &mut Frame, t: u32) -> Vec<S
     alerts
         .observe(Some(f), sim, Instant::now())
         .into_iter()
-        .map(|n| n.text)
+        .map(|n| n.fallback())
         .collect()
 }
 
@@ -34,7 +34,7 @@ fn forecast_once_per_risk_episode_and_only_from_fresh_counts() {
     f.records[0].status = RecordStatus::Ok;
     let first = received(&mut alerts, &sim, &mut f, 3);
     assert_eq!(first.len(), 1);
-    assert!(first[0].contains("179 s"));
+    assert!(first[0].contains("about 3 minutes") && first[0].contains("walkway and entrance are clear for now"));
     f.forecast.spill_in_s = None;
     assert!(received(&mut alerts, &sim, &mut f, 4).is_empty());
     f.forecast.spill_in_s = Some(0.0);
@@ -46,7 +46,7 @@ fn forecast_once_per_risk_episode_and_only_from_fresh_counts() {
     f.forecast.spill_in_s = Some(0.0);
     let second = received(&mut alerts, &sim, &mut f, 17);
     assert_eq!(second.len(), 1);
-    assert!(second[0].contains("at the edge"));
+    assert!(second[0].contains("at the edge") && !second[0].contains("clear for now"));
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn blockage_can_shift_to_entrance_and_only_fresh_clear_zones_end_the_incident() 
     f.forecast.spill_in_s = Some(0.0);
     let first = received(&mut alerts, &sim, &mut f, 2);
     assert_eq!(first.len(), 1);
-    assert!(first[0].contains("Blockage confirmed at the passage") && first[0].contains("12 s"));
+    assert!(first[0].contains("queue is blocking the walkway") && first[0].contains("12 seconds"));
     f.alert.level = AlertLevel::Critical;
     assert!(received(&mut alerts, &sim, &mut f, 3).is_empty());
     f.alert.level = AlertLevel::Ok;
@@ -72,8 +72,8 @@ fn blockage_can_shift_to_entrance_and_only_fresh_clear_zones_end_the_incident() 
     f.records[0].waiting_est = None;
     let next = received(&mut alerts, &sim, &mut f, 4);
     assert_eq!(next.len(), 2);
-    assert!(next[0].contains("Blockage confirmed at the entrance"));
-    assert!(next[1].contains("Floor check needed") && !next[1].contains("0 waiting"));
+    assert!(next[0].contains("The entrance is crowded"));
+    assert!(next[1].contains("Please check the floor in person") && !next[1].contains("Nobody is waiting"));
     f.entrance.los = Los::C;
     assert!(received(&mut alerts, &sim, &mut f, 25).is_empty());
     f.records[0].status = RecordStatus::Ok;
@@ -88,10 +88,10 @@ fn blockage_can_shift_to_entrance_and_only_fresh_clear_zones_end_the_incident() 
     }
     let clear = received(&mut alerts, &sim, &mut f, 36);
     assert_eq!(clear.len(), 1);
-    assert!(clear[0].contains("Passage and entrance clear. Passage LOS B, entrance LOS C"));
+    assert!(clear[0].contains("walkway and entrance have both been clear for at least 10 seconds"));
     assert!(received(&mut alerts, &sim, &mut f, 37).is_empty());
     f.entrance.los = Los::E;
-    assert!(received(&mut alerts, &sim, &mut f, 38)[0].contains("Blockage confirmed at the entrance"));
+    assert!(received(&mut alerts, &sim, &mut f, 38)[0].contains("The entrance is crowded"));
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn link_loss_requests_one_floor_check_and_brief_delays_are_silent() {
     }
     let check = alerts.observe(None, &sim, start + Duration::from_secs(12));
     assert_eq!(check.len(), 1);
-    assert!(check[0].text.contains("15 s") && check[0].text.contains("simulated link"));
+    assert!(check[0].fallback().contains("15 seconds") && check[0].fallback().contains("simulated connection"));
     assert!(alerts.observe(None, &sim, start + Duration::from_secs(30)).is_empty());
     for t in 31..=41 {
         f.t = t as f64;
@@ -121,7 +121,9 @@ fn link_loss_requests_one_floor_check_and_brief_delays_are_silent() {
     f.entrance.los = Los::E;
     let stale = alerts.observe(Some(&f), &sim, start + Duration::from_secs(42));
     assert_eq!(stale.len(), 1);
-    assert!(stale[0].text.contains("Floor check needed") && stale[0].text.contains("entrance"));
+    assert!(
+        stale[0].fallback().contains("Please check the floor in person") && stale[0].fallback().contains("Entrance")
+    );
 }
 
 #[test]
@@ -135,10 +137,10 @@ fn camera_outage_continues_aging_through_dropped_frames_and_can_spread_to_entran
     assert!(alerts.observe(Some(&f), &sim, start).is_empty());
     let partial = alerts.observe(None, &sim, start + Duration::from_secs(1));
     assert_eq!(partial.len(), 1);
-    assert!(partial[0].text.contains("15 s") && !partial[0].text.contains("entrance"));
+    assert!(partial[0].fallback().contains("15 seconds") && !partial[0].fallback().contains("Entrance"));
     let whole = alerts.observe(None, &sim, start + Duration::from_secs(15));
     assert_eq!(whole.len(), 1);
-    assert!(whole[0].text.contains("entrance"));
+    assert!(whole[0].fallback().contains("Entrance"));
     assert!(alerts.observe(None, &sim, start + Duration::from_secs(16)).is_empty());
 }
 
@@ -212,7 +214,7 @@ fn fast_playback_uses_actual_scenario_lag_on_wifi() {
             ..
         }]
     ));
-    assert!(notices[0].text.contains("50 s") && notices[0].text.contains(&sim.clock()));
+    assert!(notices[0].fallback().contains("50 s") && notices[0].fallback().contains(&sim.clock()));
     assert!(alerts.queue_brief(action, sim.t(), now).is_err());
 }
 
@@ -223,8 +225,10 @@ fn pending_notices_coalesce_and_cannot_cross_a_reset_or_site_switch() {
     let mut f = floor.frame();
     f.forecast.spill_in_s = Some(60.0);
     assert!(floor.floor_alerts.update(Some(&f), &floor.sim, Instant::now()));
+    let drafting = floor.floor_alerts.next().unwrap();
     f.alert.level = AlertLevel::Alert;
     assert!(floor.floor_alerts.update(Some(&f), &floor.sim, Instant::now()));
+    assert!(!floor.floor_alerts.is_next(&drafting));
     let first = floor.floor_alerts.take_next().unwrap();
     assert!(matches!(first.kind, NoticeKind::Passage));
     assert!(floor.floor_alerts.take_next().is_none());
@@ -233,7 +237,9 @@ fn pending_notices_coalesce_and_cannot_cross_a_reset_or_site_switch() {
     floor.reset();
     assert!(floor.floor_alerts.take_next().is_none());
     assert!(floor.floor_alerts.update(Some(&f), &floor.sim, Instant::now()));
+    let old_floor = floor.floor_alerts.next().unwrap();
     floor.set_site(Space::by_id("mall-supermarket").unwrap());
+    assert!(!floor.floor_alerts.is_next(&old_floor));
     assert!(floor.floor_alerts.take_next().is_none());
     let mut fresh_site = floor.frame();
     fresh_site.entrance.los = Los::D;
@@ -243,7 +249,7 @@ fn pending_notices_coalesce_and_cannot_cross_a_reset_or_site_switch() {
             .floor_alerts
             .take_next()
             .unwrap()
-            .text
+            .fallback()
             .contains(&floor.sim.space.name)
     );
 }

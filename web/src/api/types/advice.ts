@@ -28,7 +28,7 @@ export interface Recommendation {
   evidence: string[]
   confidence: number
   caveats: string[]
-  source: 'hy4' | 'codebuddy' | 'fallback'
+  source: 'hy4' | 'fallback'
   model?: string | null
   latency_ms: number
   error?: string | null

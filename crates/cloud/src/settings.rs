@@ -7,20 +7,113 @@ use std::path::{Path, PathBuf};
 
 pub const TOKENHUB_URL: &str = "https://tokenhub.tencentmaas.com/v1";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Provider {
-    Tokenhub,
-    Workbuddy,
-    Custom,
+/// One entry of the provider picker (`GET /api/ai/providers`). `model` is the fast model the
+/// preset applies; `openrouter_model` is the same model's id when reached through OpenRouter.
+#[derive(Serialize)]
+pub struct ProviderPreset {
+    provider: Provider,
+    name: &'static str,
+    base_url: &'static str,
+    model: &'static str,
+    openrouter_model: Option<&'static str>,
+}
+
+impl ProviderPreset {
+    const fn new(
+        provider: Provider,
+        name: &'static str,
+        base_url: &'static str,
+        model: &'static str,
+        openrouter_model: Option<&'static str>,
+    ) -> Self {
+        Self {
+            provider,
+            name,
+            base_url,
+            model,
+            openrouter_model,
+        }
+    }
+}
+
+pub const PRESETS: &[ProviderPreset] = &[
+    ProviderPreset::new(
+        Provider::Gemini,
+        "Gemini 4 Hydrogen",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        "gemini-4-hydrogen",
+        Some("google/gemini-4-hydrogen"),
+    ),
+    ProviderPreset::new(
+        Provider::Tokenhub,
+        "Tencent HY4 Flash",
+        TOKENHUB_URL,
+        "hy4-flash",
+        Some("tencent/hy4-flash"),
+    ),
+    ProviderPreset::new(
+        Provider::Openrouter,
+        "OpenRouter",
+        "https://openrouter.ai/api/v1",
+        "tencent/hy4-flash",
+        None,
+    ),
+    ProviderPreset::new(
+        Provider::Deepseek,
+        "DeepSeek V4.1 Flash",
+        "https://api.deepseek.com",
+        "deepseek-flash",
+        Some("deepseek/deepseek-v4.1-flash-1017"),
+    ),
+    ProviderPreset::new(
+        Provider::Openai,
+        "OpenAI",
+        "https://api.openai.com/v1",
+        "gpt-4.1-mini",
+        None,
+    ),
+];
+
+fn preset_for(provider: Provider) -> Option<&'static ProviderPreset> {
+    PRESETS.iter().find(|p| p.provider == provider)
+}
+
+fn same_url(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/') == b.trim_end_matches('/')
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+pub enum Provider {
+    /// Also reads the retired `workbuddy` value from older settings files.
+    #[serde(alias = "workbuddy")]
+    Tokenhub,
+    Gemini,
+    Openrouter,
+    Deepseek,
+    Openai,
+    Custom,
+}
+
+/// `Api` calls the configured OpenAI-compatible endpoint; `Off` uses the built-in text everywhere.
+/// Settings files from the CodeBuddy-CLI days say `codebuddy`: that reads as `Off` here and
+/// `SettingsStore::load` turns it into `Api` when a key is available.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Engine {
     Api,
-    Codebuddy,
     Off,
+}
+
+impl<'de> Deserialize<'de> for Engine {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(d)?;
+        match text.as_str() {
+            "api" => Ok(Engine::Api),
+            "off" | "codebuddy" => Ok(Engine::Off),
+            other => Err(serde::de::Error::unknown_variant(other, &["api", "off"])),
+        }
+    }
 }
 
 /// What is written to disk (includes the secret).
@@ -31,7 +124,6 @@ struct Stored {
     fast_model: String,
     deep_model: String,
     engine: Engine,
-    codebuddy_cmd: String,
     timeout_s: u32,
     #[serde(default)]
     api_key: String,
@@ -48,9 +140,8 @@ impl Default for Stored {
             provider: Provider::Tokenhub,
             base_url: TOKENHUB_URL.into(),
             fast_model: "hy4-flash".into(),
-            deep_model: "hy4".into(),
+            deep_model: "hy4-flash".into(),
             engine: Engine::Api,
-            codebuddy_cmd: "codebuddy".into(),
             timeout_s: 12,
             api_key: String::new(),
             telegram_token: String::new(),
@@ -69,7 +160,6 @@ pub struct Settings {
     pub fast_model: String,
     pub deep_model: String,
     pub engine: Engine,
-    pub codebuddy_cmd: String,
     pub timeout_s: u32,
     /// Telegram floor alerts: on only when a bot token and chat id are both available.
     pub telegram_on: bool,
@@ -86,7 +176,6 @@ pub struct SettingsUpdate {
     pub fast_model: Option<String>,
     pub deep_model: Option<String>,
     pub engine: Option<Engine>,
-    pub codebuddy_cmd: Option<String>,
     pub timeout_s: Option<u32>,
     pub api_key: Option<String>,
     pub clear_key: Option<bool>,
@@ -112,7 +201,6 @@ pub struct AiConfig {
     pub fast_model: String,
     pub deep_model: String,
     pub engine: Engine,
-    pub codebuddy_cmd: String,
     pub timeout_s: u32,
 }
 
@@ -161,20 +249,29 @@ impl SettingsStore {
     /// Load from `path` (missing or unreadable file = defaults). `path = None` keeps it in memory (tests).
     pub fn load(path: Option<PathBuf>, env_key: Option<String>) -> Self {
         let env_key = env_key.filter(|k| !k.trim().is_empty());
-        let stored = path
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|t| serde_json::from_str::<Stored>(&t).ok())
-            .unwrap_or_else(|| Stored {
-                // Nothing saved yet: use the API when .env has a key, otherwise the
-                // CodeBuddy CLI (signed-in account, no key needed).
-                engine: if env_key.is_some() {
-                    Engine::Api
-                } else {
-                    Engine::Codebuddy
-                },
-                ..Stored::default()
-            });
+        let text = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
+        let saved = text.as_deref().and_then(|t| serde_json::from_str::<Stored>(t).ok());
+        let mut stored = saved.unwrap_or_else(|| Stored {
+            // Nothing saved yet: the API when a key is available, otherwise the built-in text.
+            engine: if env_key.is_some() { Engine::Api } else { Engine::Off },
+            ..Stored::default()
+        });
+        // An older file: the retired `workbuddy` provider with its own URL becomes the matching
+        // preset (or Custom), and `engine: "codebuddy"` becomes the API when a key is available.
+        if stored.provider == Provider::Tokenhub && !same_url(&stored.base_url, TOKENHUB_URL) {
+            stored.provider = PRESETS
+                .iter()
+                .find(|p| same_url(p.base_url, &stored.base_url))
+                .map_or(Provider::Custom, |p| p.provider);
+        }
+        let had_codebuddy = text
+            .as_deref()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
+            .is_some_and(|v| v["engine"] == "codebuddy");
+        if had_codebuddy {
+            let has_key = !stored.api_key.is_empty() || (env_key.is_some() && same_url(&stored.base_url, TOKENHUB_URL));
+            stored.engine = if has_key { Engine::Api } else { Engine::Off };
+        }
         SettingsStore {
             path,
             stored,
@@ -233,7 +330,6 @@ impl SettingsStore {
             fast_model: self.stored.fast_model.clone(),
             deep_model: self.stored.deep_model.clone(),
             engine: self.stored.engine,
-            codebuddy_cmd: self.stored.codebuddy_cmd.clone(),
             timeout_s: self.stored.timeout_s,
             telegram_on: self.telegram_config().is_some(),
             telegram_token_set: self.telegram_token().is_some(),
@@ -249,7 +345,6 @@ impl SettingsStore {
             fast_model: self.stored.fast_model.clone(),
             deep_model: self.stored.deep_model.clone(),
             engine: self.stored.engine,
-            codebuddy_cmd: self.stored.codebuddy_cmd.clone(),
             timeout_s: self.stored.timeout_s,
         }
     }
@@ -258,8 +353,19 @@ impl SettingsStore {
     pub fn update(&mut self, u: SettingsUpdate) -> Result<Settings, String> {
         let mut next = self.stored.clone();
         if let Some(p) = u.provider {
-            if p != next.provider && p == Provider::Tokenhub && u.base_url.is_none() {
-                next.base_url = TOKENHUB_URL.into();
+            // A new provider brings its preset URL and model, unless this request sets its own.
+            if p != next.provider
+                && let Some(preset) = preset_for(p)
+            {
+                if u.base_url.is_none() {
+                    next.base_url = preset.base_url.into();
+                }
+                if u.fast_model.is_none() {
+                    next.fast_model = preset.model.into();
+                }
+                if u.deep_model.is_none() {
+                    next.deep_model = preset.model.into();
+                }
             }
             next.provider = p;
         }
@@ -273,7 +379,6 @@ impl SettingsStore {
         for (slot, v) in [
             (&mut next.fast_model, u.fast_model),
             (&mut next.deep_model, u.deep_model),
-            (&mut next.codebuddy_cmd, u.codebuddy_cmd),
         ] {
             if let Some(v) = v {
                 let v = v.trim();
@@ -469,9 +574,9 @@ mod tests {
         assert_eq!(p.base_url, TOKENHUB_URL);
         assert_eq!(
             (p.fast_model.as_str(), p.deep_model.as_str(), p.timeout_s),
-            ("hy4-flash", "hy4", 12)
+            ("hy4-flash", "hy4-flash", 12)
         );
-        assert_eq!(p.engine, Engine::Codebuddy, "no key: default to the signed-in CLI");
+        assert_eq!(p.engine, Engine::Off, "no key: the built-in text");
         assert_eq!(
             SettingsStore::load(None, Some("k-123".into())).public().engine,
             Engine::Api
@@ -479,11 +584,77 @@ mod tests {
         assert!(s.update(upd(|u| u.base_url = Some("ftp://x".into()))).is_err());
         let out = s
             .update(upd(|u| {
-                u.provider = Some(Provider::Workbuddy);
+                u.provider = Some(Provider::Custom);
                 u.base_url = Some("http://localhost:9000/v1/".into());
             }))
             .unwrap();
         assert_eq!(out.base_url, "http://localhost:9000/v1");
+    }
+
+    #[test]
+    fn a_new_provider_applies_its_preset_unless_the_request_sets_its_own() {
+        let mut s = SettingsStore::load(None, None);
+        let out = s.update(upd(|u| u.provider = Some(Provider::Gemini))).unwrap();
+        assert_eq!(out.provider, Provider::Gemini);
+        assert!(out.base_url.contains("generativelanguage"));
+        assert_eq!(
+            (out.fast_model.as_str(), out.deep_model.as_str()),
+            ("gemini-4-hydrogen", "gemini-4-hydrogen")
+        );
+        let out = s
+            .update(upd(|u| {
+                u.provider = Some(Provider::Deepseek);
+                u.fast_model = Some("my-model".into());
+            }))
+            .unwrap();
+        assert_eq!(
+            (out.fast_model.as_str(), out.deep_model.as_str()),
+            ("my-model", "deepseek-flash")
+        );
+        // Custom keeps whatever is there.
+        let out = s.update(upd(|u| u.provider = Some(Provider::Custom))).unwrap();
+        assert_eq!(out.base_url, "https://api.deepseek.com");
+        assert_eq!(PRESETS.len(), 5);
+    }
+
+    #[test]
+    fn a_saved_key_is_dropped_when_the_provider_changes_the_endpoint() {
+        let mut s = SettingsStore::load(None, None);
+        s.update(upd(|u| u.api_key = Some("tokenhub-key-123456".into())))
+            .unwrap();
+        let out = s.update(upd(|u| u.provider = Some(Provider::Openai))).unwrap();
+        assert!(!out.api_key_set);
+    }
+
+    #[test]
+    fn older_settings_files_still_load() {
+        let dir = std::env::temp_dir().join(format!("flowline-legacy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let old = |engine: &str, provider: &str, url: &str, key: &str| {
+            format!(
+                r#"{{"provider":"{provider}","base_url":"{url}","fast_model":"hy4-flash","deep_model":"hy4","engine":"{engine}","codebuddy_cmd":"codebuddy","timeout_s":12,"api_key":"{key}"}}"#
+            )
+        };
+        // codebuddy engine, no key anywhere: off
+        std::fs::write(&path, old("codebuddy", "workbuddy", TOKENHUB_URL, "")).unwrap();
+        let s = SettingsStore::load(Some(path.clone()), None).public();
+        assert_eq!((s.engine, s.provider), (Engine::Off, Provider::Tokenhub));
+        // codebuddy engine with the host key: api
+        let s = SettingsStore::load(Some(path.clone()), Some("env-key-1".into())).public();
+        assert_eq!(s.engine, Engine::Api);
+        // a saved key counts too; workbuddy on its own URL becomes Custom
+        std::fs::write(
+            &path,
+            old("codebuddy", "workbuddy", "http://localhost:9000/v1", "k-12345678"),
+        )
+        .unwrap();
+        let s = SettingsStore::load(Some(path.clone()), None).public();
+        assert_eq!((s.engine, s.provider), (Engine::Api, Provider::Custom));
+        // an explicit api/off choice is kept
+        std::fs::write(&path, old("off", "tokenhub", TOKENHUB_URL, "k-12345678")).unwrap();
+        assert_eq!(SettingsStore::load(Some(path), None).public().engine, Engine::Off);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

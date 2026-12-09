@@ -22,10 +22,10 @@ pub use settings::SettingsTest;
 
 use crate::auth::{self, ApiErr as ApiError};
 use crate::state::Shared;
-use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::StatusCode;
 use axum::routing::{delete, get, post};
+use axum::{Json, Router};
 use std::path::PathBuf;
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -71,6 +71,7 @@ pub fn router(state: Shared, dist: Option<PathBuf>) -> Router {
         .route("/history", get(history::get_history))
         .route("/evaluation", get(eval::get_evaluation))
         .route("/settings", get(settings::get_settings).post(settings::post_settings))
+        .route("/ai/providers", get(async || Json(crate::settings::PRESETS)))
         .route("/settings/test", post(settings::test_settings))
         .route("/settings/telegram-test", post(settings::test_telegram))
         .route("/data-kept", get(settings::data_kept))

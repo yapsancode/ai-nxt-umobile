@@ -28,12 +28,12 @@ pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// One text answer from a model. `Err` is a short sentence, safe to show.
 pub trait TextModel: Send + Sync {
-    /// The source label shown with an answer (`codebuddy`, `hy4`).
+    /// The source label shown with an answer (`hy4`).
     fn name(&self) -> &str;
     fn complete<'a>(&'a self, system: &'a str, user: &'a str) -> BoxFut<'a, Result<String, String>>;
 }
 
-/// HY4 through the configured engine: the CodeBuddy CLI (`hy4-flash`) or the TokenHub API.
+/// The configured model (bring-your-own-key, OpenAI-compatible API).
 pub struct LiveModel {
     client: reqwest::Client,
     cfg: AiConfig,
@@ -48,18 +48,12 @@ impl LiveModel {
 
 impl TextModel for LiveModel {
     fn name(&self) -> &str {
-        match self.cfg.engine {
-            Engine::Codebuddy => "codebuddy",
-            _ => "hy4",
-        }
+        "hy4"
     }
 
     fn complete<'a>(&'a self, system: &'a str, user: &'a str) -> BoxFut<'a, Result<String, String>> {
         Box::pin(async move {
             match self.cfg.engine {
-                Engine::Codebuddy => {
-                    ai::run_codebuddy(&self.cfg, system, "Answer using the Flowline data on stdin.", user).await
-                }
                 Engine::Api => {
                     let msgs = json!([
                         {"role": "system", "content": system},
@@ -67,7 +61,7 @@ impl TextModel for LiveModel {
                     ]);
                     ai::chat(&self.client, &self.cfg, &self.cfg.fast_model, msgs, 500, false).await
                 }
-                Engine::Off => Err("AI engine is set to off".into()),
+                Engine::Off => Err("AI is off".into()),
             }
         })
     }
@@ -89,9 +83,9 @@ pub struct AskResponse {
     pub inputs_used: Value,
     pub result: Value,
     pub answer: String,
-    /// Who wrote the answer: `codebuddy`, `hy4` or `template`.
+    /// Who wrote the answer: `hy4` (the configured model) or `template`.
     pub source: String,
-    /// Who read the question: `codebuddy`, `hy4` or `fallback` (keyword parser).
+    /// Who read the question: `hy4` (the configured model) or `fallback` (keyword parser).
     pub intent_source: String,
     /// Why a fallback was used, if one was.
     pub notes: Vec<String>,

@@ -17,9 +17,9 @@ import { useTheme } from '../theme'
 import { WAGE_NOTE, decideBy, staffCostText } from '../money'
 import { ACTION_LABEL, LEVEL_TONE, LEVEL_WORD, clockSecs, levelOf, minutes, mmss, owner, taskLine, useApp } from '../util'
 
-const SOURCE: Record<Recommendation['source'], string> = { hy4: 'HY4', codebuddy: 'HY4 via CodeBuddy', fallback: 'Built-in advice' }
+const SOURCE: Record<Recommendation['source'], string> = { hy4: 'HY4', fallback: 'Built-in advice' }
 
-/** Seconds since the AI request went out: HY4 through the CodeBuddy CLI takes 15-30 s. */
+/** Seconds since the AI request went out: the model usually answers in a few seconds. */
 function Waiting() {
   const [s, setS] = useState(0)
   useEffect(() => {
@@ -28,7 +28,7 @@ function Waiting() {
   }, [])
   return (
     <div className="muted">
-      <span className="spin" /> Asking HY4… {s} s <span className="small">(usually 15–30 s)</span>
+      <span className="spin" /> Asking the AI… {s} s <span className="small">(usually a few seconds)</span>
     </div>
   )
 }
@@ -374,7 +374,7 @@ export function Now() {
           {pop && (
             <div className="popover" role="dialog" aria-label="HY4 advice">
               <div className="pop-head">
-                <span className="chip">{rec ? SOURCE[rec.source] : 'HY4'}</span>
+                <span className="chip">{rec ? (rec.source === 'hy4' && rec.model && !rec.model.startsWith('hy4') ? `AI (${rec.model})` : SOURCE[rec.source]) : 'HY4'}</span>
                 <button type="button" className="x" aria-label="Close" onClick={() => setPop(false)}>
                   <Icon name="close" size={16} />
                 </button>

@@ -13,6 +13,7 @@ import type {
   Recommendation,
   ScenarioControls,
   ScenarioEvent,
+  ProviderPreset,
   Settings,
   SettingsTest,
   TelegramTest,
@@ -169,7 +170,7 @@ export type ScenarioPatch = Partial<Omit<ScenarioControls, 'checkouts'>> & {
   checkouts?: CheckoutPatch[]
   line?: LineMode
 }
-export type SettingsPatch = Partial<Settings> & { api_key?: string; telegram_token?: string; clear_telegram_token?: boolean }
+export type SettingsPatch = Partial<Settings> & { api_key?: string; telegram_token?: string; clear_telegram_token?: boolean; clear_key?: boolean }
 
 /** After a floor plan is saved, deleted or switched, tell the sidebar list to reload at once, and
  *  the floor views to re-read the plan (saving the active plan changes it in place). */
@@ -266,6 +267,7 @@ export const api = {
   tasks: () => (local ? viaLocal((e) => e.tasks()) : http<Task[]>('/api/tasks')),
   history: () => (local ? viaLocal((e) => e.history()) : http<HistoryEvent[]>('/api/history')),
   evaluation: () => (local ? needsServer('Results') : http<Evaluation>('/api/evaluation')),
+  aiProviders: () => (local ? needsServer('Settings') : http<ProviderPreset[]>('/api/ai/providers')),
   settings: () => (local ? needsServer('Settings') : http<Settings>('/api/settings')),
   saveSettings: (p: SettingsPatch) => (local ? needsServer('Settings') : http<Settings>('/api/settings', 'POST', p)),
   testTelegram: () => (local ? needsServer('Telegram') : http<TelegramTest>('/api/settings/telegram-test', 'POST', {})),

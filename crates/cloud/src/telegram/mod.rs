@@ -103,13 +103,40 @@ pub fn floor_sender(state: Shared) -> mpsc::Sender<()> {
     let (tx, mut rx) = mpsc::channel(1);
     tokio::spawn(async move {
         while rx.recv().await.is_some() {
-            loop {
-                let next = state.lock().floor_alerts.take_next();
+            'pending: loop {
+                let next = state.lock().floor_alerts.next();
                 let Some(notice) = next else { break };
+                let config = state.settings().ai_config();
+                // The model only words the sentence (a few seconds at most); the built-in text
+                // is the fallback. A newer notice may replace this one while it drafts.
+                let draft = notice.draft(&state.http, &config);
+                tokio::pin!(draft);
+                let result = loop {
+                    tokio::select! {
+                        result = &mut draft => break result,
+                        wake = rx.recv() => {
+                            if wake.is_none() { return; }
+                            if !state.lock().floor_alerts.is_next(&notice) {
+                                continue 'pending;
+                            }
+                        }
+                    }
+                };
+                {
+                    let mut floor = state.lock();
+                    if !floor.floor_alerts.is_next(&notice) {
+                        continue;
+                    }
+                    floor.floor_alerts.take_next();
+                }
                 // Switched off meanwhile: drop it. A timeout can follow a successful send, so
                 // a failed send is never retried (it could page staff twice).
                 let Some(bot) = state.telegram() else { continue };
-                if let Err(reason) = bot.send(&notice.text).await {
+                let text = match result {
+                    Some(message) => format!("{message}\nWording by {}", config.fast_model),
+                    None => format!("{}\nBuilt-in wording", notice.fallback()),
+                };
+                if let Err(reason) = bot.send(&text).await {
                     tracing::warn!(%reason, "Telegram floor alert delivery unconfirmed");
                 }
             }

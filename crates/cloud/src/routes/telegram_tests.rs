@@ -163,3 +163,85 @@ async fn settings_save_telegram_masked_and_test_message_goes_through_the_bot() {
     );
     server.abort();
 }
+
+/// A fake OpenAI-compatible endpoint that always answers `reply`; returns its `/v1` base URL.
+async fn fake_ai(reply: &'static str) -> (String, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let ai = Router::new().route(
+        "/v1/chat/completions",
+        post(move || async move { axum::Json(json!({"choices": [{"message": {"content": reply}}]})) }),
+    );
+    (
+        url,
+        tokio::spawn(async move { axum::serve(listener, ai).await.unwrap() }),
+    )
+}
+
+/// One forecast notice goes out through `floor_sender`; returns the Telegram text.
+async fn floor_alert_text(ai_reply: &'static str, ai_on: bool) -> String {
+    let (_app, state) = app();
+    let (ai_url, ai) = fake_ai(ai_reply).await;
+    state
+        .settings()
+        .update(crate::settings::SettingsUpdate {
+            base_url: Some(ai_url),
+            api_key: Some("test-key-123456".into()),
+            fast_model: Some("wording-model".into()),
+            engine: Some(if ai_on {
+                crate::settings::Engine::Api
+            } else {
+                crate::settings::Engine::Off
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+    let (bot, mut messages, server) = fake_bot(true).await;
+    *state.telegram_override.lock().unwrap() = Some(bot);
+    {
+        let mut guard = state.lock();
+        let floor = &mut *guard;
+        let mut f = floor.frame();
+        f.forecast.spill_in_s = Some(60.0);
+        assert!(
+            floor
+                .floor_alerts
+                .update(Some(&f), &floor.sim, std::time::Instant::now())
+        );
+    }
+    let wake = crate::telegram::floor_sender(state.clone());
+    wake.send(()).await.unwrap();
+    let sent = timeout(Duration::from_secs(8), messages.recv()).await.unwrap().unwrap();
+    server.abort();
+    ai.abort();
+    let text = sent["text"].as_str().unwrap().to_owned();
+    assert!(!text.contains("test-key"), "{text}");
+    text
+}
+
+#[tokio::test]
+async fn the_team_model_phrases_a_floor_alert_around_the_servers_facts() {
+    let text = floor_alert_text(r#"{"message":"Please keep an eye on {area}.\n{details}"}"#, true).await;
+    assert!(
+        text.starts_with("SCENARIO · Please keep an eye on the line at "),
+        "{text}"
+    );
+    assert!(text.contains("could reach the walkway in about"), "{text}");
+    assert!(text.ends_with("Wording by wording-model"), "{text}");
+}
+
+#[tokio::test]
+async fn a_model_sentence_with_a_number_or_a_new_instruction_falls_back_to_built_in_text() {
+    for bad in [
+        r#"{"message":"Please keep an eye on {area}, 40 people are queuing.\n{details}"}"#,
+        r#"{"message":"Open another till at {area}.\n{details}"}"#,
+        "not json at all",
+    ] {
+        let text = floor_alert_text(bad, true).await;
+        assert!(text.contains("Keep an eye on the line at"), "{text}");
+        assert!(text.ends_with("Built-in wording"), "{text}");
+    }
+    // AI off: the model is never asked
+    let text = floor_alert_text(r#"{"message":"Please keep an eye on {area}.\n{details}"}"#, false).await;
+    assert!(text.ends_with("Built-in wording"), "{text}");
+}

@@ -4,7 +4,7 @@
 
 pub mod hy4;
 
-use crate::settings::{AiConfig, Engine};
+use crate::settings::AiConfig;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -200,8 +200,8 @@ fn tail(path: &Path, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join(" | ")
 }
 
-/// Run the whole job: the analysis script, then HY4 on the blurred still, then the floor-plan check.
-pub async fn run(id: String, clip: PathBuf, ai: AiConfig) {
+/// Run the whole job: the analysis script, then the AI model on the blurred still, then the floor-plan check.
+pub async fn run(id: String, clip: PathBuf, ai: AiConfig, client: reqwest::Client) {
     let Some(p) = paths() else {
         fail(&id, "Video analysis is not set up on this server.".into());
         return;
@@ -223,21 +223,27 @@ pub async fn run(id: String, clip: PathBuf, ai: AiConfig) {
         return;
     };
 
-    // HY4 names what it sees on ONE still frame with every person blurred
+    // The AI names what it sees on ONE still frame with every person blurred
     let still = dir.join("still.png");
-    if still.is_file() && ai.engine == Engine::Codebuddy {
-        set(&id, "hy4", "HY4 looks at one blurred frame");
-        match hy4::read_still(&ai, &still).await {
-            Ok(read) => hy4::apply(&mut draft, &read),
+    let name = hy4::ai_name(&ai);
+    if still.is_file() && hy4::unavailable(&ai).is_none() {
+        set(&id, "hy4", format!("{name} looks at one blurred frame"));
+        match hy4::read_still(&client, &ai, &still).await {
+            Ok(read) => {
+                hy4::apply(&mut draft, &read);
+                hy4::label_model(&mut draft, &ai.fast_model);
+            }
             Err(e) => hy4::note(
                 &mut draft,
-                &format!("HY4 could not read the frame ({e}); the draft uses the tracker only."),
+                &format!("{name} could not read the frame ({e}); the draft uses the tracker only."),
             ),
         }
     } else if still.is_file() {
         hy4::note(
             &mut draft,
-            "HY4 did not look at the frame: it needs the CodeBuddy engine (Settings). The draft uses the tracker only.",
+            &format!(
+                "{name} did not look at the frame: it needs an AI key in Settings. The draft uses the tracker only."
+            ),
         );
     }
     delete_pictures(&dir);

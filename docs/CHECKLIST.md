@@ -97,6 +97,7 @@ Verified W0 myself: fmt + clippy clean, 117 tests pass, seeded eval identical to
 - [x] W1 Ask HY4 ("I expect 500 people today"): HY4 reads the question -> tools read history -> seeded simulation -> HY4 explains; numbers always from tools; same question = same numbers  *(code + tests, checked in the app where it has UI)*
 - [x] W1 Ask HY4 box in the app  *(code + tests, checked in the app where it has UI)*
 - [~] W2 HY4 answers staffing/kiosk/closing questions with the new plan tools
+- Runtime AI switched from the CodeBuddy/WorkBuddy CLI to BYOK over the OpenAI-compatible API (9 Dec): provider presets, `/api/ai/providers`, plain-language Telegram alerts (PR #10); no tick changed.
 
 ## 7. Real footage
 

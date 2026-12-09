@@ -96,6 +96,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn providers_are_listed_and_a_provider_change_applies_its_preset() {
+        let (app, _) = app();
+        let (st, v) = call(&app, get("/api/ai/providers")).await;
+        assert_eq!(st, StatusCode::OK);
+        let names: Vec<&str> = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "Gemini 4 Hydrogen",
+                "Tencent HY4 Flash",
+                "OpenRouter",
+                "DeepSeek V4.1 Flash",
+                "OpenAI"
+            ]
+        );
+        let (_, s) = call(&app, post_json("/api/settings", json!({"provider": "deepseek"}))).await;
+        assert_eq!(
+            (s["base_url"].clone(), s["fast_model"].clone()),
+            (json!("https://api.deepseek.com"), json!("deepseek-flash"))
+        );
+        assert!(s.get("codebuddy_cmd").is_none());
+        assert_eq!(s["engine"], "off", "no key anywhere: the AI starts off");
+    }
+
+    #[tokio::test]
     async fn settings_need_the_admin_pin() {
         let (app, _) = room_app();
         let boss = join_as(&app, "Tuan", "manager").await;

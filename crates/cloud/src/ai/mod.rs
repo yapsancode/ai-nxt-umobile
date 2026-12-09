@@ -1,13 +1,11 @@
-//! HY4 access: an OpenAI-compatible chat client (TokenHub / WorkBuddy / custom), a CodeBuddy
-//! CLI runner, and the deterministic fallback recommendation built from the what-if ranking.
-//! HY4 recommends; the supervisor decides. Nothing here ever returns or logs the API key.
+//! AI access: one OpenAI-compatible chat client (bring your own key: TokenHub HY4 Flash, Gemini,
+//! OpenRouter, DeepSeek, OpenAI or a custom endpoint) and the deterministic fallback
+//! recommendation built from the what-if ranking. The model recommends; the supervisor decides.
+//! Nothing here ever returns or logs the API key.
 
-pub(crate) mod codebuddy;
 mod provider;
 
 use crate::settings::{AiConfig, Engine};
-use codebuddy::codebuddy_model;
-pub use codebuddy::run_codebuddy;
 use proto::{Los, WhatIf, WhatIfId, WhatIfOption};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -17,8 +15,8 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
+    /// The configured model (HY4 Flash by default, or whichever provider the host chose).
     Hy4,
-    Codebuddy,
     Fallback,
 }
 
@@ -390,7 +388,7 @@ pub async fn recommend(client: &reqwest::Client, cfg: &AiConfig, snap: &Snapshot
     let started = Instant::now();
     let context = build_context(snap, w).to_string();
     let attempt: Result<(Parsed, Source), String> = match cfg.engine {
-        Engine::Off => Err("AI engine is set to off".into()),
+        Engine::Off => Err("AI is off".into()),
         Engine::Api => {
             let msgs = json!([
                 {"role": "system", "content": SYSTEM_PROMPT},
@@ -398,20 +396,6 @@ pub async fn recommend(client: &reqwest::Client, cfg: &AiConfig, snap: &Snapshot
             ]);
             match chat(client, cfg, &cfg.deep_model, msgs, 700, true).await {
                 Ok(text) => parse_recommendation(&text).map(|p| (p, Source::Hy4)),
-                Err(e) => Err(e),
-            }
-        }
-        Engine::Codebuddy => {
-            let data = format!("Current state and what-if results:\n{context}\n");
-            match run_codebuddy(
-                cfg,
-                SYSTEM_PROMPT,
-                "Recommend one move using the Flowline data on stdin.",
-                &data,
-            )
-            .await
-            {
-                Ok(text) => parse_recommendation(&text).map(|p| (p, Source::Codebuddy)),
                 Err(e) => Err(e),
             }
         }
@@ -425,10 +409,7 @@ pub async fn recommend(client: &reqwest::Client, cfg: &AiConfig, snap: &Snapshot
             evidence: p.evidence,
             confidence: p.confidence,
             caveats: p.caveats,
-            model: Some(match source {
-                Source::Codebuddy => codebuddy_model(cfg).to_string(),
-                _ => cfg.deep_model.clone(),
-            }),
+            model: Some(cfg.deep_model.clone()),
             source,
             latency_ms,
             error: None,
@@ -510,7 +491,6 @@ mod tests {
             fast_model: "f".into(),
             deep_model: "d".into(),
             engine: Engine::Api,
-            codebuddy_cmd: "codebuddy".into(),
             timeout_s: 2,
         };
         let r = recommend(&reqwest::Client::new(), &cfg, &snap, &w).await;

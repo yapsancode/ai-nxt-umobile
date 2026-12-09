@@ -14,7 +14,7 @@ pub(super) struct AskBody {
     question: String,
 }
 
-/// HY4 reads the question and writes the sentences (about 15 to 30 s each through the CodeBuddy CLI);
+/// HY4 reads the question and writes the sentences (a few seconds each over the API);
 /// the numbers in between come from the seeded simulation. One question in flight per person.
 pub(super) async fn post_ask(
     State(s): State<Shared>,
@@ -66,7 +66,7 @@ mod tests {
     use crate::history::{DaySummary, HistoryStore, weekday_of};
     use std::sync::Arc;
 
-    /// Tests must never start the real CodeBuddy CLI (the default engine without settings).
+    /// Tests never call a real AI: the engine is off, so the built-in text answers.
     fn engine_off(state: &Shared) {
         state
             .settings()

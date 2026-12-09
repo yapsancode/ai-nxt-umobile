@@ -2,7 +2,7 @@
 
 use super::Delivery;
 use crate::settings::AiConfig;
-use crate::staff_brief::StaffForecast;
+use crate::staff_brief::{StaffForecast, people_waiting};
 use crate::state::{Shared, Task, TaskStatus};
 use sim::Sim;
 
@@ -21,8 +21,9 @@ impl DispatchNotice {
         let (fallback, fresh) = match briefing {
             Ok(facts) => (
                 format!(
-                    "{} waiting at the latest observation. Expect about {:.0} in 3 minutes if current rates hold.",
-                    facts.waiting, facts.forecast.queue_in_3min
+                    "{} At this pace, expect about {:.0} in line in 3 minutes.",
+                    people_waiting(facts.waiting),
+                    facts.forecast.queue_in_3min
                 ),
                 Some(facts),
             ),
@@ -31,11 +32,11 @@ impl DispatchNotice {
         let who = task
             .assignee_name
             .as_deref()
-            .map(|n| format!(" · for {n}"))
+            .map(|n| format!(" to {n}"))
             .unwrap_or_default();
         let header = format!(
-            "Flowline · SCENARIO · {}\nTask #{} at {}{who} · {}\n{}",
-            sim.space.name, task.id, task.created, sim.layout.queue_name, task.title
+            "SCENARIO · {}\nYour supervisor sent Task #{}{who} for {}.\n{} · {} simulated time",
+            task.title, task.id, sim.layout.queue_name, sim.space.name, task.created
         );
         Self {
             task_id: task.id,

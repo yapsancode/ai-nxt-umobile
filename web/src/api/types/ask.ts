@@ -24,5 +24,5 @@ export interface AskAnswer {
   /** The numbers the answer is built from; shape depends on the intent. */
   result?: Record<string, unknown>
   answer: string
-  source?: 'hy4' | 'codebuddy' | 'template' | string
+  source?: 'hy4' | 'template' | string
 }

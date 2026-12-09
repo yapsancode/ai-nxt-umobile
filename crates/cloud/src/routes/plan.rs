@@ -79,7 +79,6 @@ pub(super) async fn recommend(
     let rec = ai::recommend(&s.http, &cfg, &snap, &w).await;
     let source = match rec.source {
         ai::Source::Hy4 => "hy4",
-        ai::Source::Codebuddy => "codebuddy",
         ai::Source::Fallback => "fallback",
     };
     s.lock()

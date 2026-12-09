@@ -9,6 +9,7 @@ export interface VideoFound {
   what: string
   source: 'seen' | 'assumed' | 'hy4'
   detail?: string
+  model?: string // the AI model that named it, e.g. 'hy4-flash'
 }
 
 export interface VideoMeasured {

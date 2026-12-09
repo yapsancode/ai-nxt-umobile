@@ -2,7 +2,11 @@
 import { useState } from 'react'
 import type { VideoDraft } from '../../api/types/video'
 
-const SRC = { seen: 'seen', assumed: 'assumed', hy4: 'HY4' } as const
+const SRC = { seen: 'seen', assumed: 'assumed', hy4: 'AI' } as const
+
+/** 'HY4' for the TokenHub preset's models, otherwise 'AI (model)'. */
+const tag = (f: { source: keyof typeof SRC; model?: string }) =>
+  f.source !== 'hy4' ? SRC[f.source] : !f.model || f.model.startsWith('hy4') ? 'HY4' : `AI (${f.model})`
 
 export function VideoDraftCard({ draft, onDismiss }: { draft: VideoDraft; onDismiss: () => void }) {
   const [open, setOpen] = useState(true)
@@ -42,7 +46,7 @@ export function VideoDraftCard({ draft, onDismiss }: { draft: VideoDraft; onDism
           <ul className="vd-list">
             {draft.found.map((f, i) => (
               <li key={i}>
-                <span className={`vd-tag vd-${f.source}`}>{SRC[f.source]}</span> {f.what}
+                <span className={`vd-tag vd-${f.source}`}>{tag(f)}</span> {f.what}
                 {f.detail && <span className="vd-detail">{f.detail}</span>}
               </li>
             ))}

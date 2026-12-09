@@ -1,9 +1,10 @@
 //! Staff awareness notices from observations received on the shared floor's simulated link.
-use crate::staff_brief::StaffForecast;
+use crate::staff_brief::{StaffForecast, duration_words};
 use crate::state::Frame;
 use proto::{Forecast, RecordStatus, WhatIfId, ZoneRecord};
 use sim::Sim;
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::Instant;
 
 // Matches the simulator's cutoff for unknown counts and its alert downgrade interval.
@@ -45,7 +46,8 @@ impl ZoneHealth {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum NoticeKind {
     Forecast,
     Passage,
@@ -55,14 +57,49 @@ pub enum NoticeKind {
     Check,
 }
 
+/// A floor notice split into the parts the model may not touch. `area` and `details` come from
+/// the server's own numbers and rules; the model (if any) only phrases the sentence around them.
 pub struct FloorNotice {
     pub kind: NoticeKind,
-    pub text: String,
+    pub area: String,
+    pub details: String,
+    lead: String,
+    site: String,
+    clock: String,
+}
+
+impl FloorNotice {
+    pub(super) fn new(kind: NoticeKind, lead: String, details: String, sim: &Sim, clock: &str) -> Self {
+        let area = match kind {
+            NoticeKind::Forecast => format!("the line at {}", sim.layout.queue_name),
+            NoticeKind::Passage => format!("the walkway by {}", sim.layout.queue_name),
+            NoticeKind::Entrance => "the entrance".into(),
+            NoticeKind::BothBlocked | NoticeKind::Clear => "the walkway and entrance".into(),
+            NoticeKind::Check => "the affected areas".into(),
+        };
+        Self {
+            kind,
+            area,
+            lead,
+            details,
+            site: sim.space.name.clone(),
+            clock: clock.to_owned(),
+        }
+    }
+
+    pub fn format(&self, body: &str) -> String {
+        format!("SCENARIO · {body}\n\n{} · {} simulated time", self.site, self.clock)
+    }
+
+    /// The built-in wording: always available, no model involved.
+    pub fn fallback(&self) -> String {
+        self.format(&format!("{}\n{}", self.lead, self.details))
+    }
 }
 
 #[derive(Default)]
 pub struct FloorAlerts {
-    pending: VecDeque<FloorNotice>,
+    pending: VecDeque<Arc<FloorNotice>>,
     last_frame_s: Option<f64>,
     last_delivery: Option<(Instant, f64)>,
     last_zones: Option<[ZoneHealth; 3]>,
@@ -99,18 +136,28 @@ impl FloorAlerts {
                             | (Clear | Check, Forecast)
                     )
             });
-            self.pending.push_back(notice);
+            self.pending.push_back(Arc::new(notice));
         }
         !self.pending.is_empty()
     }
 
-    pub fn take_next(&mut self) -> Option<FloorNotice> {
+    /// The oldest outstanding notice, left in the queue while a model drafts it.
+    pub fn next(&self) -> Option<Arc<FloorNotice>> {
+        self.pending.front().cloned()
+    }
+
+    /// Still the front of the queue (not replaced, coalesced away or cleared by a reset)?
+    pub fn is_next(&self, notice: &Arc<FloorNotice>) -> bool {
+        self.pending.front().is_some_and(|current| Arc::ptr_eq(current, notice))
+    }
+
+    pub fn take_next(&mut self) -> Option<Arc<FloorNotice>> {
         self.pending.pop_front()
     }
 
     /// Manual dispatch uses the same received observation, including time spent waiting for a new frame.
     pub fn queue_brief(&self, action: WhatIfId, sim_s: f64, now: Instant) -> Result<StaffForecast, String> {
-        let unknown = || "Queue count unknown. Check the floor.".to_string();
+        let unknown = || "There’s no current queue count. Please check how many people are waiting.".to_string();
         let (at, received_s) = self.last_delivery.ok_or_else(unknown)?;
         let zone = self.last_zones.ok_or_else(unknown)?[0];
         let age = zone.age_s.ok_or_else(unknown)?;
@@ -125,13 +172,14 @@ impl FloorAlerts {
                 action,
             });
         }
-        let status = if zone.check || age >= STALE_S {
-            "unknown"
+        let reason = if zone.check || age >= STALE_S {
+            "The current queue count is unknown."
         } else {
-            "uncertain"
+            "The last queue count is uncertain."
         };
         Err(format!(
-            "Queue count {status}. Last observation {age:.0} s ago. Check the floor."
+            "{reason} Last update was {} ago. Please check how many people are waiting.",
+            duration_words(age)
         ))
     }
 
