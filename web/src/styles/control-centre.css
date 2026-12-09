@@ -118,3 +118,4 @@ h1 { font-size: 22px; }
 .simcta b { font-weight: 500; }
 .simcta .btn { height: 36px; padding: 0 14px; font-size: 13px; }
 
+.trow-btns { display: flex; gap: 6px; margin-top: 6px; }

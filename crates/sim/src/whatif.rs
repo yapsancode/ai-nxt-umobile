@@ -96,8 +96,14 @@ fn score(o: &WhatIfOption, gave_up: f64, horizon: f64) -> f64 {
 
 pub fn whatif(base: &Sim, horizon: f64, seeds: &[u64]) -> WhatIf {
     let started = Instant::now();
-    let actions = base.actions();
     let max_tills = base.max_tills();
+    // Every staffed lane already open (or opening): "open another" would change nothing, so it is not offered.
+    let all_open = base.staffed_set_open() >= max_tills;
+    let actions: Vec<WhatIfId> = base
+        .actions()
+        .into_iter()
+        .filter(|&id| !(all_open && id == WhatIfId::OpenLane2))
+        .collect();
     let forks: Vec<(WhatIfId, Vec<Outcome>)> = par_map(&actions, |&id| {
         let outs: Vec<Outcome> = seeds
             .iter()
@@ -184,6 +190,29 @@ mod tests {
     use super::*;
     use crate::engine::{Controls, Preset};
     use space::Space;
+
+    #[test]
+    fn open_another_is_not_offered_when_every_staffed_lane_is_open() {
+        use crate::engine::{Controls, Preset};
+        use space::Space;
+        let sp = Space::demo_concourse();
+        let mut sim = Sim::new(sp.clone(), Controls::for_space(&sp));
+        sim.apply_preset(Preset::Spot);
+        let w = whatif(&sim, 120.0, &[1]);
+        assert!(
+            w.options.iter().any(|o| o.id == WhatIfId::OpenLane2),
+            "offered while one lane is closed"
+        );
+        for i in 0..sim.layout.n_staffed {
+            sim.open_lane_now(i);
+        }
+        let w = whatif(&sim, 120.0, &[1]);
+        assert!(
+            w.options.iter().all(|o| o.id != WhatIfId::OpenLane2),
+            "not offered once all are open"
+        );
+        assert_eq!(w.options.iter().filter(|o| o.recommended).count(), 1);
+    }
 
     #[test]
     fn opening_lane_2_beats_doing_nothing_in_a_spill() {
