@@ -17,6 +17,12 @@ pub struct SettingsTest {
 }
 
 #[derive(Serialize)]
+pub struct TelegramTest {
+    pub ok: bool,
+    pub message: String,
+}
+
+#[derive(Serialize)]
 pub(super) struct DataKept {
     stored: Vec<&'static str>,
     never_stored: Vec<&'static str>,
@@ -34,6 +40,18 @@ pub(super) async fn post_settings(State(s): State<Shared>, Json(u): Json<Setting
 pub(super) async fn test_settings(State(s): State<Shared>) -> Json<SettingsTest> {
     let cfg = s.settings().ai_config();
     Json(ai::test_connection(&s.http, &cfg).await)
+}
+
+/// Sends one short message so the host can see Telegram working. Needs the saved connection.
+pub(super) async fn test_telegram(State(s): State<Shared>) -> Json<TelegramTest> {
+    let result = crate::telegram::send_test(&s).await;
+    Json(TelegramTest {
+        ok: result.is_ok(),
+        message: match result {
+            Ok(()) => "Test message sent. Check the Telegram chat.".into(),
+            Err(e) => format!("Not sent: {e}"),
+        },
+    })
 }
 
 pub(super) async fn data_kept() -> Json<DataKept> {

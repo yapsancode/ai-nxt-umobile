@@ -1,8 +1,10 @@
 //! Shared server state: the live sim, history, tasks, link and the sim loop.
 
 use crate::auth::{Auth, Device};
+use crate::floor_alerts::FloorAlerts;
 use crate::link::LinkSim;
 use crate::settings::SettingsStore;
+use crate::telegram::{Delivery, Telegram};
 use proto::{AlertLevel, WhatIfId};
 use serde::Serialize;
 use sim::{Controls, Evaluation, HistoryEvent, Link, Sim, Snapshot};
@@ -44,6 +46,9 @@ pub struct Task {
     pub title: String,
     pub zone: String,
     pub status: TaskStatus,
+    /// Telegram delivery of the dispatch message; absent while Telegram is off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub telegram: Option<Delivery>,
     pub state: TaskState,
     /// Why the person could not do it (state `cant`).
     pub cant_reason: Option<String>,
@@ -140,6 +145,8 @@ pub struct Inner {
     /// Measured operator decision times, seconds (alert shown → dispatch pressed).
     pub decisions: Vec<f64>,
     pub link: LinkSim,
+    /// Staff notices for Telegram (congestion, stale observations, clearance).
+    pub floor_alerts: FloorAlerts,
     /// The evaluation per site (computed once, then cached).
     pub evals: HashMap<String, Evaluation>,
 }
@@ -158,6 +165,7 @@ impl Inner {
             was_alert: false,
             decisions: Vec::new(),
             link: LinkSim::new(0x5EED_F10E),
+            floor_alerts: FloorAlerts::default(),
             evals: HashMap::new(),
         }
     }
@@ -232,7 +240,7 @@ impl Inner {
         self.history.clear();
         self.tasks.clear();
         self.roster.clear_tasks();
-        self.link.clear();
+        self.reset_observations();
         self.alert_since = None;
         self.was_alert = false;
         self.log("scenario", "Scenario reset".into());
@@ -254,7 +262,7 @@ impl Inner {
         self.history.clear();
         self.tasks.clear();
         self.roster.clear_tasks();
-        self.link.clear();
+        self.reset_observations();
         self.alert_since = None;
         self.was_alert = false;
         self.log("scenario", format!("Site set to {name}"));
@@ -262,6 +270,18 @@ impl Inner {
 
     pub fn frame(&self) -> Frame {
         Frame::from_sim(&self.sim, self.tasks.clone())
+    }
+
+    fn reset_observations(&mut self) {
+        self.link.clear();
+        self.floor_alerts = FloorAlerts::default();
+    }
+
+    /// Run the live frame through the simulated link. Staff notices follow what the link delivered.
+    pub(super) fn receive_frame(&mut self, notify_staff: bool, now: Instant) -> (Option<Frame>, bool) {
+        let frame = self.link.process(self.frame(), self.sim.controls().link);
+        let pending = notify_staff && self.floor_alerts.update(frame.as_ref(), &self.sim, now);
+        (frame, pending)
     }
 }
 
@@ -283,6 +303,10 @@ pub struct AppState {
     history: Mutex<Option<crate::history::HistoryStore>>,
     /// Replaces the HY4 text model for Ask (tests); `None` = built from the settings.
     pub ask_model: Mutex<Option<Arc<dyn crate::ask::TextModel>>>,
+    /// One client for every Telegram send.
+    telegram_client: reqwest::Client,
+    /// A fake bot for tests; `None` = built from the settings.
+    pub telegram_override: Mutex<Option<Telegram>>,
 }
 
 /// Why a custom floor plan could not be deleted.
@@ -313,6 +337,8 @@ impl AppState {
             spaces_dir: Mutex::new(None),
             history: Mutex::new(None),
             ask_model: Mutex::new(None),
+            telegram_client: crate::telegram::http_client(),
+            telegram_override: Mutex::new(None),
         })
     }
 
@@ -431,11 +457,21 @@ impl AppState {
     pub fn settings(&self) -> MutexGuard<'_, SettingsStore> {
         self.settings.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    /// The Telegram bot when one is configured now (Settings or environment), else `None`.
+    pub fn telegram(&self) -> Option<Telegram> {
+        if let Some(fake) = self.telegram_override.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return Some(fake);
+        }
+        let cfg = self.settings().telegram_config()?;
+        Some(Telegram::from_config(self.telegram_client.clone(), &cfg))
+    }
 }
 
 /// The sim loop. Ticks every 50 ms: the floor steps every 100 ms (`speed` steps of DT each, so
 /// speed 1 is real time), and a frame goes through the simulated link every 250 ms.
 pub async fn run_sim_loop(state: Shared) {
+    let notices = crate::telegram::floor_sender(state.clone());
     let mut tick = tokio::time::interval(Duration::from_millis(50));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut n: u64 = 0;
@@ -445,25 +481,32 @@ pub async fn run_sim_loop(state: Shared) {
         if n.is_multiple_of(20) {
             state.sweep_team();
         }
-        let mut inner = state.lock();
-        if n.is_multiple_of(2) {
-            let c = inner.sim.controls();
-            if !c.paused {
-                let steps = (c.speed.round() as usize).max(1);
-                inner.advance(steps);
-            }
-        }
-        if n.is_multiple_of(5) {
-            let live = inner.frame();
-            let mode = inner.sim.controls().link;
-            if let Some(mut out) = inner.link.process(live, mode) {
-                drop(inner);
-                out.devices = state.auth.devices();
-                if let Ok(json) = serde_json::to_string(&out) {
-                    // No receivers is fine: nobody is watching.
-                    let _ = state.tx.send(Arc::new(json));
+        // Telegram is optional: with no bot configured the staff notices are not even computed.
+        let notify = n.is_multiple_of(5) && state.telegram().is_some();
+        let (frame, pending) = {
+            let mut inner = state.lock();
+            if n.is_multiple_of(2) {
+                let c = inner.sim.controls();
+                if !c.paused {
+                    let steps = (c.speed.round() as usize).max(1);
+                    inner.advance(steps);
                 }
             }
+            if !n.is_multiple_of(5) {
+                continue;
+            }
+            inner.receive_frame(notify, Instant::now())
+        };
+        if let Some(mut out) = frame {
+            out.devices = state.auth.devices();
+            if let Ok(json) = serde_json::to_string(&out) {
+                // No receivers is fine: nobody is watching.
+                let _ = state.tx.send(Arc::new(json));
+            }
+        }
+        if pending {
+            // A full channel means the worker already has a wake-up; it drains the whole queue.
+            let _ = notices.try_send(());
         }
     }
 }

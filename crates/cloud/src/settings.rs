@@ -35,6 +35,11 @@ struct Stored {
     timeout_s: u32,
     #[serde(default)]
     api_key: String,
+    /// Optional Telegram floor alerts. Off unless both are set (here or in the environment).
+    #[serde(default)]
+    telegram_token: String,
+    #[serde(default)]
+    telegram_chat_id: String,
 }
 
 impl Default for Stored {
@@ -48,6 +53,8 @@ impl Default for Stored {
             codebuddy_cmd: "codebuddy".into(),
             timeout_s: 12,
             api_key: String::new(),
+            telegram_token: String::new(),
+            telegram_chat_id: String::new(),
         }
     }
 }
@@ -64,6 +71,11 @@ pub struct Settings {
     pub engine: Engine,
     pub codebuddy_cmd: String,
     pub timeout_s: u32,
+    /// Telegram floor alerts: on only when a bot token and chat id are both available.
+    pub telegram_on: bool,
+    pub telegram_token_set: bool,
+    pub telegram_token_hint: String,
+    pub telegram_chat_id: String,
 }
 
 /// POST body: `Partial<Settings> & { api_key?, clear_key? }`. Unknown fields (e.g. `api_key_set`) are ignored.
@@ -78,6 +90,18 @@ pub struct SettingsUpdate {
     pub timeout_s: Option<u32>,
     pub api_key: Option<String>,
     pub clear_key: Option<bool>,
+    /// Empty = leave unchanged (like `api_key`).
+    pub telegram_token: Option<String>,
+    pub clear_telegram_token: Option<bool>,
+    /// A number such as -1001234567890. Empty = forget the saved one.
+    pub telegram_chat_id: Option<String>,
+}
+
+/// A usable Telegram destination. The token is a secret: never log or return it.
+#[derive(Clone)]
+pub struct TelegramConfig {
+    pub token: String,
+    pub chat_id: i64,
 }
 
 /// Everything the AI client needs, with the key resolved (saved key, else environment).
@@ -97,6 +121,8 @@ pub struct SettingsStore {
     stored: Stored,
     /// `TOKENHUB_API_KEY` from the environment or `.env`; used when no key is saved.
     env_key: Option<String>,
+    /// `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`; used when nothing is saved.
+    env_telegram: (Option<String>, Option<String>),
 }
 
 /// First 3 chars + "…" + last 4. Short keys show only the ellipsis and the end.
@@ -149,7 +175,19 @@ impl SettingsStore {
                 },
                 ..Stored::default()
             });
-        SettingsStore { path, stored, env_key }
+        SettingsStore {
+            path,
+            stored,
+            env_key,
+            env_telegram: (None, None),
+        }
+    }
+
+    /// Telegram values from the environment or `.env` (used until something is saved here).
+    pub fn with_telegram_env(mut self, token: Option<String>, chat_id: Option<String>) -> Self {
+        let clean = |v: Option<String>| v.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+        self.env_telegram = (clean(token), clean(chat_id));
+        self
     }
 
     fn effective_key(&self) -> Option<&str> {
@@ -157,7 +195,32 @@ impl SettingsStore {
         if !k.is_empty() {
             return Some(k);
         }
-        self.env_key.as_deref()
+        // The host's TokenHub key must never be sent to another provider.
+        self.env_key
+            .as_deref()
+            .filter(|_| self.stored.base_url.trim_end_matches('/') == TOKENHUB_URL)
+    }
+
+    fn telegram_token(&self) -> Option<&str> {
+        Some(self.stored.telegram_token.as_str())
+            .filter(|t| !t.is_empty())
+            .or(self.env_telegram.0.as_deref())
+    }
+
+    fn telegram_chat(&self) -> Option<&str> {
+        Some(self.stored.telegram_chat_id.as_str())
+            .filter(|t| !t.is_empty())
+            .or(self.env_telegram.1.as_deref())
+    }
+
+    /// Where floor alerts go, or `None` while Telegram is off or half-configured.
+    pub fn telegram_config(&self) -> Option<TelegramConfig> {
+        let token = self.telegram_token()?;
+        let chat_id = parse_chat_id(self.telegram_chat()?)?;
+        crate::telegram::valid_bot_token(token).then(|| TelegramConfig {
+            token: token.to_owned(),
+            chat_id,
+        })
     }
 
     pub fn public(&self) -> Settings {
@@ -172,6 +235,10 @@ impl SettingsStore {
             engine: self.stored.engine,
             codebuddy_cmd: self.stored.codebuddy_cmd.clone(),
             timeout_s: self.stored.timeout_s,
+            telegram_on: self.telegram_config().is_some(),
+            telegram_token_set: self.telegram_token().is_some(),
+            telegram_token_hint: self.telegram_token().map(mask_key).unwrap_or_default(),
+            telegram_chat_id: self.telegram_chat().unwrap_or_default().to_owned(),
         }
     }
 
@@ -221,6 +288,10 @@ impl SettingsStore {
         if let Some(t) = u.timeout_s {
             next.timeout_s = t.clamp(1, 120);
         }
+        // A key is only good for the endpoint it was issued for.
+        if self.stored.base_url.trim_end_matches('/') != next.base_url.trim_end_matches('/') {
+            next.api_key.clear();
+        }
         if u.clear_key == Some(true) {
             next.api_key.clear();
         } else if let Some(k) = u.api_key {
@@ -228,6 +299,25 @@ impl SettingsStore {
             let k = k.trim();
             if !k.is_empty() {
                 next.api_key = k.to_string();
+            }
+        }
+        if let Some(id) = u.telegram_chat_id {
+            let id = id.trim();
+            if !id.is_empty() && parse_chat_id(id).is_none() {
+                return Err("Telegram chat ID must be a number such as -1001234567890".into());
+            }
+            next.telegram_chat_id = id.to_owned();
+        }
+        if u.clear_telegram_token == Some(true) {
+            next.telegram_token.clear();
+        } else if let Some(t) = u.telegram_token {
+            let t = t.trim();
+            if !t.is_empty() {
+                if !crate::telegram::valid_bot_token(t) {
+                    // The message never repeats what was typed.
+                    return Err("That is not a Telegram bot token (it looks like 123456789:AA…)".into());
+                }
+                next.telegram_token = t.to_owned();
             }
         }
         self.persist(&next)?;
@@ -240,9 +330,29 @@ impl SettingsStore {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         }
-        let text = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
-        std::fs::write(path, text).map_err(|e| format!("cannot save settings: {e}"))
+        let text = serde_json::to_vec_pretty(s).map_err(|e| e.to_string())?;
+        let nonce = getrandom::u64().map_err(|e| e.to_string())?;
+        let pending = path.with_extension(format!("json.{nonce:x}.tmp"));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options
+            .open(&pending)
+            .map_err(|e| format!("cannot save settings: {e}"))?;
+        // An interrupted write must not truncate a working configuration.
+        use std::io::Write;
+        let written = file.write_all(&text).and_then(|()| file.sync_all());
+        drop(file);
+        written.and_then(|()| std::fs::rename(&pending, path)).map_err(|e| {
+            let _ = std::fs::remove_file(&pending);
+            format!("cannot save settings: {e}")
+        })
     }
+}
+
+fn parse_chat_id(text: &str) -> Option<i64> {
+    text.trim().parse::<i64>().ok().filter(|id| *id != 0)
 }
 
 #[cfg(test)]
@@ -291,6 +401,68 @@ mod tests {
     }
 
     #[test]
+    fn changing_endpoint_never_reuses_another_providers_key() {
+        let mut store = SettingsStore::load(None, Some("tokenhub-host-key".into()));
+        store
+            .update(upd(|u| u.api_key = Some("first-saved-key".into())))
+            .unwrap();
+        store
+            .update(upd(|u| u.base_url = Some("https://example.org/v1".into())))
+            .unwrap();
+        assert!(store.ai_config().api_key.is_none());
+        store
+            .update(upd(|u| u.api_key = Some("replacement-key".into())))
+            .unwrap();
+        assert_eq!(store.ai_config().api_key.as_deref(), Some("replacement-key"));
+        store.update(upd(|u| u.base_url = Some(TOKENHUB_URL.into()))).unwrap();
+        assert_eq!(store.ai_config().api_key.as_deref(), Some("tokenhub-host-key"));
+    }
+
+    const TOKEN: &str = "123456789:AAH-secret_token_value";
+
+    #[test]
+    fn telegram_is_off_until_token_and_chat_are_set_and_never_returned() {
+        let mut s = SettingsStore::load(None, None);
+        let p = s.public();
+        assert!(!p.telegram_on && !p.telegram_token_set);
+        assert!(s.telegram_config().is_none());
+        s.update(upd(|u| u.telegram_token = Some(TOKEN.into()))).unwrap();
+        assert!(s.telegram_config().is_none(), "a token alone is not enough");
+        let out = s.update(upd(|u| u.telegram_chat_id = Some("-1001234".into()))).unwrap();
+        assert!(out.telegram_on && out.telegram_token_set);
+        assert_eq!(out.telegram_chat_id, "-1001234");
+        let json = serde_json::to_string(&out).unwrap();
+        assert!(!json.contains("secret_token_value") && !json.contains(TOKEN), "{json}");
+        let cfg = s.telegram_config().unwrap();
+        assert_eq!((cfg.token.as_str(), cfg.chat_id), (TOKEN, -1001234));
+        // blank token keeps it; clear removes it
+        assert!(
+            s.update(upd(|u| u.telegram_token = Some(String::new())))
+                .unwrap()
+                .telegram_on
+        );
+        let out = s.update(upd(|u| u.clear_telegram_token = Some(true))).unwrap();
+        assert!(!out.telegram_on && !out.telegram_token_set);
+    }
+
+    #[test]
+    fn telegram_rejects_bad_input_without_echoing_it_and_falls_back_to_the_environment() {
+        let mut s = SettingsStore::load(None, None).with_telegram_env(Some(TOKEN.into()), Some("42".into()));
+        assert!(s.public().telegram_on, "environment values switch it on");
+        let err = s
+            .update(upd(|u| u.telegram_token = Some("not-a-token-xyz".into())))
+            .unwrap_err();
+        assert!(!err.contains("not-a-token-xyz"));
+        assert!(s.update(upd(|u| u.telegram_chat_id = Some("abc".into()))).is_err());
+        assert!(s.update(upd(|u| u.telegram_chat_id = Some("0".into()))).is_err());
+        // emptying the saved chat id returns to the environment's
+        s.update(upd(|u| u.telegram_chat_id = Some("-7".into()))).unwrap();
+        assert_eq!(s.telegram_config().unwrap().chat_id, -7);
+        s.update(upd(|u| u.telegram_chat_id = Some(String::new()))).unwrap();
+        assert_eq!(s.telegram_config().unwrap().chat_id, 42);
+    }
+
+    #[test]
     fn defaults_and_validation() {
         let mut s = SettingsStore::load(None, None);
         let p = s.public();
@@ -321,8 +493,18 @@ mod tests {
         let mut s = SettingsStore::load(Some(path.clone()), None);
         s.update(upd(|u| u.api_key = Some("sk-persisted-0123456789".into())))
             .unwrap();
+        s.update(upd(|u| {
+            u.telegram_token = Some(TOKEN.into());
+            u.telegram_chat_id = Some("5".into());
+        }))
+        .unwrap();
         let again = SettingsStore::load(Some(path.clone()), None);
-        assert!(again.public().api_key_set);
+        assert!(again.public().api_key_set && again.public().telegram_on);
+        assert!(
+            !serde_json::to_string(&again.public())
+                .unwrap()
+                .contains("secret_token_value")
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

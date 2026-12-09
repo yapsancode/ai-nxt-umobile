@@ -5,6 +5,7 @@ use super::common::*;
 use crate::auth::{self, ApiErr as ApiError, Ctx, Role};
 use crate::state::{Inner, Shared, TASK_ZONE, Task, TaskState, TaskStatus};
 use crate::team::{MemberStatus, pin_for};
+use crate::telegram::{Delivery, DispatchNotice};
 use axum::Extension;
 use axum::Json;
 use axum::body::Bytes;
@@ -29,6 +30,8 @@ pub(super) async fn dispatch(
     Json(b): Json<DispatchBody>,
 ) -> ApiResult<Task> {
     s.sweep_team();
+    let config = s.settings().ai_config();
+    let telegram_on = s.telegram().is_some();
     let mut inner = s.lock();
     let who = match &b.assignee {
         None => None,
@@ -81,6 +84,7 @@ pub(super) async fn dispatch(
         title,
         zone: TASK_ZONE.to_string(),
         status: TaskStatus::Sent,
+        telegram: telegram_on.then_some(Delivery::Pending),
         state: TaskState::Sent,
         cant_reason: None,
         assignee: who.as_ref().map(|w| w.0.clone()),
@@ -107,6 +111,15 @@ pub(super) async fn dispatch(
         m.task_since = Some(auth::iso_now());
     }
     inner.log("dispatch", text);
+    if telegram_on {
+        // Same observation the floor alerts use; the message is sent after this reply.
+        let brief = inner
+            .floor_alerts
+            .queue_brief(task.action, inner.sim.t(), std::time::Instant::now());
+        let notice = DispatchNotice::new(&task, &inner.sim, brief, config);
+        drop(inner);
+        tokio::spawn(notice.deliver(s));
+    }
     Ok(Json(task))
 }
 

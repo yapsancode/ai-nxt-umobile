@@ -10,12 +10,22 @@ export interface Settings {
   engine: 'api' | 'codebuddy' | 'off'
   codebuddy_cmd: string
   timeout_s: number
+  // Telegram floor alerts (optional, off until both a bot token and a chat id exist)
+  telegram_on: boolean
+  telegram_token_set: boolean
+  telegram_token_hint: string // masked, never the token
+  telegram_chat_id: string
 }
 
 export interface SettingsTest {
   ok: boolean
   latency_ms: number
   model: string
+  message: string
+}
+
+export interface TelegramTest {
+  ok: boolean
   message: string
 }
 

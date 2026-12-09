@@ -13,6 +13,8 @@ mod sites;
 mod staffing;
 mod team;
 #[cfg(test)]
+mod telegram_tests;
+#[cfg(test)]
 mod testkit;
 mod video;
 
@@ -70,6 +72,7 @@ pub fn router(state: Shared, dist: Option<PathBuf>) -> Router {
         .route("/evaluation", get(eval::get_evaluation))
         .route("/settings", get(settings::get_settings).post(settings::post_settings))
         .route("/settings/test", post(settings::test_settings))
+        .route("/settings/telegram-test", post(settings::test_telegram))
         .route("/data-kept", get(settings::data_kept))
         .route("/plan", post(plan::post_plan))
         .route("/health", get(team::health).options(team::health_options))

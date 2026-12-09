@@ -3,6 +3,7 @@
 //! HY4 recommends; the supervisor decides. Nothing here ever returns or logs the API key.
 
 pub(crate) mod codebuddy;
+mod provider;
 
 use crate::settings::{AiConfig, Engine};
 use codebuddy::codebuddy_model;
@@ -217,7 +218,7 @@ pub async fn chat(
     let url = format!("{}/chat/completions", cfg.base_url.trim_end_matches('/'));
     let mut use_json_mode = json_mode;
     loop {
-        let mut body = json!({"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": 0.2});
+        let mut body = provider::request_body(cfg, model, &messages, max_tokens);
         if use_json_mode {
             body["response_format"] = json!({"type": "json_object"});
         }
@@ -268,17 +269,23 @@ pub async fn chat(
         return v
             .pointer("/choices/0/message/content")
             .and_then(Value::as_str)
-            .map(str::to_string)
+            .filter(|content| !content.trim().is_empty())
+            .map(|content| scrub(content, &key))
             .ok_or_else(|| "Provider reply had no message content".to_string());
     }
 }
 
-/// `POST /api/settings/test`: a 5-token round trip to the fast model.
+/// `POST /api/settings/test`: a short round trip to the fast model.
 pub async fn test_connection(client: &reqwest::Client, cfg: &AiConfig) -> crate::routes::SettingsTest {
     let model = cfg.fast_model.clone();
     let started = Instant::now();
     let msgs = json!([{"role": "user", "content": "Reply with OK."}]);
-    let res = chat(client, cfg, &model, msgs, 5, false).await;
+    // Testing a key can wait for a cold model; live advice keeps its own, shorter deadline.
+    let probe = AiConfig {
+        timeout_s: cfg.timeout_s.max(60),
+        ..cfg.clone()
+    };
+    let res = chat(client, &probe, &model, msgs, 64, false).await;
     let latency_ms = started.elapsed().as_millis() as u64;
     let (ok, message) = match res {
         Ok(_) => (true, format!("Connected. {model} replied in {latency_ms} ms.")),

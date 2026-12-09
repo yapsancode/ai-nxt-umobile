@@ -5,13 +5,16 @@
 mod ai;
 mod ask;
 mod auth;
+mod floor_alerts;
 mod history;
 mod ids;
 mod link;
 mod routes;
 mod settings;
+mod staff_brief;
 mod state;
 mod team;
+mod telegram;
 mod video;
 
 use settings::{SettingsStore, read_dotenv};
@@ -52,8 +55,20 @@ async fn main() {
         .ok()
         .filter(|k| !k.trim().is_empty())
         .or_else(|| read_dotenv(&root.join(".env"), "TOKENHUB_API_KEY"));
-    let store = SettingsStore::load(Some(root.join("data").join("settings.json")), env_key);
+    // Telegram is optional: off unless a token and chat id come from here or from Settings.
+    let env_setting = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| read_dotenv(&root.join(".env"), name))
+    };
+    let store = SettingsStore::load(Some(root.join("data").join("settings.json")), env_key)
+        .with_telegram_env(env_setting("TELEGRAM_BOT_TOKEN"), env_setting("TELEGRAM_CHAT_ID"));
     tracing::info!("AI key available: {}", store.public().api_key_set);
+    tracing::info!(
+        "Telegram floor alerts: {}",
+        if store.public().telegram_on { "on" } else { "off" }
+    );
 
     let auth = auth::Auth::from_env();
     match auth.room() {

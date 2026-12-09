@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ApiError, adminPin, api, type SettingsPatch } from '../api/client'
-import type { Settings as S, SettingsTest } from '../api/types'
+import type { Settings as S, SettingsTest, TelegramTest } from '../api/types'
 import { DataKept, Pill } from '../components/Widgets'
 
 const TOKENHUB = 'https://tokenhub.tencentmaas.com/v1'
@@ -73,9 +73,9 @@ export function Settings() {
   const save = () => {
     setBusy('save')
     setMsg(null)
-    const { api_key_set: _a, api_key_hint: _h, ...rest } = s
-    void _a
-    void _h
+    // Telegram has its own form below, so its fields are not part of this save.
+    const { api_key_set: _a, api_key_hint: _h, telegram_on: _o, telegram_token_set: _t, telegram_token_hint: _th, telegram_chat_id: _c, ...rest } = s
+    void [_a, _h, _o, _t, _th, _c]
     const body: SettingsPatch = { ...rest }
     if (key.trim()) body.api_key = key.trim()
     api
@@ -109,7 +109,7 @@ export function Settings() {
         <div>
           <div className="kicker">Settings</div>
           <h1>AI provider</h1>
-          <p className="muted">Save before testing: the test uses the saved settings.</p>
+          <p className="muted">Save before testing: the test uses the saved settings. One saved connection is used by everyone on this server.</p>
         </div>
       </div>
 
@@ -145,13 +145,19 @@ export function Settings() {
         <div className="two">
           <label>
             Fast model
-            <input className="input mono" value={s.fast_model} placeholder="hy4-flash" onChange={(e) => up({ fast_model: e.target.value })} />
+            <input className="input mono" value={s.fast_model} placeholder="hy4-flash" list="model-choices" onChange={(e) => up({ fast_model: e.target.value })} />
           </label>
           <label>
             Deep model
-            <input className="input mono" value={s.deep_model} placeholder="hy4" onChange={(e) => up({ deep_model: e.target.value })} />
+            <input className="input mono" value={s.deep_model} placeholder="hy4" list="model-choices" onChange={(e) => up({ deep_model: e.target.value })} />
           </label>
         </div>
+        <datalist id="model-choices">
+          <option value="hy4-flash">Tencent HY4 Flash (TokenHub)</option>
+          <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (base URL https://generativelanguage.googleapis.com/v1beta/openai)</option>
+          <option value="deepseek-flash">DeepSeek V4.1 Flash (base URL https://api.deepseek.com)</option>
+          <option value="hy4">Tencent HY4 (TokenHub)</option>
+        </datalist>
         <fieldset>
           <legend>Recommendation engine</legend>
           {(
@@ -195,7 +201,83 @@ export function Settings() {
         {err && <div className="err">{err}</div>}
       </div>
 
+      <TelegramCard s={s} onSaved={setS} />
+
       <DataKept defaultOpen />
+    </div>
+  )
+}
+
+// Optional floor alerts. Off unless both a bot token and a chat id are saved (or set in the server environment).
+function TelegramCard({ s, onSaved }: { s: S; onSaved: (v: S) => void }) {
+  const [token, setToken] = useState('')
+  const [chat, setChat] = useState(s.telegram_chat_id)
+  const [busy, setBusy] = useState<'save' | 'off' | 'test' | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
+  const [test, setTest] = useState<TelegramTest | null>(null)
+
+  const run = (kind: 'save' | 'off', patch: SettingsPatch) => {
+    setBusy(kind)
+    setErr(null)
+    setMsg(null)
+    api
+      .saveSettings(patch)
+      .then((v) => {
+        onSaved(v)
+        setToken('')
+        setChat(v.telegram_chat_id)
+        setMsg(kind === 'off' ? 'Token removed' : 'Saved')
+      })
+      .catch((e: Error) => setErr(e.message))
+      .finally(() => setBusy(null))
+  }
+  const runTest = () => {
+    setBusy('test')
+    setTest(null)
+    api
+      .testTelegram()
+      .then(setTest)
+      .catch((e: Error) => setErr(e.message))
+      .finally(() => setBusy(null))
+  }
+
+  return (
+    <div className="card form">
+      <div className="row">
+        <h2>Telegram floor alerts</h2>
+        <Pill tone={s.telegram_on ? 'green' : 'neutral'}>{s.telegram_on ? 'On' : 'Off'}</Pill>
+      </div>
+      <p className="muted">
+        Optional. When on, a dispatch and floor alerts (blockage, stale counts, cleared) send a short text to one chat. Counts and times only; no video or images.
+      </p>
+      <label>
+        Bot token
+        <input className="input mono" type="password" autoComplete="new-password" value={token} placeholder={s.telegram_token_set ? 'Leave empty to keep the saved token' : '123456789:AA…'} onChange={(e) => setToken(e.target.value)} />
+        <span className="hint">{s.telegram_token_set ? `Token saved · ${s.telegram_token_hint}` : 'No token saved'}</span>
+      </label>
+      <label>
+        Chat ID
+        <input className="input mono" inputMode="numeric" value={chat} placeholder="-1001234567890" onChange={(e) => setChat(e.target.value)} spellCheck={false} />
+      </label>
+      <div className="actions">
+        <button type="button" className="btn primary" disabled={busy !== null} onClick={() => run('save', { telegram_chat_id: chat.trim(), ...(token.trim() ? { telegram_token: token.trim() } : {}) })}>
+          {busy === 'save' ? 'Saving' : 'Save'}
+        </button>
+        <button type="button" className="btn" disabled={busy !== null || !s.telegram_on} onClick={runTest}>
+          {busy === 'test' ? 'Sending' : 'Send test'}
+        </button>
+        <button type="button" className="btn" disabled={busy !== null || !s.telegram_token_set} onClick={() => run('off', { clear_telegram_token: true })}>
+          Remove token
+        </button>
+        {msg && <span className="muted mono">{msg}</span>}
+      </div>
+      {test && (
+        <div className={`check ${test.ok ? 'ok' : 'red'}`}>
+          <Pill tone={test.ok ? 'green' : 'red'}>{test.ok ? 'Sent' : 'Failed'}</Pill> {test.message}
+        </div>
+      )}
+      {err && <div className="err">{err}</div>}
     </div>
   )
 }
