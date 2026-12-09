@@ -36,3 +36,18 @@ tuandev.app/flowline/ (always on)  --reads-->  flowline/live.json {url}  --Join-
 - The live UI sends controls and staff actions to the Rust API. The engine advances the shared floor; `/api/stream` sends live frames directly to the UI. The API archives incident events, zone observations (5 simulation seconds) and heat grids (10 simulation seconds). Counts and grids expire after 30 real days, checked at startup and on sampling. No video, images or individual tracks go into SQLite.
 - The local dashboard restores up to 500 recent events from local runs at startup. Reset starts a fresh visible timeline without deleting the archive. Each hosted room starts a separate timeline so visitors cannot read another room's history. The active floor, unfinished tasks and logins are not restored. The browser-only solo demo and hypothetical Simulate comparisons do not write to the host database.
 - Environment: `FLOWLINE_ROOM` (room code), `FLOWLINE_PUBLIC=1`, `FLOWLINE_ADMIN_PIN`, `PORT`.
+
+## Telegram notifications for floor staff
+
+On the shared server, **Send** creates a floor task and sends its details to the configured Telegram chat. Each message includes the site, simulated time, task number, approved action and queue forecast. When the queue observation is stale or missing, the message asks staff to check the floor. Staff use **Got it** and **Done** in the Flowline floor team view.
+
+1. Create the bot with BotFather. Tap **Start** in the bot’s private chat, or add it to the intended staff group and send `/start@your_bot_username` there.
+2. Add these two entries to the git-ignored `.env` at the repository root. Use the numeric ID of the chosen chat, including the minus sign for a group. For a new bot, its pending start message contains the ID in `message.chat.id`. [Telegram getUpdates](https://core.telegram.org/bots/api#getupdates)
+
+   ```dotenv
+   TELEGRAM_BOT_TOKEN=
+   TELEGRAM_CHAT_ID=
+   ```
+
+3. Restart the Rust server with `cargo run -p cloud`. If you use the public demo launcher with a previously built release, run `cargo build --release -p cloud` first. The server reads the credentials at startup. The browser-only solo demo keeps its tasks local.
+4. Send a task from **Live** or **Simulate**. Under **Team**, *Sent to Telegram* means the Bot API accepted the message. *Telegram delivery unconfirmed* means staff should check their in-app task. The server makes one delivery attempt per dispatch. [Telegram sendMessage](https://core.telegram.org/bots/api#sendmessage)

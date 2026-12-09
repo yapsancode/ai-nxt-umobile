@@ -4,6 +4,7 @@ use crate::ai;
 use crate::auth::{self, ApiErr as ApiError, Ctx, Role};
 use crate::settings::{Settings, SettingsUpdate};
 use crate::state::{Shared, TASK_ZONE, Task, TaskStatus};
+use crate::telegram::{Delivery, DispatchNotice};
 use axum::Extension;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -107,9 +108,16 @@ async fn durable_response(
     if s.flush().await.is_err() {
         return failure();
     }
-    let res = next.run(req).await;
+    let mut res = next.run(req).await;
+    let notice = res.extensions_mut().remove::<DispatchNotice>();
     if res.status().is_success() && s.flush().await.is_err() {
+        if let Some(notice) = notice {
+            notice.set_delivery(&s, Delivery::Unconfirmed);
+        }
         return failure();
+    }
+    if let Some(notice) = notice {
+        tokio::spawn(notice.deliver(s));
     }
     res
 }
@@ -356,11 +364,7 @@ struct DispatchBody {
     action: WhatIfId,
 }
 
-async fn dispatch(
-    State(s): State<Shared>,
-    Extension(ctx): Extension<Ctx>,
-    Json(b): Json<DispatchBody>,
-) -> ApiResult<Task> {
+async fn dispatch(State(s): State<Shared>, Extension(ctx): Extension<Ctx>, Json(b): Json<DispatchBody>) -> Response {
     let mut inner = s.lock();
     inner.note_dispatch();
     let task = Task {
@@ -369,6 +373,7 @@ async fn dispatch(
         title: b.action.task_title().to_string(),
         zone: TASK_ZONE.to_string(),
         status: TaskStatus::Sent,
+        telegram: s.telegram.as_ref().map(|_| Delivery::Pending),
         created: inner.sim.clock(),
         ack: None,
         done: None,
@@ -379,7 +384,11 @@ async fn dispatch(
     inner.next_task_id += 1;
     inner.tasks.push(task.clone());
     inner.log("dispatch", format!("Sent to floor team: {}", task.title));
-    Ok(Json(task))
+    let mut response = Json(&task).into_response();
+    if s.telegram.is_some() {
+        response.extensions_mut().insert(DispatchNotice::new(&task, &inner.sim));
+    }
+    response
 }
 
 async fn get_tasks(State(s): State<Shared>) -> Json<Vec<Task>> {
@@ -636,6 +645,7 @@ mod tests {
             auth::Auth::open(),
             Some(archive),
             Vec::new(),
+            None,
         );
         // No simulation loop: only a route's durability layer can flush this marker.
         state.lock().log("check", "scope probe".into());
@@ -687,6 +697,7 @@ mod tests {
         let (st, t) = call(&app, post_json("/api/dispatch", json!({"action": "open_lane_2"}))).await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(t["status"], "sent");
+        assert!(t.get("telegram").is_none());
         assert_eq!(t["zone"], "checkout_a");
         let id = t["id"].as_u64().unwrap();
         let (_, t) = call(&app, post_json(&format!("/api/tasks/{id}/ack"), json!({}))).await;
@@ -699,6 +710,76 @@ mod tests {
         assert_eq!(st, StatusCode::CONFLICT);
         let (st, _) = call(&app, post_json("/api/tasks/999/ack", json!({}))).await;
         assert_eq!(st, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn telegram_only_notifies_for_dispatch_and_tracks_bot_confirmation() {
+        use crate::telegram::Telegram;
+        use tokio::time::{Duration, timeout};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/bot123:test/sendMessage", listener.local_addr().unwrap());
+        let (sent, mut messages) = tokio::sync::mpsc::unbounded_channel();
+        let mock = Router::new().route(
+            "/bot123:test/sendMessage",
+            post(move |Json(payload): Json<Value>| {
+                let sent = sent.clone();
+                async move {
+                    let first = payload["text"].as_str().unwrap().contains("Task #1 ");
+                    sent.send(payload).unwrap();
+                    Json(json!({ "ok": first }))
+                }
+            }),
+        );
+        let mock_server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+        let state = AppState::configured(
+            space::Space::demo_concourse(),
+            SettingsStore::load(None, None),
+            auth::Auth::open(),
+            None,
+            Vec::new(),
+            Some(Telegram::new(endpoint, -1234567890).unwrap()),
+        );
+        let app = router(state.clone(), None);
+        for (id, expected) in [(1, "sent"), (2, "unconfirmed")] {
+            if id == 2 {
+                let mut floor = state.lock();
+                floor.sim.trigger(ScenarioEvent::CameraDrop);
+                floor.advance(170);
+            }
+            let (status, task) = call(&app, post_json("/api/dispatch", json!({"action": "open_lane_2"}))).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(task["telegram"], "pending");
+            let payload = timeout(Duration::from_secs(3), messages.recv()).await.unwrap().unwrap();
+            assert_eq!(payload["chat_id"], -1234567890_i64);
+            let text = payload["text"].as_str().unwrap();
+            assert!(text.contains("SCENARIO") && text.contains("Open another till now"));
+            assert_eq!(text.contains("in 3 minutes"), id == 1);
+            assert_eq!(text.contains("Last observation"), id == 2);
+            timeout(Duration::from_secs(3), async {
+                loop {
+                    let (_, tasks) = call(&app, Request::get("/api/tasks").body(Body::empty()).unwrap()).await;
+                    let t = tasks.as_array().unwrap().last().unwrap();
+                    if t["telegram"] == expected {
+                        assert_eq!(t["status"], "sent");
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            for step in ["ack", "done"] {
+                assert_eq!(
+                    call(&app, post_json(&format!("/api/tasks/{id}/{step}"), json!({})))
+                        .await
+                        .0,
+                    StatusCode::OK
+                );
+            }
+        }
+        assert!(messages.try_recv().is_err());
+        mock_server.abort();
     }
 
     #[tokio::test]

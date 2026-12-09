@@ -11,6 +11,11 @@ import { useTheme } from '../theme'
 import { ACTION_LABEL, LEVEL_TONE, LEVEL_WORD, clockSecs, levelOf, minutes, mmss, owner, taskLine, useApp } from '../util'
 
 const SOURCE: Record<Recommendation['source'], string> = { hy4: 'HY4', codebuddy: 'CodeBuddy', fallback: 'Built-in advice' }
+const TELEGRAM_STATUS = {
+  pending: 'Sending to Telegram…',
+  sent: 'Sent to Telegram',
+  unconfirmed: 'Telegram delivery unconfirmed',
+}
 
 function pickOption(w: WhatIf | null): { best: WhatIfOption | null; dn: WhatIfOption | null; others: WhatIfOption[] } {
   if (!w) return { best: null, dn: null, others: [] }
@@ -113,6 +118,7 @@ function TaskRow({ t, nowS, onResend, busy }: { t: Task; nowS: number | null; on
       </div>
       <div className="trow-sub mono">
         {taskLine(t)}
+        {t.telegram && ` · ${TELEGRAM_STATUS[t.telegram]}`}
       </div>
       {noReply && (
         <button type="button" className="btn small" disabled={busy} onClick={() => onResend(t)}>
