@@ -12,8 +12,13 @@ export * from './types/plan'
 export * from './types/team'
 export * from './types/ask'
 export * from './types/history'
+export * from './types/video'
 
 /*
+Video (docs/specs/video-floorplan.md):
+  POST /api/video  (raw bytes, X-File-Name) → {job}   ·  GET /api/video/{job} → VideoJob
+  POST /api/video/{job}/attach {site_id}             ·  GET /api/video/site/{site_id} → VideoSite | 404
+
 Endpoints (all JSON; dev server proxies /api to http://localhost:8080):
   GET  /api/space                         → Space
   GET  /api/stream                        → SSE, event "frame", data Frame, ~4 per second

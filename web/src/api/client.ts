@@ -31,6 +31,8 @@ import type {
   HistoryDay,
   HistoryProfile,
   StaffingPlan,
+  VideoJob,
+  VideoSite,
 } from './types'
 import { loadEngine, type LocalEngine } from '../engine/local'
 
@@ -219,6 +221,31 @@ export const api = {
       r === null ? null : Array.isArray(r) ? r : (r.days ?? []),
     ),
   historyProfile: (q: { site?: string; weekday?: string }) => optional(() => http<HistoryProfile>(`/api/history/profile?${new URLSearchParams(q as Record<string, string>).toString()}`)),
+  /** Upload a clip for analysis (server only): raw bytes, file name in a header. */
+  videoUpload: async (file: File): Promise<{ job: string }> => {
+    if (local) return needsServer('Video analysis')
+    const res = await fetch('/api/video', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) },
+      body: file,
+    })
+    if (!res.ok) {
+      let said = ''
+      try {
+        said = ((await res.json()) as { error?: string }).error ?? ''
+      } catch {
+        /* not JSON */
+      }
+      throw new ApiError(res.status, said || `Upload failed: ${res.status}`)
+    }
+    return (await res.json()) as { job: string }
+  },
+  videoJob: (job: string) => http<VideoJob>(`/api/video/${encodeURIComponent(job)}`),
+  /** Link the analysed clip's numbers to the floor plan saved from its draft. */
+  videoAttach: (job: string, siteId: string) => http<{ ok: boolean }>(`/api/video/${encodeURIComponent(job)}/attach`, 'POST', { site_id: siteId }),
+  /** The clip a floor plan was drafted from; null when none (or solo / older server). */
+  videoForSite: (siteId: string) => optional(() => http<VideoSite>(`/api/video/site/${encodeURIComponent(siteId)}`)),
   /** Staffing plan per 15 min for a typical day of the active floor (fixed vs adaptive, simulated). */
   staffing: (weekday: string, targetWaitS = 60) =>
     local ? needsServer('Staffing plan') : http<StaffingPlan>(`/api/staffing?${new URLSearchParams({ weekday, target_wait_s: String(targetWaitS) }).toString()}`),
