@@ -75,6 +75,7 @@ export interface Task {
   title: string
   zone: string
   status: 'sent' | 'acknowledged' | 'done' | 'declined'
+  telegram?: 'pending' | 'sent' | 'unconfirmed'
   created: string
   ack: string | null
   done: string | null

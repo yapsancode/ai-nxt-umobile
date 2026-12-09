@@ -3,6 +3,7 @@
 use crate::auth::{Auth, Device};
 use crate::link::LinkSim;
 use crate::settings::SettingsStore;
+use crate::telegram::{Delivery, Telegram};
 use proto::{AlertLevel, WhatIfId};
 use serde::Serialize;
 use sim::{Controls, Evaluation, HistoryEvent, Link, Sim, Snapshot};
@@ -32,6 +33,8 @@ pub struct Task {
     pub title: String,
     pub zone: String,
     pub status: TaskStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub telegram: Option<Delivery>,
     pub created: String,
     pub ack: Option<String>,
     pub done: Option<String>,
@@ -283,6 +286,7 @@ pub struct AppState {
     pub settings: Mutex<SettingsStore>,
     pub tx: broadcast::Sender<Arc<String>>,
     pub http: reqwest::Client,
+    pub telegram: Option<Telegram>,
 }
 
 pub type Shared = Arc<AppState>;
@@ -295,7 +299,7 @@ impl AppState {
 
     #[cfg(test)]
     pub fn with_auth(space: Space, settings: SettingsStore, auth: Auth) -> Shared {
-        Self::configured(space, settings, auth, None, Vec::new())
+        Self::configured(space, settings, auth, None, Vec::new(), None)
     }
 
     pub fn configured(
@@ -304,6 +308,7 @@ impl AppState {
         auth: Auth,
         archive: Option<store::Archive>,
         history: Vec<HistoryEvent>,
+        telegram: Option<Telegram>,
     ) -> Shared {
         let (tx, _) = broadcast::channel(16);
         let mut inner = Inner::new(space.clone());
@@ -318,6 +323,7 @@ impl AppState {
             settings: Mutex::new(settings),
             tx,
             http: reqwest::Client::new(),
+            telegram,
         })
     }
 

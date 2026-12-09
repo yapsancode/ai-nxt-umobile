@@ -27,6 +27,8 @@ async fn start(dir: &Path) -> (Server, String) {
         .env("FLOWLINE_DATA_DIR", dir)
         .env("FLOWLINE_DB", dir.join("test.sqlite3"))
         .env("TOKENHUB_API_KEY", "offline-test-no-provider-calls")
+        .env("TELEGRAM_BOT_TOKEN", "")
+        .env("TELEGRAM_CHAT_ID", "")
         .env_remove("FLOWLINE_ROOM")
         .env_remove("FLOWLINE_PUBLIC")
         .env_remove("FLOWLINE_ADMIN_PIN")

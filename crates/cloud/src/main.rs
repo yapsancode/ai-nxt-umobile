@@ -9,6 +9,7 @@ mod link;
 mod routes;
 mod settings;
 mod state;
+mod telegram;
 
 use settings::{SettingsStore, read_dotenv};
 use std::path::{Path, PathBuf};
@@ -71,7 +72,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => space::Space::demo_concourse(),
     };
     tracing::info!("site: {}", space.name);
-    let state = state::AppState::configured(space, store, auth, archive, history);
+    let telegram = telegram::Telegram::load(&root.join(".env"));
+    let state = state::AppState::configured(space, store, auth, archive, history, telegram);
     tokio::spawn(state::run_sim_loop(state.clone()));
 
     let dist = root.join("web").join("dist");
