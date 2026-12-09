@@ -21,25 +21,63 @@ pub struct ProviderPreset {
     name: &'static str,
     base_url: &'static str,
     model: &'static str,
+    openrouter_model: Option<&'static str>,
 }
 
 impl ProviderPreset {
-    const fn new(provider: Provider, name: &'static str, base_url: &'static str, model: &'static str) -> Self {
-        Self { provider, name, base_url, model }
+    const fn new(
+        provider: Provider,
+        name: &'static str,
+        base_url: &'static str,
+        model: &'static str,
+        openrouter_model: Option<&'static str>,
+    ) -> Self {
+        Self {
+            provider,
+            name,
+            base_url,
+            model,
+            openrouter_model,
+        }
     }
 }
 
 pub const PRESETS: &[ProviderPreset] = &[
-    ProviderPreset::new(Provider::Tokenhub, "Tencent HY4 Flash", TOKENHUB_URL, "hy4-flash"),
     ProviderPreset::new(
         Provider::Gemini,
         "Gemini 4 Hydrogen",
         "https://generativelanguage.googleapis.com/v1beta/openai",
         "gemini-4-hydrogen",
+        Some("google/gemini-4-hydrogen"),
     ),
-    ProviderPreset::new(Provider::Openrouter, "OpenRouter", "https://openrouter.ai/api/v1", "tencent/hy4-flash"),
-    ProviderPreset::new(Provider::Deepseek, "DeepSeek V4.1 Flash", "https://api.deepseek.com", "deepseek-flash"),
-    ProviderPreset::new(Provider::Openai, "OpenAI", "https://api.openai.com/v1", "gpt-4.1-mini"),
+    ProviderPreset::new(
+        Provider::Tokenhub,
+        "Tencent HY4 Flash",
+        TOKENHUB_URL,
+        "hy4-flash",
+        Some("tencent/hy4-flash"),
+    ),
+    ProviderPreset::new(
+        Provider::Openrouter,
+        "OpenRouter",
+        "https://openrouter.ai/api/v1",
+        "tencent/hy4-flash",
+        None,
+    ),
+    ProviderPreset::new(
+        Provider::Deepseek,
+        "DeepSeek V4.1 Flash",
+        "https://api.deepseek.com",
+        "deepseek-flash",
+        Some("deepseek/deepseek-v4.1-flash-1017"),
+    ),
+    ProviderPreset::new(
+        Provider::Openai,
+        "OpenAI",
+        "https://api.openai.com/v1",
+        "gpt-4.1-mini",
+        None,
+    ),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -269,7 +307,9 @@ impl SettingsStore {
     pub fn update(&mut self, u: SettingsUpdate) -> Result<Settings, String> {
         let mut next = self.stored.clone();
         if let Some(p) = u.provider {
-            if p != next.provider && let Some(preset) = PRESETS.iter().find(|preset| preset.provider == p) {
+            if p != next.provider
+                && let Some(preset) = PRESETS.iter().find(|preset| preset.provider == p)
+            {
                 next.base_url = preset.base_url.into();
                 next.fast_model = preset.model.into();
                 next.deep_model = preset.model.into();
@@ -323,8 +363,24 @@ impl SettingsStore {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         }
-        let text = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
-        std::fs::write(path, text).map_err(|e| format!("cannot save settings: {e}"))
+        let text = serde_json::to_vec_pretty(s).map_err(|e| e.to_string())?;
+        let nonce = getrandom::u64().map_err(|e| e.to_string())?;
+        let pending = path.with_extension(format!("json.{nonce:x}.tmp"));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options
+            .open(&pending)
+            .map_err(|e| format!("cannot save settings: {e}"))?;
+        // An interrupted write must not truncate an already working team configuration.
+        use std::io::Write;
+        let written = file.write_all(&text).and_then(|()| file.sync_all());
+        drop(file);
+        written.and_then(|()| std::fs::rename(&pending, path)).map_err(|e| {
+            let _ = std::fs::remove_file(&pending);
+            format!("cannot save settings: {e}")
+        })
     }
 }
 
@@ -415,10 +471,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("flowline-settings-{}", std::process::id()));
         let path = dir.join("settings.json");
         let mut s = SettingsStore::load(Some(path.clone()), None);
-        s.update(upd(|u| u.api_key = Some("sk-persisted-0123456789".into())))
-            .unwrap();
+        s.update(upd(|u| {
+            u.provider = Some(Provider::Gemini);
+            u.api_key = Some("sk-persisted-0123456789".into());
+        }))
+        .unwrap();
         let again = SettingsStore::load(Some(path.clone()), None);
         assert!(again.public().api_key_set);
+        let cfg = again.for_request(None).unwrap();
+        assert_eq!(cfg.fast_model, "gemini-4-hydrogen");
+        assert_eq!(cfg.deep_model, cfg.fast_model);
+        assert_eq!(cfg.api_key.as_deref(), Some("sk-persisted-0123456789"));
+        assert!(!serde_json::to_string(&again.public()).unwrap().contains("persisted"));
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -261,6 +261,7 @@ export interface ProviderPreset {
   name: string
   base_url: string
   model: string
+  openrouter_model: string | null
 }
 
 export interface TeamModels {

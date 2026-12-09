@@ -222,6 +222,15 @@ pub async fn chat(
         let mut body = json!({"model": model, "messages": messages});
         match cfg.base_url.trim_end_matches('/') {
             "https://api.openai.com/v1" => body["max_completion_tokens"] = json!(max_tokens),
+            "https://generativelanguage.googleapis.com/v1beta/openai" if model == "gemini-4-hydrogen" => {
+                // The Gemini budget includes thinking as well as the requested text.
+                body["reasoning_effort"] = json!("low");
+                body["max_tokens"] = json!(max_tokens.max(1024));
+            }
+            "https://openrouter.ai/api/v1" if model == "google/gemini-4-hydrogen" => {
+                body["reasoning"] = json!({"effort":"low"});
+                body["max_tokens"] = json!(max_tokens.max(1024));
+            }
             _ => {
                 body["max_tokens"] = json!(max_tokens);
                 body["temperature"] = json!(0.2);
@@ -229,12 +238,6 @@ pub async fn chat(
         }
         if tier == ModelTier::Fast && cfg.base_url.trim_end_matches('/') == "https://api.deepseek.com" {
             body["thinking"] = json!({"type": "disabled"});
-        }
-        if model == "gemini-4-hydrogen" && cfg.base_url.trim_end_matches('/') == "https://generativelanguage.googleapis.com/v1beta/openai" {
-            body["reasoning_effort"] = json!("low");
-            // Hydrogen's token budget includes thinking as well as the requested text.
-            body["max_tokens"] = json!(max_tokens.max(1024));
-            body.as_object_mut().expect("chat body").remove("temperature");
         }
         if tier == ModelTier::Fast
             && model == "hy4-flash"

@@ -573,8 +573,8 @@ async fn get_settings(State(s): State<Shared>) -> Json<Settings> {
 
 /// Managers can read the shared model choices before unlocking the host's settings.
 async fn team_models(State(s): State<Shared>) -> Json<Value> {
-    let cfg = s.settings().ai_config();
-    let api_ready = cfg.engine != crate::settings::Engine::Off && cfg.api_key.is_some();
+    let cfg = s.settings().public();
+    let api_ready = cfg.engine != crate::settings::Engine::Off && cfg.api_key_set;
     let advice_ready = api_ready || cfg.engine == crate::settings::Engine::Codebuddy;
     Json(json!({
         "telegram_model": api_ready.then_some(cfg.fast_model),
@@ -1252,11 +1252,19 @@ mod tests {
             "POST",
             "/api/settings",
             Some(&boss),
-            Some(json!({})),
+            Some(json!({"provider":"gemini","api_key":"team-fixture-private-key"})),
             &[("x-admin-pin", "0000")],
         )
         .await;
         assert_eq!(st, StatusCode::OK);
+
+        let teammate = join_as(&app, "Maya", "manager").await;
+        let (st, summary, _) = call_as(&app, "GET", "/api/ai/team", Some(&teammate), None, &[]).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(
+            summary,
+            json!({"telegram_model":"gemini-4-hydrogen","recommendation_model":"gemini-4-hydrogen","editable":true})
+        );
 
         // a room without FLOWLINE_ADMIN_PIN: read-only
         let auth = crate::auth::Auth::new(Some("4821".into()), None);

@@ -83,7 +83,7 @@ export function PersonalAI({ presets }: { presets: ProviderPreset[] }) {
             <label>
               Base URL
               <input className="input mono" type="url" required disabled={busy} value={base} onChange={(e) => { setBase(e.target.value); setKey('') }} />
-              <span className="hint">Use the endpoint configured by your Flowline host.</span>
+              <span className="hint">Enter a supported provider’s base URL or the custom endpoint configured by your host.</span>
             </label>
           )}
           <label>
