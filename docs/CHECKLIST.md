@@ -127,13 +127,13 @@ Verified W0 myself: fmt + clippy clean, 117 tests pass, seeded eval identical to
 - [ ] W3 Team member's feedback reviewed (not received yet)
 - [ ] W3 Known gap: Simulate replay highlights the next checkout in order, not the one chosen
 - [ ] W3 Known gap: a copied built-in plan uses generic 20 s service times
-- [ ] W3 Known gap: test on a real iPad / touch (editor gestures, Safari)
+- [~] W3 Known gap: test on a real iPad / touch (editor gestures, Safari). Emulated touch verified 9 Dec at 1024x768 / 820x1180 / 768x1024 / 1366x1024 with touch events: all six pages fit with no scroll or overflow, 3D/Plan taps, graph collapse and editor load work. Real device + Safari still untested.
 - [x] W3 Solo (in-browser) engine rebuilt (`npm run build:engine`, `node scripts/wasm-check.mjs` passes)
 - [x] W3 End-to-end check of the joins between parts, on iPad size (Team flow, graph, Ask, Results checked at 1180x820)
 - [x] W3 Evaluation re-run; eval output byte-identical to the baseline; pitch deck uses the real table
 - [x] W3 Update `docs/challenge-coverage.md`, `AGENTS.md` commands, `docs/CODEBUDDY.md`
-- [x] W3 Republish tuandev.app/flowline (new CSS/JS/wasm + count-accuracy.json verified 200)
-- [ ] W3 Demo video (not recorded yet)
+- [x] W3 Republish tuandev.app/flowline (9 Dec: `index-D8weJ0YZ.js`, css, wasm, favicon all verified 200; 3D opt-in works on the public site)
+- [x] W3 Demo video rendered 9 Dec: `docs/flowline-why-video/renders/flowline-demo.mp4` (1920x1080, 87.2 s, H.264/AAC, 22 MB). HyperFrames `check` passes; frames at 6 s / 40 s / 82 s inspected. An earlier 83.6 s explainer (`docs/flowline-explainer-video/renders/flowline-explainer.mp4`) also exists.
 - [x] W3 Pitch deck (`docs/pitch-deck.html`, 11 slides, numbers from real runs)
 - [ ] W3 Update PR #2 (push commits, description) — needs your go-ahead
 - [ ] W3 Submit by Thu 10 Dec 12:00
@@ -144,3 +144,5 @@ Verified W0 myself: fmt + clippy clean, 117 tests pass, seeded eval identical to
 - Final checks: fmt + clippy clean, 159 tests pass, eval identical, web typecheck + build OK, wasm engine rebuilt, public site republished.
 - :8080 runs the new binary from `D:/flowline-w1-verify/release/cloud.exe`; `web/dist` is the published build.
 - Unticked items are honest gaps, not hidden work. See `docs/challenge-coverage.md` for the judge-facing version.
+- 9 Dec, local-first pass (no hackathon-repo GitHub changes): 3D floor fixed (`689d384`), public site republished, demo video rendered, emulated iPad/touch check done across six pages at four sizes.
+- The ~20 commits after `umobile/flowline-2` are still local only. PR #2 is already MERGED; the "update PR #2" line is stale — the real remaining GitHub step is a decision on how to land the local commits, deferred by the owner.
