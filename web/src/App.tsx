@@ -9,7 +9,8 @@ import { Sidebar } from './components/Sidebar'
 import { PresenceBar } from './components/Presence'
 import { Pill } from './components/Widgets'
 import { Evaluation } from './pages/Evaluation'
-import { Floor } from './pages/Floor'
+import { Team } from './pages/Team'
+import { TeamPhone } from './pages/TeamPhone'
 import { FloorEditor } from './pages/FloorEditor'
 import { FloorPlans } from './pages/FloorPlans'
 import { Now } from './pages/Now'
@@ -63,11 +64,11 @@ function Offline({ shown }: { shown: boolean }) {
   ) : null
 }
 
-/** Phone-first view for floor staff: just their tasks and a Leave link. */
+/** Phone-first view for the team: where I am, my tasks and a Leave link. */
 function StaffApp({ me, leave }: { me: Me; leave: () => void }) {
   const { frame, online } = useStream()
   useEffect(() => {
-    if (window.location.hash !== '#/floor') window.location.replace('#/floor')
+    if (window.location.hash !== '#/team') window.location.replace('#/team')
   }, [])
   return (
     <AppCtx.Provider value={{ frame, online, space: null }}>
@@ -83,7 +84,7 @@ function StaffApp({ me, leave }: { me: Me; leave: () => void }) {
         </header>
         <Offline shown={!online} />
         <main className="staff-main">
-          <Floor staff />
+          <TeamPhone />
         </main>
       </div>
     </AppCtx.Provider>
@@ -201,11 +202,11 @@ function ManagerApp({ me, leave }: { me: Me; leave: () => void }) {
   if (isSim) page = <Simulate />
   else if (route.startsWith('/floors/new') || route.startsWith('/floors/edit')) page = <FloorEditor key={route} />
   else if (route.startsWith('/floors')) page = <FloorPlans />
-  else if (route.startsWith('/floor')) page = <Floor />
+  else if (route.startsWith('/team') || route.startsWith('/floor')) page = <Team /> // '#/floor' is the old address of Team
   else if (route.startsWith('/evaluation')) page = <Evaluation />
   else if (route.startsWith('/settings')) page = <Settings />
 
-  const fit = isLive || isSim || route.startsWith('/floors')
+  const fit = isLive || isSim || route.startsWith('/floor') || route.startsWith('/team')
   return (
     <AppCtx.Provider value={{ frame, online, space }}>
       <div className="shell compact">

@@ -24,6 +24,24 @@ export interface FloorView {
   heat?: Frame['heat'] | null
   smooth?: boolean
   spillLabel?: boolean
+  /** Team members with a known spot (metres), drawn as lettered markers. */
+  team?: TeamMarker[]
+  /** Where open tasks want someone to go. */
+  pins?: TaskPin[]
+}
+export interface TeamMarker {
+  id: string
+  name: string
+  x: number
+  y: number
+  status: 'free' | 'on_task' | 'offline'
+}
+export interface TaskPin {
+  x: number
+  y: number
+  label?: string
+  /** sent: waiting for someone; accepted: someone is on it */
+  state: 'sent' | 'accepted' | 'on_way'
 }
 
 export type DotColors = Record<DotKind, string>
@@ -302,6 +320,30 @@ export function FloorPlan({ space, view, className }: { space: Space; view: Floo
           )
         })}
       </g>
+
+      {/* task pins and team markers (W1 team) */}
+      {(view.pins ?? []).map((p, i) => (
+        <g key={`pin${i}`} transform={`translate(${p.x} ${p.y})`}>
+          <circle r={0.95} fill={C.link} fillOpacity={0.18} stroke={C.link} strokeWidth={0.07} strokeDasharray={p.state === 'sent' ? '0.2 0.15' : undefined} />
+          <circle r={0.28} fill={C.link} />
+          {p.label && (
+            <text y={-1.15} textAnchor="middle" fontFamily="Inter, sans-serif" fontSize={0.42} fontWeight={600} fill={C.ink} {...halo}>
+              {p.state === 'sent' ? `${p.label} · waiting` : `${p.label} · on it`}
+            </text>
+          )}
+        </g>
+      ))}
+      {(view.team ?? []).map((t) => {
+        const col = t.status === 'free' ? C.green : t.status === 'on_task' ? C.link : C.sub
+        return (
+          <g key={`tm${t.id}`} transform={`translate(${t.x} ${t.y})`} opacity={t.status === 'offline' ? 0.55 : 1}>
+            <circle r={0.62} fill={C.bg} stroke={col} strokeWidth={0.13} strokeDasharray={t.status === 'offline' ? '0.2 0.15' : undefined} />
+            <text y={0.2} textAnchor="middle" fontFamily="Inter, sans-serif" fontSize={0.55} fontWeight={700} fill={C.ink}>
+              {t.name.trim().charAt(0).toUpperCase()}
+            </text>
+          </g>
+        )
+      })}
 
       {/* labels, one each */}
       {layout.areas.map((a) => (

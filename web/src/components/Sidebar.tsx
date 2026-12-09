@@ -6,7 +6,7 @@ const PAGES: { path: string; label: string; icon: IconName; soloOk: boolean; mat
   { path: '/', label: 'Live', icon: 'pulse', soloOk: true, match: (r) => r === '/' || r === '/live' },
   { path: '/simulate', label: 'Simulate', icon: 'play', soloOk: true, match: (r) => r.startsWith('/simulate') || r.startsWith('/plan') || r.startsWith('/compare') },
   { path: '/floors', label: 'Floor plans', icon: 'columns', soloOk: true, match: (r) => r.startsWith('/floors') },
-  { path: '/floor', label: 'Floor team', icon: 'users', soloOk: true, match: (r) => r.startsWith('/floor') && !r.startsWith('/floors') },
+  { path: '/team', label: 'Team', icon: 'users', soloOk: true, match: (r) => r.startsWith('/team') || (r.startsWith('/floor') && !r.startsWith('/floors')) },
   { path: '/evaluation', label: 'Results', icon: 'bars', soloOk: false, match: (r) => r.startsWith('/evaluation') },
   { path: '/settings', label: 'Settings', icon: 'sun', soloOk: false, match: (r) => r.startsWith('/settings') },
 ]

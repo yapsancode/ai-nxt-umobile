@@ -58,7 +58,7 @@ export function Devices({ devices }: { devices: Device[] }) {
   )
 }
 
-function QR({ text }: { text: string }) {
+export function QR({ text }: { text: string }) {
   const svg = useMemo(() => {
     const q = qrcode(0, 'M')
     q.addData(text)
@@ -86,8 +86,8 @@ export function Invite({ room }: { room: string }) {
         Invite
       </button>
       {open && (
-        <div className="demo-pop pop-narrow invite" role="dialog" aria-label="Invite floor staff">
-          <div className="lab-title">Invite floor staff</div>
+        <div className="demo-pop pop-narrow invite" role="dialog" aria-label="Invite the team">
+          <div className="lab-title">Invite the team</div>
           <QR text={link} />
           <div className="muted small">Scan to join, or open the link and enter the code.</div>
           <div className="room-digits mono" aria-label={`Room code ${room.split('').join(' ')}`}>

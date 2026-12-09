@@ -38,7 +38,7 @@ export function Join({ onJoined, notice }: { onJoined: (me: Me) => void; notice?
           /* ignore */
         }
         // staff always land on the phone task view; a ?room= link is no longer needed
-        window.history.replaceState(null, '', window.location.pathname + (role === 'staff' ? '#/floor' : '#/'))
+        window.history.replaceState(null, '', window.location.pathname + (role === 'staff' ? '#/team' : '#/'))
         onJoined(me)
       })
       .catch((e: unknown) => {

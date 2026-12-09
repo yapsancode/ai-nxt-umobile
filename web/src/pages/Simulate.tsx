@@ -7,6 +7,7 @@ import { planErrorText } from '../components/Owner'
 import { SimGraphStage } from '../components/SimGraphStage'
 import { AskBox } from '../components/AskBox'
 import { ASK_EVENT, takeAskLoad, type AskLoad } from '../components/askInputs'
+import { SendTo, type Assignee } from '../components/team/SendTo'
 import { markersFromEdits } from '../components/chart/markers'
 import {
   NO_EDITS,
@@ -56,6 +57,7 @@ export function Simulate() {
   const [sent, setSent] = useState(false)
   const [sending, setSending] = useState(false)
   const [sendErr, setSendErr] = useState<string | null>(null)
+  const [assignee, setAssignee] = useState<Assignee>(null)
 
   // "Open in Simulate" from the Ask box: use the inputs the answer was based on
   const [askLoad, setAskLoad] = useState<AskLoad | null>(null)
@@ -194,7 +196,7 @@ export function Simulate() {
     setSending(true)
     setSendErr(null)
     try {
-      for (const a of sendPlan.actions) await api.dispatch(a)
+      for (const a of sendPlan.actions) await api.dispatch(a, assignee)
       setSent(true)
     } catch (e) {
       setSendErr(e instanceof Error ? e.message : String(e))
@@ -358,15 +360,16 @@ export function Simulate() {
           <footer className="simfoot">
             {canSend ? (
               <>
+                <SendTo value={assignee} onChange={setAssignee} />
                 <button type="button" className="btn primary" disabled={sending || sent} onClick={send}>
                   <Icon name={sent ? 'check' : 'send'} size={14} />
-                  {sent ? 'Sent to floor team' : sending ? 'Sending…' : sendPlan.actions.length > 1 ? `Send ${sendPlan.actions.length} tasks to floor team` : 'Send to floor team'}
+                  {sent ? 'Sent to the team' : sending ? 'Sending…' : sendPlan.actions.length > 1 ? `Send ${sendPlan.actions.length} tasks to the team` : 'Send to the team'}
                 </button>
                 {sendErr && <span className="err-s">{sendErr}</span>}
               </>
             ) : (
               <span className="muted small">
-                {sendPlan.later ? 'Choose "now" for each change to send it to the floor team.' : 'Closing a checkout or changing speed is not a task for the floor team.'}
+                {sendPlan.later ? 'Choose "now" for each change to send it to the team.' : 'Closing a checkout or changing speed is not a task for the team.'}
               </span>
             )}
           </footer>

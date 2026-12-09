@@ -1,1 +1,52 @@
 /* Team */
+.teampage { display: grid; grid-template-columns: minmax(340px, 400px) minmax(0, 1fr); gap: 8px; height: 100%; min-height: 0; }
+.team-left, .team-right { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.team-left > .card { flex: 1 1 0; min-height: 0; overflow-y: auto; }
+.roster { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
+.roster h2, .teammap h2, .teamtasks h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.roster-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.mems { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.mem { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.mem:first-child { border-top: 0; }
+.mem-av { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--raised); border: 1px solid var(--line); font: 600 12px var(--sans); color: var(--text); }
+.mem.st-offline .mem-av, .mem.st-offline .mem-name b { opacity: 0.55; }
+.mem-name { display: flex; align-items: baseline; gap: 6px; }
+.mem-sub { line-height: 1.35; }
+.shift { display: flex; flex-direction: column; gap: 4px; }
+.shift-row { display: flex; gap: 8px; align-items: flex-start; }
+.shift-row textarea { flex: 1; min-width: 0; resize: none; font: 400 13px var(--sans); padding: 6px 8px; }
+.joinqr { display: flex; gap: 12px; align-items: center; padding-top: 10px; border-top: 1px solid var(--line); }
+.joinqr .qr { width: 132px; height: 132px; flex: none; }
+.joinqr-side { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; min-width: 0; }
+.joinqr .room-digits { font-size: 24px; }
+.teammap { flex: 0 0 auto; padding: 10px 12px; }
+.teammap-view { height: 250px; margin-top: 6px; border-radius: 6px; overflow: hidden; background: var(--plan-bg); }
+.teammap-view .plan { width: 100%; height: 100%; max-height: none; aspect-ratio: auto; }
+.teamtasks { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; padding: 10px 12px; }
+.teamtasks-list { flex: 1; min-height: 0; overflow-y: auto; margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.teamtasks-list .task { padding: 10px 12px; }
+.teamtasks-list .task h2 { font-size: 15px; margin: 4px 0 6px; }
+.teamtasks-list .steps { margin-bottom: 8px; }
+
+/* phone task card */
+.minimap { width: 100%; height: 180px; display: block; border-radius: 6px; background: var(--plan-bg); border: 1px solid var(--line); margin-bottom: 8px; }
+.goto { font-size: 14px; margin-bottom: 8px; }
+.task-actions .btn { flex: 1; }
+.cant { display: flex; flex-direction: column; gap: 8px; }
+.cant-reasons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cant-reasons .btn { min-height: 44px; font-size: 13px; }
+.where { position: relative; }
+.where-btn { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--card); cursor: pointer; font-size: 14px; }
+.where-btn b { flex: 1; font-weight: 600; }
+.where-btn:focus-visible { outline: 2px solid var(--link); }
+.where-list { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; padding: 8px; border: 1px solid var(--line-blue); border-radius: var(--r); background: var(--card); }
+.where-list button { min-height: 44px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); color: var(--text); font: 500 14px var(--sans); cursor: pointer; }
+.where-list button.on { border-color: var(--link); background: var(--blue-tint); }
+.phone-state { display: inline-flex; align-items: center; gap: 8px; }
+.teamphone { gap: 10px; }
+
+/* send to a person */
+.sendto { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 8px; }
+.sendto select { flex: 1; min-width: 0; height: 32px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunk); color: var(--text); font: 400 12.5px var(--sans); padding: 0 6px; }
+.simfoot { flex-wrap: wrap; }
+.simfoot .sendto { width: 100%; margin: 0; }

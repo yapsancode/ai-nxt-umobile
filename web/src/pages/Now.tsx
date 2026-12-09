@@ -9,6 +9,9 @@ import { standingInWalkway } from '../components/Owner'
 import { AlertCard, DataKept, ForecastLine, Measures, RecordsTable } from '../components/Widgets'
 import { hasBarriers, moveLabel, moveShort } from '../barriers'
 import { AskBox } from '../components/AskBox'
+import { SendTo, type Assignee } from '../components/team/SendTo'
+import { teamView } from '../components/team/teamView'
+import { useTeam } from '../components/team/useTeam'
 import { LiveTrend } from '../components/chart/LiveTrend'
 import { useTheme } from '../theme'
 import { ACTION_LABEL, LEVEL_TONE, LEVEL_WORD, clockSecs, levelOf, minutes, mmss, owner, taskLine, useApp } from '../util'
@@ -155,6 +158,8 @@ export function Now() {
   const [details, setDetails] = useState(false)
   const [heat, setHeat] = useState(false)
   const today = useToday(online, frame)
+  const [assignee, setAssignee] = useState<Assignee>(null)
+  const { members } = useTeam()
 
   useEffect(() => {
     if (!needsAction || !online) return
@@ -189,11 +194,11 @@ export function Now() {
   const dispatch = useCallback((id: Parameters<typeof api.dispatch>[0]) => {
     setBusy(id)
     api
-      .dispatch(id)
+      .dispatch(id, assignee)
       .then(() => setWErr(null))
       .catch((e: Error) => setWErr(e.message))
       .finally(() => setBusy(null))
-  }, [])
+  }, [assignee])
 
   const askHy4 = () => {
     setPop(true)
@@ -245,7 +250,7 @@ export function Now() {
       <AskBox />
       <section className="stage">
         <div className="stage-view">
-          {space ? <Floor3D space={space} view={viewFromFrame(frame)} density={frame.passage.density} /> : <div className="empty">Loading floor plan</div>}
+          {space ? <Floor3D space={space} view={{ ...viewFromFrame(frame), ...teamView(members, frame.tasks) }} density={frame.passage.density} /> : <div className="empty">Loading floor plan</div>}
           <span className="feedlabel mono">Simulated camera feed</span>
           {space?.assumed_dimensions && <span className="assumed mono">Floor size assumed · {space.width_m} × {space.depth_m} m</span>}
         </div>
@@ -310,6 +315,7 @@ export function Now() {
                   <Icon name="spark" size={16} />
                 </button>
               </div>
+              <SendTo value={assignee} onChange={setAssignee} />
               {others.filter((o) => o.id !== 'single_line' || hasBarriers(space)).length > 0 && (
                 <div className="others-row">
                   <span className="mono olbl">Other options</span>
@@ -366,8 +372,8 @@ export function Now() {
         <section className="sec team">
           <h4>Team</h4>
           <div className="muted small devices">
-            Field devices: Floor team view{' '}
-            <a href="#/floor" target="_blank" rel="noreferrer">
+            Phones: Team page{' '}
+            <a href="#/team" target="_blank" rel="noreferrer">
               Open <Icon name="external" size={12} />
             </a>
           </div>

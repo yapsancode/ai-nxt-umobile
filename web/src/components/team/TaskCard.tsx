@@ -1,0 +1,109 @@
+import { useState } from 'react'
+import type { Frame, Place, Space, Task } from '../../api/types'
+import { LevelChip } from '../Owner'
+import { levelOf, owner, taskLine } from '../../util'
+import { MiniMap } from './MiniMap'
+import { cardState, taskPin } from './places'
+
+const STEPS: { key: 'sent' | 'accepted' | 'done'; t: string }[] = [
+  { key: 'sent', t: 'Sent' },
+  { key: 'accepted', t: 'Accepted' },
+  { key: 'done', t: 'Done' },
+]
+
+const CANT_REASONS = ['Too far away', 'Busy with a customer', 'Nobody to cover my spot', 'Something else']
+
+export type TaskAct = (id: number, act: 'ack' | 'done' | 'decline', reason?: string) => void
+
+function Steps({ state }: { state: ReturnType<typeof cardState> }) {
+  const idx = state === 'cant' ? 0 : state === 'sent' ? 0 : state === 'done' ? 2 : 1
+  return (
+    <ol className="steps">
+      {STEPS.map((s, i) => (
+        <li key={s.key} className={i <= idx && state !== 'cant' ? 'on' : ''}>
+          <span />
+          {s.key === 'accepted' && state === 'on_way' ? 'On the way' : s.t}
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+/** One task as the person sees it: what to do, a small map with a pin, and Accept → Done / Can't (with a reason). */
+export function TaskCard({ t, space, me, frame, busy, onAct }: { t: Task; space: Space | null; me?: Place | null; frame: Frame | null; busy: boolean; onAct: TaskAct }) {
+  const [cant, setCant] = useState(false)
+  const st = cardState(t)
+  const pin = taskPin(t)
+  const open = st === 'sent' || st === 'accepted' || st === 'on_way'
+  const forWho = t.assignee_name ? `For ${t.assignee_name}` : t.assignee !== undefined && t.assignee !== null ? 'For you' : 'For everyone · the first to accept takes it'
+
+  return (
+    <div className={`card task ${t.status} st-${st}`}>
+      <div className="task-top">
+        <span className="muted">Task {t.id}</span>
+        <span className="muted small">{forWho}</span>
+      </div>
+      <h2>{owner(t.title)}</h2>
+      {pin?.label && <div className="goto">Go to: <b>{pin.label}</b></div>}
+      {space && pin && open && <MiniMap space={space} pin={pin} me={me} />}
+      <div className="mono muted small who">{taskLine(t)}</div>
+      <Steps state={st} />
+
+      {!cant && st === 'sent' && (
+        <div className="task-actions">
+          <button type="button" className="btn primary big" disabled={busy} onClick={() => onAct(t.id, 'ack')}>
+            Accept
+          </button>
+          <button type="button" className="btn big" disabled={busy} onClick={() => setCant(true)}>
+            Can't
+          </button>
+        </div>
+      )}
+      {!cant && (st === 'accepted' || st === 'on_way') && (
+        <div className="task-actions">
+          <button type="button" className="btn primary big" disabled={busy} onClick={() => onAct(t.id, 'done')}>
+            Done
+          </button>
+          <button type="button" className="btn big" disabled={busy} onClick={() => setCant(true)}>
+            Can't
+          </button>
+        </div>
+      )}
+      {cant && open && (
+        <div className="cant" role="group" aria-label="Why can't you?">
+          <div className="muted small">Can't, because…</div>
+          <div className="cant-reasons">
+            {CANT_REASONS.map((r) => (
+              <button
+                key={r}
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={() => {
+                  onAct(t.id, 'decline', r)
+                  setCant(false)
+                }}
+              >
+                {r}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="linkbtn small" onClick={() => setCant(false)}>
+            Back
+          </button>
+        </div>
+      )}
+      {st === 'done' && (
+        <div className="check ok">
+          Checked at {(t.done ?? '–').slice(0, 5)}:
+          {frame && (
+            <span className="check-levels">
+              walkway <LevelChip level={levelOf(frame.passage.los)} /> entrance <LevelChip level={levelOf(frame.entrance.los)} />
+            </span>
+          )}
+        </div>
+      )}
+      {st === 'cant' && <div className="check amber">Can't{t.cant_reason ? `: ${t.cant_reason}` : ''}. The supervisor has been told.</div>}
+    </div>
+  )
+}
