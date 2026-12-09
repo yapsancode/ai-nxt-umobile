@@ -4,6 +4,9 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { ApiError, api } from '../api/client'
 import type { SiteInfo, Space } from '../api/types'
+import type { VideoDraft } from '../api/types/video'
+import { VIDEO_STASH } from '../components/VideoUpload'
+import { VideoDraftCard } from '../components/editor/VideoDraftCard'
 import '../components/editor/editor.css'
 import { Canvas } from '../components/editor/Canvas'
 import { type Precheck, precheck } from '../components/editor/check'
@@ -24,6 +27,11 @@ import {
 
 const editParam = (): string | null => {
   const m = /[?&](?:id|edit)=([^&]+)/.exec(window.location.hash)
+  return m ? decodeURIComponent(m[1]) : null
+}
+
+const videoParam = (): string | null => {
+  const m = /[?&]video=([^&]+)/.exec(window.location.hash)
   return m ? decodeURIComponent(m[1]) : null
 }
 
@@ -48,6 +56,9 @@ export function FloorEditor() {
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [saved, setSaved] = useState<SiteInfo | null>(null)
+  const [videoDraft, setVideoDraft] = useState<VideoDraft | null>(null)
+  const videoJob = useRef<string | null>(null) // job last opened
+  const attachJob = useRef<string | null>(null) // job still to attach to its saved plan
   const savedSnap = useRef<{ space: Space; name: string } | null>(null)
   const importRef = useRef<HTMLInputElement>(null)
 
@@ -100,7 +111,27 @@ export function FloorEditor() {
     [begin],
   )
 
+  // #/floors/edit?video=<job>: open the draft the upload stashed, as a new unsaved plan
+  const openVideo = useCallback(() => {
+    const job = videoParam()
+    if (!job || videoJob.current === job) return
+    try {
+      const st = JSON.parse(sessionStorage.getItem(VIDEO_STASH) ?? 'null') as { job: string; draft: VideoDraft } | null
+      if (!st || st.job !== job || !st.draft) throw new Error('missing')
+      const n = normaliseSpace(st.draft.space)
+      if ('error' in n) throw new Error(n.error)
+      videoJob.current = job
+      attachJob.current = job
+      begin({ ...n.space, id: '' }, st.draft.space.name || n.space.name, '')
+      setVideoDraft(st.draft)
+      setNotice('')
+    } catch {
+      setNotice('That video draft is no longer here; upload the clip again.')
+    }
+  }, [begin])
+
   useEffect(() => {
+    if (videoParam()) openVideo()
     let dead = false
     void api
       .sites()
@@ -122,6 +153,10 @@ export function FloorEditor() {
   // opening another plan through the address bar while the editor is open
   useEffect(() => {
     const f = () => {
+      if (videoParam()) {
+        if (!started || videoJob.current !== videoParam()) openVideo()
+        return
+      }
       const id = editParam()
       const info = id ? sites?.find((x) => x.id === id) : undefined
       if (info && sites && (!started || savedId !== info.id)) {
@@ -231,6 +266,12 @@ export function FloorEditor() {
       setSaved(info)
       savedSnap.current = { space, name }
       setSites((cur) => (cur ? [...cur.filter((x) => x.id !== info.id), info] : cur))
+      if (attachJob.current) {
+        const job = attachJob.current
+        attachJob.current = null
+        sessionStorage.removeItem(VIDEO_STASH)
+        api.videoAttach(job, info.id).catch((e: unknown) => console.warn('video attach failed', e))
+      }
     } catch (e) {
       setSaveError(
         e instanceof ApiError && (e.status === 404 || e.status === 405)
@@ -400,6 +441,7 @@ export function FloorEditor() {
           <div className="fe-panel fe-panel-props">
             <Properties space={space} sel={sel} onChange={commit} onDelete={del} onDuplicate={dup} />
           </div>
+          {videoDraft && <VideoDraftCard draft={videoDraft} onDismiss={() => setVideoDraft(null)} />}
           <div className="fe-panel fe-panel-check">
             <Checklist
               space={space}

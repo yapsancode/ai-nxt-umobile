@@ -138,3 +138,21 @@
 .fe-tpl-row span { font-size: 11px; color: var(--sub); }
 .fe-tpl-act { display: flex; gap: 6px; flex: none; }
 @media (max-width: 860px) { .fe-start { grid-template-columns: 1fr; } .fe-body { grid-template-columns: 56px minmax(0, 1fr) 240px; } .fe-tool span { display: none; } .fe-tool { justify-content: center; } }
+
+/* Drafted from video card */
+.vd-card { flex: none; max-height: 40%; overflow-y: auto; }
+.vd-head { display: flex; align-items: center; gap: 8px; }
+.vd-warn { margin: 4px 0; font-size: 12px; font-weight: 600; }
+.vd-body h5 { margin: 8px 0 4px; font: 10px var(--mono); text-transform: uppercase; letter-spacing: .04em; color: var(--dim); }
+.vd-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; font-size: 12px; }
+.vd-list.bad { color: #FF6B5E; }
+.vd-tag { font: 10px var(--mono); text-transform: uppercase; letter-spacing: .04em; margin-right: 4px; }
+.vd-tag.vd-seen { color: #7ED79B; }
+.vd-tag.vd-assumed { color: var(--amber); }
+.vd-tag.vd-hy4 { color: #7FA2FF; }
+.vd-detail { display: block; color: var(--sub); font-size: 11px; margin-bottom: 2px; }
+.vd-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+.vd-tbl td { padding: 2px 4px; }
+.vd-tbl .num { text-align: right; font-variant-numeric: tabular-nums; }
+.vd-m { font: 10px var(--mono); text-transform: uppercase; color: var(--dim); white-space: nowrap; }
+.vd-m.ok { color: #7ED79B; }

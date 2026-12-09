@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import clip from '../clips/clip-auckland.json'
+import { api } from '../api/client'
+import type { VideoSite } from '../api/types/video'
 
 /** What scripts/vision/clip_to_sim.py measured from a checkout clip (box coordinates only). */
 export interface ClipMeasured {
@@ -80,12 +82,92 @@ export function ClipReplay({ m }: { m: ClipMeasured }) {
   )
 }
 
-/** "Measured from video" card in Simulate's starting point. */
-export function VideoStart({ serviceS, onUse }: { serviceS: number; onUse: (customers: number | null) => void }) {
+/** Rows of measured numbers (shared by the sample clip and a floor's own video). */
+function MeasuredRows({ m, serviceS, customers }: { m: Pick<ClipMeasured, 'observed' | 'service_time' | 'arrivals'>; serviceS: number; customers: { n: number; how: string } | null }) {
+  const svc = m.service_time.value_s
+  return (
+    <table className="tbl compact">
+      <tbody>
+        <tr>
+          <td>Cashiers on duty</td>
+          <td className="num">{m.observed.cashiers_on_duty}</td>
+          <td className="tag ok">measured</td>
+        </tr>
+        <tr>
+          <td>People waiting</td>
+          <td className="num">
+            {m.observed.people_waiting_mean} avg · {m.observed.people_waiting_max} max
+          </td>
+          <td className="tag ok">measured</td>
+        </tr>
+        <tr>
+          <td>Checkout busy</td>
+          <td className="num">{m.observed.checkout_busy_pct}%</td>
+          <td className="tag ok">measured</td>
+        </tr>
+        <tr title={m.service_time.why}>
+          <td>Time per customer</td>
+          <td className="num">{svc !== null ? `${svc} s` : `${serviceS} s`}</td>
+          <td className={`tag ${svc !== null ? 'ok' : 'no'}`}>{svc !== null ? 'measured' : 'not in clip, kept'}</td>
+        </tr>
+        <tr title={m.arrivals.why}>
+          <td>Customers a minute</td>
+          <td className="num">{customers ? customers.n : '–'}</td>
+          <td className={`tag ${customers?.how === 'measured' ? 'ok' : 'no'}`}>{customers ? (customers.how === 'measured' ? 'measured' : 'estimated') : 'not in clip'}</td>
+        </tr>
+      </tbody>
+    </table>
+  )
+}
+
+/** "Measured from video" card in Simulate's starting point: this floor's own video if it has one, else the bundled sample. */
+export function VideoStart({ siteId, serviceS, onUse }: { siteId: string; serviceS: number; onUse: (customers: number | null, serviceS: number | null) => void }) {
   const [open, setOpen] = useState(false)
+  const [own, setOwn] = useState<VideoSite | null>(null)
+  useEffect(() => {
+    let dead = false
+    setOwn(null)
+    if (siteId) {
+      api
+        .videoForSite(siteId)
+        .then((v) => !dead && setOwn(v ?? null))
+        .catch(() => undefined)
+    }
+    return () => {
+      dead = true
+    }
+  }, [siteId])
+
+  if (own) {
+    const m = own.measured
+    const c = m.arrivals.value_per_min !== null ? { n: Math.round(m.arrivals.value_per_min), how: 'measured' } : null
+    return (
+      <div className="video-start">
+        <div className="fr tight">
+          <span className="small">
+            <b>From this floor's video:</b> {own.clip}
+          </span>
+          <button type="button" className="linkbtn small" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+            {open ? 'Hide' : 'Show'}
+          </button>
+        </div>
+        {open && (
+          <>
+            <MeasuredRows m={m} serviceS={serviceS} customers={c} />
+            <p className="footer-note">
+              {m.duration_s.toFixed(0)} s clip · {m.people_tracked} tracks · positions only, no picture kept
+            </p>
+          </>
+        )}
+        <button type="button" className="btn small" onClick={() => onUse(c ? c.n : null, m.service_time.value_s)}>
+          Use the video's numbers
+        </button>
+      </div>
+    )
+  }
+
   const m = CLIP
   const c = clipCustomers(m, serviceS)
-  const svc = m.service_time.value_s
   return (
     <div className="video-start">
       <div className="fr tight">
@@ -96,39 +178,10 @@ export function VideoStart({ serviceS, onUse }: { serviceS: number; onUse: (cust
           {open ? 'Hide' : 'Show'}
         </button>
       </div>
+      <p className="muted footer-note">Sample clip: its numbers, run on this floor plan.</p>
       {open && (
         <>
-          <table className="tbl compact">
-            <tbody>
-              <tr>
-                <td>Cashiers on duty</td>
-                <td className="num">{m.observed.cashiers_on_duty}</td>
-                <td className="tag ok">measured</td>
-              </tr>
-              <tr>
-                <td>People waiting</td>
-                <td className="num">
-                  {m.observed.people_waiting_mean} avg · {m.observed.people_waiting_max} max
-                </td>
-                <td className="tag ok">measured</td>
-              </tr>
-              <tr>
-                <td>Checkout busy</td>
-                <td className="num">{m.observed.checkout_busy_pct}%</td>
-                <td className="tag ok">measured</td>
-              </tr>
-              <tr title={m.service_time.why}>
-                <td>Time per customer</td>
-                <td className="num">{svc !== null ? `${svc} s` : `${serviceS} s`}</td>
-                <td className={`tag ${svc !== null ? 'ok' : 'no'}`}>{svc !== null ? 'measured' : 'not in clip, kept'}</td>
-              </tr>
-              <tr title={m.arrivals.why}>
-                <td>Customers a minute</td>
-                <td className="num">{c ? c.n : '–'}</td>
-                <td className={`tag ${c?.how === 'measured' ? 'ok' : 'no'}`}>{c ? (c.how === 'measured' ? 'measured' : 'estimated') : 'not in clip'}</td>
-              </tr>
-            </tbody>
-          </table>
+          <MeasuredRows m={m} serviceS={serviceS} customers={c} />
           <ClipReplay m={m} />
           <p className="footer-note" title={m.sim_start.notes.join(' ')}>
             {m.sim_start.steady_line ? 'Line held steady with the counter busy, so customers a minute ≈ what one checkout serves. ' : ''}
@@ -136,8 +189,8 @@ export function VideoStart({ serviceS, onUse }: { serviceS: number; onUse: (cust
           </p>
         </>
       )}
-      <button type="button" className="btn small" onClick={() => onUse(c ? c.n : null)}>
-        Simulate from this clip
+      <button type="button" className="btn small" onClick={() => onUse(c ? c.n : null, null)}>
+        Use these numbers
       </button>
     </div>
   )

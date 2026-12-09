@@ -1,10 +1,11 @@
 // Floor plans page (#/floors): every plan as a card with a small drawing; use one on the live floor,
 // edit it (built-in plans open as a copy), delete custom ones, or start a new one in the editor.
 import { useCallback, useEffect, useState } from 'react'
-import { api } from '../api/client'
+import { api, isSolo } from '../api/client'
 import type { SiteInfo, Space } from '../api/types'
 import { FloorPlan, type FloorView } from '../components/FloorPlan'
 import { Icon } from '../components/Icon'
+import { VideoUpload } from '../components/VideoUpload'
 import { useApp } from '../util'
 
 const EMPTY: FloorView = { dots: [], lanesOpen: 1, walkway: 'clear', entrance: 'clear' }
@@ -36,6 +37,7 @@ export function FloorPlans() {
   const [sites, setSites] = useState<SiteInfo[] | null>(null)
   const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
+  const [uploading, setUploading] = useState(false)
   const activeId = frame?.site_id ?? space?.id
 
   const load = useCallback(() => {
@@ -123,10 +125,20 @@ export function FloorPlans() {
           <p className="muted small">The spaces Flowline can watch and simulate. Draw your own shop, hall or event space, or start from a template.</p>
         </div>
         <span className="spacer" />
+        <button
+          type="button"
+          className="btn"
+          disabled={isSolo()}
+          title={isSolo() ? 'Needs the Flowline server (runs on your laptop)' : 'Draft a floor plan from a short video of the space'}
+          onClick={() => setUploading(true)}
+        >
+          New from video
+        </button>
         <a className="btn primary" href="#/floors/new">
           <Icon name="plus" size={14} /> New floor plan
         </a>
       </header>
+      {uploading && <VideoUpload onClose={() => setUploading(false)} />}
       {err && <div className="err">{err}</div>}
       {!sites && !err && <div className="muted">Loading floor plans…</div>}
       {sites && (

@@ -151,3 +151,12 @@
 
 .pb-top .spacer { display: none; }
 .pb-legend { justify-content: flex-end; }
+
+/* New from video (VideoUpload) */
+.vu-card { border: 1px solid var(--line); border-radius: 8px; background: var(--card); padding: 12px 16px; margin-bottom: 8px; display: grid; gap: 8px; }
+.vu-head { display: flex; align-items: center; justify-content: space-between; }
+.vu-priv { margin: 0; }
+.vu-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.vu-prog { display: grid; gap: 4px; justify-items: start; }
+.vu-bar { width: 100%; max-width: 420px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.vu-bar i { display: block; height: 100%; background: #7FA2FF; transition: width .4s; }

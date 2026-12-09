@@ -323,11 +323,14 @@ export function Simulate() {
                     </button>
                   </div>
                   <VideoStart
+                    siteId={frame?.site_id ?? space?.id ?? ''}
                     serviceS={start.checkouts.find((c) => c.kind === 'staffed')?.service_s ?? 10}
-                    onUse={(n) => {
-                      // one checkout open, as in the clip; customers from the clip (measured or estimated)
+                    onUse={(n, svc) => {
+                      // one checkout open, as in the clip; customers and time per customer from the clip when measured
                       restart('fresh')
-                      setEdits({ ...NO_EDITS, customers: n })
+                      let next: PanelEdits = { ...NO_EDITS, customers: n }
+                      if (svc !== null) for (const c of start.checkouts) if (c.kind === 'staffed') next = editCheckout(next, start, c.id, { service_s: svc })
+                      setEdits(next)
                       setViaVideo(true)
                     }}
                   />
