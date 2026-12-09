@@ -56,8 +56,16 @@ impl DispatchNotice {
     /// Best-effort: the HY4 wording is an add-on, the built-in text always works.
     pub async fn deliver(self, state: Shared) {
         let Some(bot) = state.telegram() else { return };
+        // Never held up by the model: 4 s at most on any engine, and none on the slow CLI.
         let draft = match &self.fresh {
-            Some(facts) => facts.draft(&state.http, &self.config).await,
+            Some(facts) => {
+                super::bounded_wording(
+                    &self.config,
+                    super::WORDING_DEADLINE,
+                    facts.draft(&state.http, &self.config),
+                )
+                .await
+            }
             None => None,
         };
         // The team can close the task, or the supervisor reset the floor, while HY4 drafts.
@@ -71,10 +79,8 @@ impl DispatchNotice {
                 return;
             }
         }
-        let (evidence, source) = match &draft {
-            Some(text) => (text.as_str(), self.config.fast_model.as_str()),
-            None => (self.fallback.as_str(), "built-in"),
-        };
+        let source = super::wording_source(&self.config, draft.is_some());
+        let evidence = draft.as_deref().unwrap_or(&self.fallback);
         let text = format!(
             "{}\n{evidence}\nTap Got it in Flowline\u{2019}s floor team view, then Done when finished.\nQueue brief · {source}",
             self.header

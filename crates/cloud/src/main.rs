@@ -100,6 +100,7 @@ async fn main() {
     state.set_spaces_dir(spaces_dir);
     state.set_history_dir(history_dir(&root));
     tokio::spawn(state::run_sim_loop(state.clone()));
+    routes::start_warmup(&state);
     // uploaded clips -> draft floor plans: jobs under data/video-jobs, analysis in scripts/vision
     video::init(root.join("data"), root.join("scripts").join("vision"));
 

@@ -100,9 +100,9 @@ impl StaffForecast {
             "{PROMPT}\nAllowed words for either clause: {QUEUE_WORDS}. Additional current words: {CURRENT_WORDS}. Additional outlook words: {OUTLOOK_WORDS} {}.",
             self.trend_words()
         );
-        // Bound the entire draft, including the client's JSON-compatibility retry. The CLI is
-        // slower to start, so it gets its own, longer limit.
-        let deadline = ai::short_deadline(cfg, Duration::from_secs(4));
+        // Bound the entire draft, including the client's JSON-compatibility retry. The caller
+        // (telegram) also caps it and skips the slow CLI engine.
+        let deadline = Duration::from_secs(4);
         let reply = ai::complete(
             client,
             cfg,
@@ -149,6 +149,62 @@ impl StaffForecast {
     }
 }
 
+/// Number words a model could use to slip a figure past a digit check.
+const NUMBER_WORDS: &[&str] = &[
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+    "twenty",
+    "thirty",
+    "forty",
+    "fifty",
+    "sixty",
+    "seventy",
+    "eighty",
+    "ninety",
+    "hundred",
+    "thousand",
+    "half",
+    "double",
+    "twice",
+    "dozen",
+    "couple",
+];
+
+/// Does a model-written sentence carry a quantity? Any numeric character in any script (full-width
+/// digits, Arabic-Indic digits, roman numeral and fraction signs...) or a spelled-out number.
+/// Every number in a notice comes from the server's `details`, never from the model.
+fn has_number(sentence: &str) -> bool {
+    sentence.chars().any(char::is_numeric)
+        || sentence
+            .split(|c: char| !c.is_alphabetic())
+            .map(str::to_lowercase)
+            .any(|w| {
+                NUMBER_WORDS.contains(&w.as_str())
+                    || w.strip_suffix('s').is_some_and(|plural| NUMBER_WORDS.contains(&plural))
+                    || w.strip_suffix("th").is_some_and(|stem| {
+                        matches!(stem, "four" | "fif" | "six" | "seven" | "ten" | "twen" | "hundred")
+                    })
+            })
+}
+
 fn clause<'a>(raw: &'a str, slot: &str, verbs: &str, trend: &str) -> Option<&'a str> {
     let text = raw.trim().trim_end_matches('.');
     if text.len() > 100 || text.matches(slot).count() != 1 || text.split_whitespace().count() < 3 {
@@ -188,7 +244,7 @@ impl FloorNotice {
              Return JSON with one string field named message."
         );
         let facts = json!({"event": self.kind, "area": self.area, "details": self.details});
-        let deadline = ai::short_deadline(cfg, Duration::from_secs(4));
+        let deadline = Duration::from_secs(4);
         let reply = ai::complete(
             client,
             cfg,
@@ -215,7 +271,7 @@ impl FloorNotice {
         if lines.next().is_some()
             || sentence.len() > 110
             || sentence.matches("{area}").count() != 1
-            || sentence.chars().any(|c| c.is_ascii_digit())
+            || has_number(sentence)
         {
             return None;
         }
@@ -337,6 +393,40 @@ mod tests {
         let mut easing = draft("the queue could shrink to {projected}");
         easing.detail = Detail::None;
         assert!(f.render(easing).unwrap().contains("could shrink to 2 in 3 minutes"));
+    }
+
+    #[test]
+    fn the_model_sentence_may_not_carry_any_number() {
+        for ok in [
+            "Please keep an eye on {area}.",
+            "People can get through {area} again.",
+            "Can someone check {area}?",
+            "Someone should check on the line at the front, one moment please."
+                .replace("one moment", "a moment")
+                .as_str(),
+        ] {
+            assert!(!has_number(ok), "{ok}");
+        }
+        for bad in [
+            "Please check {area} in 5 minutes",
+            "Please check {area} in \u{ff15} minutes", // full-width digit
+            "Please check {area} in \u{0665} minutes", // Arabic-Indic digit
+            "Please check {area} in \u{2465} minutes", // circled digit
+            "Please check {area} in \u{00bd} an hour", // vulgar fraction
+            "Please check {area} in \u{2166} minutes", // roman numeral
+            "Please check {area} in five minutes",
+            "Please check {area}, twenty people are there",
+            "Please check {area} in Thirty seconds",
+            "A hundred people are at {area}",
+            "Please check {area}: thousands wait",
+            "Half the line has left {area}",
+            "Please check {area} twice",
+            "There is double the crowd at {area}",
+            "Please check {area} for the fifth time",
+            "Please check {area} one more time",
+        ] {
+            assert!(has_number(bad), "{bad}");
+        }
     }
 
     #[tokio::test]

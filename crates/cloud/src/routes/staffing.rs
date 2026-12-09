@@ -9,7 +9,7 @@ use axum::Json;
 use axum::extract::{Query, State};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(serde::Deserialize)]
 pub(super) struct StaffingQuery {
@@ -20,9 +20,30 @@ pub(super) struct StaffingQuery {
 /// Seed of the check runs: fixed, so the same history gives the same numbers.
 const SEED: u64 = 42;
 
-fn cache() -> &'static Mutex<HashMap<String, Value>> {
-    static C: OnceLock<Mutex<HashMap<String, Value>>> = OnceLock::new();
+/// One cell per (site, weekday, target, days used): the first caller computes, concurrent callers
+/// for the same key wait for that run.
+type Cache = Mutex<HashMap<String, Arc<tokio::sync::OnceCell<Value>>>>;
+
+fn cache() -> &'static Cache {
+    static C: OnceLock<Cache> = OnceLock::new();
     C.get_or_init(Default::default)
+}
+
+/// Drop every cached staffing plan of a site (its floor plan changed or was deleted).
+pub(crate) fn forget(site_id: &str) {
+    let prefix = format!("{site_id}|");
+    cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|k, _| !k.starts_with(&prefix));
+}
+
+/// Compute today's weekday plan for the active site in the background job, only if history exists.
+pub(crate) async fn warm_today(s: &Shared) {
+    let Some(day) = crate::history::weekday_of(&crate::history::today()).and_then(DayFilter::parse) else {
+        return;
+    };
+    let _ = plan_for(s, &day, 60.0).await;
 }
 
 fn clock_min(s: &str) -> Option<u32> {
@@ -39,10 +60,14 @@ pub(super) async fn get_staffing(State(s): State<Shared>, Query(q): Query<Staffi
     if !(10.0..=600.0).contains(&target) {
         return Err(bad("target_wait_s must be between 10 and 600 seconds"));
     }
+    plan_for(&s, &filter, target).await.map(Json)
+}
+
+async fn plan_for(s: &Shared, filter: &DayFilter, target: f64) -> Result<Value, crate::auth::ApiErr> {
     let space = s.space();
     let days = s
         .history_store()
-        .map(|st| st.days(&space.id, None, None, &filter))
+        .map(|st| st.days(&space.id, None, None, filter))
         .unwrap_or_default();
     if days.is_empty() {
         return Err(bad(format!(
@@ -50,27 +75,34 @@ pub(super) async fn get_staffing(State(s): State<Shared>, Query(q): Query<Staffi
             space.name, space.id
         )));
     }
-    let profile = profile_of(&space.id, &filter, &days);
+    let profile = profile_of(&space.id, filter, &days);
     let key = format!("{}|{}|{target}|{}", space.id, profile.weekday, profile.dates.join(","));
-    if let Some(v) = cache().lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
-        return Ok(Json(v.clone()));
-    }
-    let start = clock_min(&profile.start).unwrap_or(9 * 60);
-    let arrivals = profile.mean_arrivals_per_15.clone();
-    let sp = space.clone();
-    let day = tokio::task::spawn_blocking(move || sim::staffing_day::staffing_day(&sp, start, &arrivals, target, SEED))
-        .await
-        .map_err(|e| crate::auth::ApiErr(axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let v = json!({
-        "site": space.id,
-        "site_name": space.name,
-        "weekday": profile.weekday,
-        "days_used": profile.days_used,
-        "synthetic": profile.synthetic,
-        "plan": day,
-    });
-    cache().lock().unwrap_or_else(|e| e.into_inner()).insert(key, v.clone());
-    Ok(Json(v))
+    let cell = Arc::clone(
+        cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(key)
+            .or_default(),
+    );
+    cell.get_or_try_init(|| async move {
+        let start = clock_min(&profile.start).unwrap_or(9 * 60);
+        let arrivals = profile.mean_arrivals_per_15.clone();
+        let sp = space.clone();
+        let day =
+            tokio::task::spawn_blocking(move || sim::staffing_day::staffing_day(&sp, start, &arrivals, target, SEED))
+                .await
+                .map_err(|e| crate::auth::ApiErr(axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        Ok(json!({
+            "site": space.id,
+            "site_name": space.name,
+            "weekday": profile.weekday,
+            "days_used": profile.days_used,
+            "synthetic": profile.synthetic,
+            "plan": day,
+        }))
+    })
+    .await
+    .cloned()
 }
 
 #[cfg(test)]
@@ -108,6 +140,14 @@ mod tests {
         // cached: same answer again
         let (_, again) = call(&app, get("/api/staffing?weekday=sat")).await;
         assert_eq!(v, again);
+        super::forget(&space.id);
+        assert!(
+            super::cache()
+                .lock()
+                .unwrap()
+                .keys()
+                .all(|k| !k.starts_with(&format!("{}|", space.id)))
+        );
         let (st, _) = call(&app, get("/api/staffing?weekday=sat&target_wait_s=5")).await;
         assert_eq!(st, 400);
         let _ = std::fs::remove_dir_all(&dir);

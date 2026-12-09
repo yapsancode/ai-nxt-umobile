@@ -134,25 +134,11 @@ fn balanced_len(s: &str) -> Option<usize> {
     None
 }
 
+/// What is kept from the model's reply: the move it chose and its one `reason` sentence. Evidence,
+/// confidence, title and caveats are all written by the server from the what-if result.
 struct Parsed {
     mv: WhatIfId,
-    title: String,
     reason: String,
-    evidence: Vec<String>,
-    confidence: f64,
-    caveats: Vec<String>,
-}
-
-fn strings(v: Option<&Value>) -> Vec<String> {
-    match v {
-        Some(Value::Array(a)) => a
-            .iter()
-            .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
-            .filter(|s| !s.is_empty())
-            .collect(),
-        Some(Value::String(s)) if !s.trim().is_empty() => vec![s.trim().to_string()],
-        _ => Vec::new(),
-    }
 }
 
 fn parse_recommendation(text: &str) -> Result<Parsed, String> {
@@ -166,26 +152,61 @@ fn parse_recommendation(text: &str) -> Result<Parsed, String> {
     if reason.is_empty() {
         return Err("Model reply had no reason".into());
     }
-    let title = v
-        .get("title")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(mv.task_title())
-        .to_string();
-    let confidence = v
-        .get("confidence")
-        .and_then(Value::as_f64)
-        .unwrap_or(0.6)
-        .clamp(0.0, 1.0);
-    Ok(Parsed {
-        mv,
-        title,
-        reason,
-        evidence: strings(v.get("evidence")),
-        confidence,
-        caveats: strings(v.get("caveats")),
-    })
+    Ok(Parsed { mv, reason })
+}
+
+/// Every run of digits in `text` (`3`, `41.5`, `12`), as written. Any other numeric character
+/// (full-width or Arabic-Indic digits, fractions) counts as a figure that cannot be checked.
+fn figures(text: &str) -> Result<Vec<String>, ()> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let chars: Vec<char> = text.chars().collect();
+    for (i, &ch) in chars.iter().enumerate() {
+        if ch.is_ascii_digit() || (ch == '.' && !cur.is_empty() && chars.get(i + 1).is_some_and(char::is_ascii_digit)) {
+            cur.push(ch);
+            continue;
+        }
+        if ch.is_numeric() {
+            return Err(());
+        }
+        if !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    Ok(out)
+}
+
+/// The figures the model may repeat: those in the context it was sent, their roundings, and
+/// minutes / seconds of any seconds value (the prompt asks for minutes:seconds).
+fn allowed_figures(context: &str) -> std::collections::HashSet<String> {
+    let mut ok = std::collections::HashSet::new();
+    for raw in figures(context).unwrap_or_default() {
+        if let Ok(n) = raw.parse::<f64>() {
+            ok.insert(format!("{}", n.round() as i64));
+            ok.insert(format!("{:.1}", n));
+            ok.insert(format!("{:.2}", n));
+            ok.insert(format!("{}", n.floor() as i64));
+            if n >= 60.0 {
+                ok.insert(format!("{}", (n / 60.0).floor() as i64));
+                ok.insert(format!("{}", (n / 60.0).round() as i64));
+                ok.insert(format!("{:02}", (n % 60.0).round() as i64));
+                ok.insert(format!("{}", (n % 60.0).round() as i64));
+            }
+        }
+        ok.insert(raw);
+    }
+    ok
+}
+
+/// May this model-written sentence be shown? Only if every figure in it comes from the context.
+fn reason_is_grounded(reason: &str, context: &str) -> bool {
+    let Ok(used) = figures(reason) else { return false };
+    let ok = allowed_figures(context);
+    used.iter()
+        .all(|f| ok.contains(f) || ok.contains(f.trim_end_matches('0').trim_end_matches('.')))
 }
 
 // ---------------------------------------------------------------- OpenAI-compatible client
@@ -358,14 +379,6 @@ pub async fn complete(
     }
 }
 
-/// The deadline to use for a short call: `api` on the API, the CLI's minimum on the CLI.
-pub fn short_deadline(cfg: &AiConfig, api: Duration) -> Duration {
-    match cfg.engine {
-        Engine::Cli => api.max(Duration::from_secs(cli::MIN_TIMEOUT_S.into())),
-        _ => api,
-    }
-}
-
 /// Standard base64 with padding (the image is a few hundred kB, so this needs no crate).
 pub fn base64(bytes: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -471,20 +484,34 @@ fn los_str(l: Los) -> &'static str {
     l.letter()
 }
 
-/// Deterministic recommendation from the what-if ranking. Used when the AI path is off or failed.
-pub fn fallback(snap: &Snapshot, w: &WhatIf) -> Recommendation {
+/// The simulator's own pick: the option flagged `recommended`, else the least blocked time.
+fn best_option(w: &WhatIf) -> &WhatIfOption {
     let mut ranked: Vec<&WhatIfOption> = w.options.iter().collect();
     ranked.sort_by(|a, b| {
         a.blocked_s
             .total_cmp(&b.blocked_s)
             .then(a.avg_wait_s.total_cmp(&b.avg_wait_s))
     });
-    let best = w
-        .options
+    w.options
         .iter()
         .find(|o| o.recommended)
         .or(ranked.first().copied())
-        .expect("what-if has options");
+        .expect("what-if has options")
+}
+
+/// Deterministic recommendation from the what-if ranking. Used when the AI path is off or failed.
+pub fn fallback(snap: &Snapshot, w: &WhatIf) -> Recommendation {
+    built_in(snap, w, best_option(w))
+}
+
+/// The card for `best`, every word and number written by the server from the what-if result.
+fn built_in(snap: &Snapshot, w: &WhatIf, best: &WhatIfOption) -> Recommendation {
+    let mut ranked: Vec<&WhatIfOption> = w.options.iter().collect();
+    ranked.sort_by(|a, b| {
+        a.blocked_s
+            .total_cmp(&b.blocked_s)
+            .then(a.avg_wait_s.total_cmp(&b.avg_wait_s))
+    });
     let nothing = w.options.iter().find(|o| o.id == WhatIfId::DoNothing).unwrap_or(best);
     let second = ranked.iter().find(|o| o.id != best.id).copied().unwrap_or(best);
     let gap = (second.blocked_s - best.blocked_s).max(0.0);
@@ -568,30 +595,43 @@ pub async fn recommend(client: &reqwest::Client, cfg: &AiConfig, snap: &Snapshot
         deadline: None,
     };
     let attempt: Result<(Parsed, Source), String> = match complete(client, cfg, SYSTEM_PROMPT, &user, opts).await {
-        Ok(text) => parse_recommendation(&text).map(|p| (p, source)),
+        Ok(text) => parse_recommendation(&text).and_then(|p| {
+            // The model's one sentence may only repeat figures from the data it was given.
+            if reason_is_grounded(&p.reason, &context) {
+                Ok((p, source))
+            } else {
+                Err("The model quoted a figure that is not in the simulation data".to_string())
+            }
+        }),
         Err(e) => Err(e),
     };
     let latency_ms = started.elapsed().as_millis() as u64;
     match attempt {
-        Ok((p, source)) => Recommendation {
-            mv: p.mv,
-            title: p.title,
-            reason: p.reason,
-            evidence: p.evidence,
-            confidence: p.confidence,
-            caveats: p.caveats,
-            model: Some(model_name(cfg, true)),
-            source,
-            latency_ms,
-            error: None,
+        Ok((p, source)) => match w.options.iter().find(|o| o.id == p.mv) {
+            // Numbers, evidence, confidence, title and caveats come from the simulator.
+            Some(chosen) => Recommendation {
+                reason: p.reason,
+                model: Some(model_name(cfg, true)),
+                source,
+                latency_ms,
+                ..built_in(snap, w, chosen)
+            },
+            None => with_error(
+                snap,
+                w,
+                latency_ms,
+                "The model chose a move that was not simulated".into(),
+            ),
         },
-        Err(e) => {
-            let mut r = fallback(snap, w);
-            r.latency_ms = latency_ms;
-            r.error = Some(e);
-            r
-        }
+        Err(e) => with_error(snap, w, latency_ms, e),
     }
+}
+
+fn with_error(snap: &Snapshot, w: &WhatIf, latency_ms: u64, error: String) -> Recommendation {
+    let mut r = fallback(snap, w);
+    r.latency_ms = latency_ms;
+    r.error = Some(error);
+    r
 }
 
 #[cfg(test)]
@@ -646,11 +686,72 @@ mod tests {
     fn parses_and_validates_model_output() {
         let ok = r#"{"move":"fold_line","title":"Fold it","reason":"because","evidence":["a","b"],"confidence":1.7,"caveats":"sim"}"#;
         let p = parse_recommendation(ok).unwrap();
-        assert_eq!(p.mv, WhatIfId::FoldLine);
-        assert_eq!(p.confidence, 1.0);
-        assert_eq!(p.caveats, vec!["sim"]);
+        assert_eq!((p.mv, p.reason.as_str()), (WhatIfId::FoldLine, "because"));
         assert!(parse_recommendation(r#"{"move":"teleport","reason":"x"}"#).is_err());
         assert!(parse_recommendation(r#"{"move":"reroute"}"#).is_err());
+    }
+
+    #[test]
+    fn a_reason_may_only_repeat_figures_from_the_context() {
+        let ctx = r#"{"blocked_s":41.0,"avg_wait_s":83.4,"peak_queue":12,"clock":"12:30"}"#;
+        assert!(reason_is_grounded("Keeps the walkway clear.", ctx));
+        assert!(reason_is_grounded("Blocked about 41 s, peak queue 12.", ctx));
+        assert!(
+            reason_is_grounded("Average wait 1:23.", ctx),
+            "minutes:seconds of 83.4 s"
+        );
+        assert!(!reason_is_grounded("Cuts the wait by 90%.", ctx));
+        assert!(!reason_is_grounded("Peak queue of 13.", ctx));
+        // numerals in other scripts cannot be checked, so they are refused
+        assert!(!reason_is_grounded("Peak queue \u{ff11}\u{ff12}.", ctx));
+        assert!(!reason_is_grounded("About \u{0661}\u{0662} people.", ctx));
+    }
+
+    #[tokio::test]
+    async fn the_card_numbers_come_from_the_simulator_not_the_model() {
+        // a fake OpenAI-compatible server whose answer carries invented evidence and confidence
+        use axum::{Json, Router, routing::post};
+        let (snap, w) = live();
+        let chosen = w.options.iter().find(|o| o.id != WhatIfId::DoNothing).unwrap().id;
+        let reply = move |reason: &'static str| {
+            let body = json!({"choices": [{"message": {"content": json!({
+                "move": chosen.id_str(), "title": "Made-up title", "reason": reason,
+                "evidence": ["Queue falls by 99%", "Wait 7 s", "Blocked 0 s"],
+                "confidence": 0.99, "caveats": ["No risk at all"],
+            }).to_string()}}]});
+            Router::new().route("/chat/completions", post(move || async move { Json(body) }))
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            axum::serve(listener, reply("Keeps the walkway clear for the next few minutes."))
+                .await
+                .unwrap()
+        });
+        let mut c = cfg(Engine::Api);
+        c.base_url = url;
+        let r = recommend(&reqwest::Client::new(), &c, &snap, &w).await;
+        assert_eq!(r.source, Source::Hy4, "{:?}", r.error);
+        assert_eq!(r.mv, chosen);
+        assert_eq!(r.reason, "Keeps the walkway clear for the next few minutes.");
+        let built = built_in(&snap, &w, w.options.iter().find(|o| o.id == chosen).unwrap());
+        assert_eq!(
+            (r.evidence.clone(), r.confidence, r.caveats.clone()),
+            (built.evidence, built.confidence, built.caveats)
+        );
+        assert_eq!(r.title, chosen.task_title());
+        assert!(!r.evidence.join(" ").contains("99%") && r.confidence != 0.99);
+
+        // a reason that quotes an invented figure is refused: built-in card, with the reason why
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, reply("Cuts the wait by 87%.")).await.unwrap() });
+        let mut c = cfg(Engine::Api);
+        c.base_url = url;
+        let r = recommend(&reqwest::Client::new(), &c, &snap, &w).await;
+        assert_eq!(r.source, Source::Fallback);
+        assert!(r.error.unwrap().contains("not in the simulation"));
+        assert!(!r.reason.contains("87"));
     }
 
     #[tokio::test]
@@ -693,11 +794,6 @@ mod tests {
         let mut c = cfg(Engine::Cli);
         c.cli_model = "other".into();
         assert_eq!(model_name(&c, true), "other");
-        assert_eq!(short_deadline(&c, Duration::from_secs(4)), Duration::from_secs(60));
-        assert_eq!(
-            short_deadline(&cfg(Engine::Api), Duration::from_secs(4)),
-            Duration::from_secs(4)
-        );
     }
 
     #[tokio::test]

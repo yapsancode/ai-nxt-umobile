@@ -92,7 +92,13 @@ pub(super) async fn save_space(State(s): State<Shared>, Json(body): Json<Value>)
         sp.name = "My floor plan".into();
     }
     let saved = s.save_space(sp).map_err(|e| internal(e).into_response())?;
+    // the plan may have changed under the same id: its old evaluation and staffing plans are stale
+    super::eval::forget(&s, &saved.id);
+    super::staffing::forget(&saved.id);
     let active = s.space().id;
+    if active == saved.id {
+        super::eval::warm(&s);
+    }
     Ok(Json(site_info(&saved, &active)))
 }
 
@@ -100,7 +106,11 @@ pub(super) async fn save_space(State(s): State<Shared>, Json(body): Json<Value>)
 pub(super) async fn delete_space(State(s): State<Shared>, Path(id): Path<String>) -> ApiResult<Value> {
     use crate::state::DeleteError;
     match s.delete_space(&id) {
-        Ok(()) => Ok(Json(json!({ "ok": true }))),
+        Ok(()) => {
+            super::eval::forget(&s, &id);
+            super::staffing::forget(&id);
+            Ok(Json(json!({ "ok": true })))
+        }
         Err(DeleteError::Unknown) => Err(ApiError(
             StatusCode::NOT_FOUND,
             format!("There is no floor plan \"{id}\"."),
@@ -120,6 +130,7 @@ pub(super) struct SiteBody {
 /// Manager only (staff are refused by the guard): reset the live floor to another site.
 pub(super) async fn post_site(State(s): State<Shared>, Json(b): Json<SiteBody>) -> ApiResult<SiteInfo> {
     let sp = s.switch_site(b.id.trim()).map_err(bad)?;
+    super::eval::warm(&s);
     Ok(Json(site_info(&sp, &sp.id)))
 }
 

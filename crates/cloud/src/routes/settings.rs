@@ -176,4 +176,107 @@ mod tests {
         .await;
         assert_eq!(st, StatusCode::FORBIDDEN);
     }
+
+    use axum::extract::ConnectInfo;
+    use std::net::SocketAddr;
+
+    /// A request as the real server sees it: with the peer address and a Host header.
+    fn from_peer(mut r: Request<Body>, peer: &str, host: &str) -> Request<Body> {
+        r.headers_mut().insert("host", host.parse().unwrap());
+        r.extensions_mut()
+            .insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+        r
+    }
+
+    #[tokio::test]
+    async fn in_open_mode_only_the_server_computer_may_change_settings() {
+        let (app, _) = app();
+        let msg = "Change settings on the computer running Flowline, or set a room code and admin PIN.";
+        let writes = [
+            ("/api/settings", json!({"base_url": "https://evil.example/v1"})),
+            ("/api/settings", json!({"telegram_chat_id": "1"})),
+            ("/api/settings/test", json!({})),
+            ("/api/settings/telegram-test", json!({})),
+            ("/api/ai/cli/check", json!({})),
+            ("/api/ai/cli/login", json!({})),
+        ];
+        for (uri, body) in &writes {
+            // a phone on the same Wi-Fi
+            let (st, v) = call(
+                &app,
+                from_peer(post_json(uri, body.clone()), "192.168.1.20:41000", "192.168.1.5:8080"),
+            )
+            .await;
+            assert_eq!(st, StatusCode::FORBIDDEN, "{uri} from the LAN");
+            assert_eq!(v["error"], msg, "{uri}");
+            // behind a tunnel: loopback peer, but proxy headers
+            for h in ["x-forwarded-for", "cf-connecting-ip", "forwarded"] {
+                let mut r = from_peer(post_json(uri, body.clone()), "127.0.0.1:41000", "localhost:8080");
+                r.headers_mut().insert(h, "203.0.113.7".parse().unwrap());
+                assert_eq!(call(&app, r).await.0, StatusCode::FORBIDDEN, "{uri} via {h}");
+            }
+            // a page on another site, in the browser on this computer
+            let mut r = from_peer(post_json(uri, body.clone()), "127.0.0.1:41000", "localhost:8080");
+            r.headers_mut()
+                .insert("origin", "https://evil.example".parse().unwrap());
+            assert_eq!(call(&app, r).await.0, StatusCode::FORBIDDEN, "{uri} cross-site");
+        }
+        // the server computer itself still works
+        let ok = from_peer(
+            post_json("/api/settings", json!({"provider": "deepseek"})),
+            "127.0.0.1:41000",
+            "localhost:8080",
+        );
+        assert_eq!(call(&app, ok).await.0, StatusCode::OK);
+        // nothing was repointed by the refused requests
+        let (_, s) = call(&app, get("/api/settings")).await;
+        assert_eq!(s["base_url"], "https://api.deepseek.com");
+        // reads stay open for phones (the key is masked) and so does everything else
+        let read = from_peer(
+            Request::get("/api/settings").body(Body::empty()).unwrap(),
+            "192.168.1.20:41000",
+            "192.168.1.5:8080",
+        );
+        assert_eq!(call(&app, read).await.0, StatusCode::OK);
+        let status = from_peer(
+            Request::get("/api/ai/cli/status").body(Body::empty()).unwrap(),
+            "192.168.1.20:41000",
+            "192.168.1.5:8080",
+        );
+        assert_eq!(call(&app, status).await.0, StatusCode::OK);
+        let other = from_peer(
+            Request::get("/api/space").body(Body::empty()).unwrap(),
+            "192.168.1.20:41000",
+            "192.168.1.5:8080",
+        );
+        assert_eq!(call(&app, other).await.0, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn the_admin_pin_locks_after_ten_wrong_guesses() {
+        let (app, _) = room_app();
+        let boss = join_as(&app, "Tuan", "manager").await;
+        for _ in 0..10 {
+            let (st, _, _) = call_as(
+                &app,
+                "POST",
+                "/api/settings",
+                Some(&boss),
+                Some(json!({})),
+                &[("x-admin-pin", "1111")],
+            )
+            .await;
+            assert_eq!(st, StatusCode::FORBIDDEN);
+        }
+        let (st, _, _) = call_as(
+            &app,
+            "POST",
+            "/api/settings",
+            Some(&boss),
+            Some(json!({})),
+            &[("x-admin-pin", "0000")],
+        )
+        .await;
+        assert_eq!(st, StatusCode::TOO_MANY_REQUESTS);
+    }
 }

@@ -7,13 +7,14 @@
 
 use crate::state::Shared;
 use axum::Json;
-use axum::extract::{OriginalUri, Request, State};
+use axum::extract::{ConnectInfo, OriginalUri, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::net::SocketAddr;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -23,6 +24,11 @@ const COOKIE_MAX_AGE_S: u64 = 12 * 3600;
 const MAX_SESSIONS: usize = 200;
 /// Failed joins allowed per minute, server-wide: a 4-digit code must not be guessable.
 const JOIN_FAILS_PER_MIN: usize = 10;
+/// Wrong admin PINs allowed per minute, server-wide (a 4-digit PIN must not be guessable).
+const PIN_FAILS_PER_MIN: usize = 10;
+/// Shown when settings are changed from somewhere other than the server computer in open mode.
+pub const SETTINGS_LOCAL_ONLY: &str =
+    "Change settings on the computer running Flowline, or set a room code and admin PIN.";
 /// A device with no open stream and no request for this long counts as offline.
 pub const OFFLINE_AFTER: Duration = Duration::from_secs(30);
 
@@ -66,6 +72,84 @@ pub struct Auth {
     limits: Mutex<HashMap<(String, &'static str), VecDeque<Instant>>>,
     plans_running: Mutex<HashSet<String>>,
     join_fails: Mutex<VecDeque<Instant>>,
+    pin_fails: Mutex<VecDeque<Instant>>,
+}
+
+/// Equal bytes, in time that does not depend on where they first differ.
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = a.len() ^ b.len();
+    for i in 0..a.len().max(b.len()) {
+        diff |= usize::from(a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0));
+    }
+    diff == 0
+}
+
+/// Is a reverse proxy or tunnel in front of this request? Its peer then looks like loopback.
+pub fn proxied(headers: &HeaderMap) -> bool {
+    [
+        "x-forwarded-for",
+        "x-forwarded-host",
+        "forwarded",
+        "x-real-ip",
+        "cf-connecting-ip",
+    ]
+    .iter()
+    .any(|k| headers.contains_key(*k))
+}
+
+fn loopback_name(name: &str) -> bool {
+    matches!(name, "localhost" | "127.0.0.1" | "::1")
+}
+
+/// Host name of an authority like `localhost:8080` or `[::1]:8080`, lower-cased.
+fn authority_host(a: &str) -> String {
+    let a = a.trim().to_ascii_lowercase();
+    match a.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or("").to_string(),
+        None => a.split(':').next().unwrap_or("").to_string(),
+    }
+}
+
+/// A request from a browser on this very computer: loopback peer, a loopback `Host`, and no
+/// proxy headers (a tunnel in front of the server connects from loopback too).
+pub fn from_this_computer(peer: Option<SocketAddr>, headers: &HeaderMap) -> bool {
+    let host_ok = headers
+        .get("host")
+        .and_then(|h| h.to_str().ok())
+        .is_some_and(|h| loopback_name(&authority_host(h)));
+    peer.is_some_and(|p| p.ip().is_loopback()) && host_ok && !proxied(headers)
+}
+
+/// No `Origin` header (curl, the app itself) or one on this computer. A page on another site
+/// that posts to this server sends its own origin (or `null`) and is refused.
+pub fn origin_is_local(headers: &HeaderMap) -> bool {
+    match headers.get(header::ORIGIN) {
+        None => true,
+        Some(v) => v.to_str().ok().is_some_and(|o| {
+            o.split_once("://")
+                .is_some_and(|(_, rest)| loopback_name(&authority_host(rest.split('/').next().unwrap_or(""))))
+        }),
+    }
+}
+
+/// `Content-Type: application/json` (parameters such as charset allowed).
+pub fn is_json(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.split(';')
+                .next()
+                .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json"))
+        })
+}
+
+/// Admin writes in open mode: settings changes, tests and the CLI actions.
+fn is_admin_write(method: &Method, path: &str) -> bool {
+    method != Method::GET
+        && method != Method::HEAD
+        && method != Method::OPTIONS
+        && (path.starts_with("/settings") || path.starts_with("/ai/cli"))
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -125,6 +209,7 @@ impl Auth {
             limits: Mutex::new(HashMap::new()),
             plans_running: Mutex::new(HashSet::new()),
             join_fails: Mutex::new(VecDeque::new()),
+            pin_fails: Mutex::new(VecDeque::new()),
         }
     }
 
@@ -155,8 +240,32 @@ impl Auth {
         self.room.is_some()
     }
 
-    fn pin_ok(&self, header_pin: Option<&str>) -> bool {
-        matches!((&self.admin_pin, header_pin), (Some(p), Some(h)) if p == h)
+    /// Check the admin PIN header: constant-time compare, and wrong PINs are throttled like
+    /// wrong room codes. A missing header is not a guess (the page probes without one).
+    fn pin_check(&self, header_pin: Option<&str>) -> Result<(), ApiErr> {
+        let Some(pin) = &self.admin_pin else {
+            return Err(ApiErr::new(StatusCode::FORBIDDEN, "Admin PIN required"));
+        };
+        let now = Instant::now();
+        let mut f = lock(&self.pin_fails);
+        f.retain(|t| now.duration_since(*t) < Duration::from_secs(60));
+        if f.len() >= PIN_FAILS_PER_MIN {
+            return Err(ApiErr::busy());
+        }
+        match header_pin {
+            Some(h) if ct_eq(pin.as_bytes(), h.as_bytes()) => Ok(()),
+            Some(_) => {
+                f.push_back(now);
+                Err(ApiErr::new(StatusCode::FORBIDDEN, "Admin PIN required"))
+            }
+            None => Err(ApiErr::new(StatusCode::FORBIDDEN, "Admin PIN required")),
+        }
+    }
+
+    /// Test hook: forget every rate-limit counter.
+    #[cfg(test)]
+    pub fn clear_limits(&self) {
+        lock(&self.limits).clear();
     }
 
     /// Check the code and open a session; returns the token.
@@ -419,6 +528,17 @@ pub async fn guard(State(s): State<Shared>, mut req: Request, next: Next) -> Res
         return next.run(req).await;
     }
     if s.auth.room.is_none() {
+        // Open mode lets every device on the Wi-Fi in, so changing settings (a base URL, the
+        // Telegram chat, the sign-in window) is for the server computer only. A request
+        // without a peer address only comes from the in-process test client.
+        let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
+        let in_process_test = cfg!(test) && peer.is_none();
+        if is_admin_write(req.method(), &path)
+            && !in_process_test
+            && !(from_this_computer(peer, req.headers()) && origin_is_local(req.headers()))
+        {
+            return ApiErr::new(StatusCode::FORBIDDEN, SETTINGS_LOCAL_ONLY).into_response();
+        }
         req.extensions_mut().insert(Ctx {
             key: "local".into(),
             name: None,
@@ -441,8 +561,8 @@ pub async fn guard(State(s): State<Shared>, mut req: Request, next: Next) -> Res
             if write {
                 return ApiErr::new(StatusCode::FORBIDDEN, "Settings are read-only on this server").into_response();
             }
-        } else if !s.auth.pin_ok(pin) {
-            return ApiErr::new(StatusCode::FORBIDDEN, "Admin PIN required").into_response();
+        } else if let Err(e) = s.auth.pin_check(pin) {
+            return e.into_response();
         }
     }
     req.extensions_mut().insert(Ctx {
@@ -505,5 +625,109 @@ mod tests {
         assert_eq!(a.devices().len(), 1);
         a.stream_closed(&t);
         assert!(a.devices().is_empty());
+    }
+
+    #[test]
+    fn the_admin_pin_is_compared_in_constant_time_and_wrong_guesses_are_throttled() {
+        assert!(ct_eq(b"0000", b"0000"));
+        assert!(!ct_eq(b"0000", b"0001"));
+        assert!(!ct_eq(b"0000", b"00000"));
+        assert!(!ct_eq(b"", b"0"));
+        let a = Auth::new(Some("4821".into()), Some("7391".into()));
+        // a missing header is the page probing, not a guess
+        for _ in 0..30 {
+            assert!(a.pin_check(None).is_err());
+        }
+        assert!(a.pin_check(Some("7391")).is_ok());
+        // ten wrong guesses lock the PIN for everyone, even the right one
+        for _ in 0..PIN_FAILS_PER_MIN {
+            assert_eq!(a.pin_check(Some("0000")).unwrap_err().0, StatusCode::FORBIDDEN);
+        }
+        assert_eq!(a.pin_check(Some("0000")).unwrap_err().0, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(a.pin_check(Some("7391")).unwrap_err().0, StatusCode::TOO_MANY_REQUESTS);
+        // no PIN configured: never ok
+        assert!(Auth::new(Some("1".into()), None).pin_check(Some("")).is_err());
+    }
+
+    fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.insert(
+                axum::http::HeaderName::from_bytes(k.as_bytes()).unwrap(),
+                v.parse().unwrap(),
+            );
+        }
+        h
+    }
+
+    #[test]
+    fn this_computer_means_loopback_peer_host_and_no_proxy() {
+        let lo: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+        let lan: SocketAddr = "192.168.1.9:5000".parse().unwrap();
+        let host = headers(&[("host", "localhost:8080")]);
+        assert!(from_this_computer(Some(lo), &host));
+        assert!(!from_this_computer(Some(lan), &host));
+        assert!(!from_this_computer(None, &host));
+        assert!(!from_this_computer(
+            Some(lo),
+            &headers(&[("host", "flowline.example.org")])
+        ));
+        assert!(!from_this_computer(Some(lo), &headers(&[])));
+        for k in [
+            "x-forwarded-for",
+            "x-forwarded-host",
+            "forwarded",
+            "x-real-ip",
+            "cf-connecting-ip",
+        ] {
+            assert!(
+                !from_this_computer(Some(lo), &headers(&[("host", "localhost"), (k, "203.0.113.5")])),
+                "{k}"
+            );
+        }
+        assert!(from_this_computer(
+            Some("[::1]:5000".parse().unwrap()),
+            &headers(&[("host", "[::1]:8080")])
+        ));
+    }
+
+    #[test]
+    fn origins_and_content_types() {
+        assert!(origin_is_local(&headers(&[])));
+        assert!(origin_is_local(&headers(&[("origin", "http://localhost:5173")])));
+        assert!(origin_is_local(&headers(&[("origin", "http://127.0.0.1:8080")])));
+        assert!(origin_is_local(&headers(&[("origin", "http://[::1]:8080")])));
+        for o in [
+            "null",
+            "https://evil.example",
+            "http://localhost.evil.example",
+            "http://127.0.0.1.evil.example",
+            "localhost",
+        ] {
+            assert!(!origin_is_local(&headers(&[("origin", o)])), "{o}");
+        }
+        assert!(is_json(&headers(&[("content-type", "application/json")])));
+        assert!(is_json(&headers(&[(
+            "content-type",
+            "Application/JSON; charset=utf-8"
+        )])));
+        assert!(!is_json(&headers(&[("content-type", "text/plain")])));
+        assert!(!is_json(&headers(&[])));
+    }
+
+    #[test]
+    fn admin_writes_are_the_settings_and_cli_posts() {
+        for p in [
+            "/settings",
+            "/settings/test",
+            "/settings/telegram-test",
+            "/ai/cli/check",
+            "/ai/cli/login",
+        ] {
+            assert!(is_admin_write(&Method::POST, p), "{p}");
+            assert!(!is_admin_write(&Method::GET, p), "{p} read");
+        }
+        assert!(!is_admin_write(&Method::POST, "/tasks/1/ack"));
+        assert!(!is_admin_write(&Method::POST, "/dispatch"));
     }
 }

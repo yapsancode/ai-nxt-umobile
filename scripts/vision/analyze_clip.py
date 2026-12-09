@@ -19,7 +19,8 @@ from pathlib import Path
 import numpy as np
 
 PERSON = 1  # COCO id used by RF-DETR
-MAX_STILL_W = 1280
+MAX_STILL_SIDE = 512  # px, long side of the still sent to the AI
+GLOBAL_BLUR_K = 5  # light blur over the whole still: a person the detector missed is not sharp
 
 
 class Progress:
@@ -32,8 +33,22 @@ class Progress:
         os.replace(tmp, self.out / "progress.json")
 
 
+def finish_still(img):
+    """Last step before the still is saved for the AI: downscale so the long side is <= 512 px, then
+    blur the whole picture lightly. The box blur only covers people the detector found; this makes a
+    missed person small and soft too (no face or text can be read at this size)."""
+    import cv2
+
+    h, w = img.shape[:2]
+    scale = MAX_STILL_SIDE / max(h, w)
+    if scale < 1.0:
+        img = cv2.resize(img, (max(1, round(w * scale)), max(1, round(h * scale))), interpolation=cv2.INTER_AREA)
+    return cv2.GaussianBlur(img, (GLOBAL_BLUR_K, GLOBAL_BLUR_K), 0)
+
+
 def blur_people(frame, boxes):
-    """Blur every box (+10 %) hard and pixelate its top 30 % (the face) to 12x12 blocks; downscale."""
+    """Blur every box (+10 %) hard and pixelate its top 30 % (the face) to 12x12 blocks, then
+    downscale and lightly blur the whole still (finish_still)."""
     import cv2
 
     H, W = frame.shape[:2]
@@ -53,9 +68,7 @@ def blur_people(frame, boxes):
         small = cv2.resize(face, (12, 12), interpolation=cv2.INTER_AREA)
         roi[:fh] = cv2.resize(small, (face.shape[1], face.shape[0]), interpolation=cv2.INTER_NEAREST)
         img[ey1:ey2, ex1:ex2] = roi
-    if W > MAX_STILL_W:
-        img = cv2.resize(img, (MAX_STILL_W, round(H * MAX_STILL_W / W)), interpolation=cv2.INTER_AREA)
-    return img
+    return finish_still(img)
 
 
 def detect(a, out: Path, prog: Progress) -> dict:

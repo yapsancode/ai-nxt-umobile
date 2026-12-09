@@ -5,7 +5,7 @@ use crate::auth::Ctx;
 use crate::state::Shared;
 use axum::Extension;
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use serde_json::Value;
 use sim::{Preset, ScenarioEvent};
@@ -25,16 +25,47 @@ impl Drop for StreamGuard {
     }
 }
 
+/// Query of `GET /api/stream`. Both parameters are optional and additive: with neither, the
+/// payload is byte-for-byte the full frame.
+#[derive(serde::Deserialize, Default)]
+pub(super) struct StreamQuery {
+    lite: Option<String>,
+    heat: Option<String>,
+}
+
+fn is_on(v: &Option<String>) -> bool {
+    matches!(v.as_deref(), Some("1" | "true" | "yes" | "on"))
+}
+fn is_off(v: &Option<String>) -> bool {
+    matches!(v.as_deref(), Some("0" | "false" | "no" | "off"))
+}
+
+/// `GET /api/stream`: SSE, one `frame` event every 250 ms.
+///
+/// - (default): the full frame.
+/// - `?heat=0`: everything except the heat grid (`heat.values` is `[]`; `cell_m`, `cols`, `rows` stay).
+/// - `?lite=1`: for staff phones: no `people`, no `heat.values`, no `trend` (all empty lists, same
+///   field names). `lite=1` wins over `heat`.
+///
+/// Each variant is serialised once per tick and only while someone is subscribed to it.
 pub(super) async fn stream(
     State(s): State<Shared>,
     Extension(ctx): Extension<Ctx>,
+    Query(q): Query<StreamQuery>,
 ) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
     s.auth.stream_opened(&ctx.key);
     let guard = StreamGuard {
         state: s.clone(),
         key: ctx.key,
     };
-    let frames = BroadcastStream::new(s.tx.subscribe()).filter_map(move |r| {
+    let rx = if is_on(&q.lite) {
+        s.tx_lite.subscribe()
+    } else if is_off(&q.heat) {
+        s.tx_no_heat.subscribe()
+    } else {
+        s.tx.subscribe()
+    };
+    let frames = BroadcastStream::new(rx).filter_map(move |r| {
         let _held = &guard;
         // A lagging client just skips frames.
         r.ok()

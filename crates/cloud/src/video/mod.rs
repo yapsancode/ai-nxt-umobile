@@ -30,7 +30,14 @@ static JOBS: OnceLock<Mutex<HashMap<String, Job>>> = OnceLock::new();
 
 /// Where jobs and attached clips live. Without it (tests, or no scripts folder) uploads are refused.
 pub fn init(data: PathBuf, vision: PathBuf) {
+    sweep(&data);
     let _ = PATHS.set(Paths { data, vision });
+}
+
+/// At startup no job is running, so every folder under `data/video-jobs` is a leftover (a clip
+/// whose upload or analysis was cut off by a restart). Delete them all.
+pub fn sweep(data: &Path) {
+    let _ = std::fs::remove_dir_all(data.join("video-jobs"));
 }
 
 fn paths() -> Option<&'static Paths> {
@@ -43,8 +50,14 @@ fn jobs() -> std::sync::MutexGuard<'static, HashMap<String, Job>> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
+/// Finished jobs kept in memory (and on disk) for the editor and `attach`: the newest of these,
+/// and none older than [`KEEP_FINISHED_FOR`].
+const KEEP_FINISHED: usize = 20;
+const KEEP_FINISHED_FOR: Duration = Duration::from_secs(3600);
+
 struct Job {
     started: Instant,
+    ended: Option<Instant>,
     ended_s: Option<f64>,
     file_name: Option<String>,
     stage: &'static str,
@@ -81,17 +94,69 @@ pub fn valid_site_id(id: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-/// Is a clip being analysed now?
+/// Is a clip being received or analysed now?
+#[cfg(test)]
 pub fn busy() -> bool {
-    jobs().values().any(|j| j.error.is_none() && j.stage != "done")
+    is_busy(&jobs())
 }
 
-/// Make the job folder for a new upload. `Err` = a user-facing sentence.
-pub fn new_job(file_name: Option<String>) -> Result<(String, PathBuf), String> {
+fn is_busy(all: &HashMap<String, Job>) -> bool {
+    all.values().any(|j| j.error.is_none() && j.stage != "done")
+}
+
+/// Drop finished jobs older than an hour, then all but the newest [`KEEP_FINISHED`], with their folders.
+fn evict(all: &mut HashMap<String, Job>) {
+    let mut finished: Vec<(String, Instant)> = all
+        .iter()
+        .filter_map(|(id, j)| j.ended.map(|t| (id.clone(), t)))
+        .collect();
+    finished.sort_by_key(|(_, t)| std::cmp::Reverse(*t));
+    for (n, (id, t)) in finished.into_iter().enumerate() {
+        if (n >= KEEP_FINISHED || t.elapsed() > KEEP_FINISHED_FOR)
+            && let Some(j) = all.remove(&id)
+        {
+            let _ = std::fs::remove_dir_all(&j.dir);
+        }
+    }
+}
+
+/// Owns a job that is still receiving its upload. Dropping it (the client went away, an error,
+/// the request future was cancelled) deletes the job and its folder; [`hand_off`](Self::hand_off)
+/// gives the job to the worker instead.
+pub struct UploadGuard {
+    id: String,
+    armed: bool,
+}
+
+impl UploadGuard {
+    #[cfg(test)]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    /// The clip is complete and the worker owns the job from here.
+    pub fn hand_off(mut self) -> String {
+        self.armed = false;
+        self.id.clone()
+    }
+}
+
+impl Drop for UploadGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            drop_job(&self.id);
+        }
+    }
+}
+
+/// Make the job folder for a new upload. The busy check and the insert happen under one lock, so
+/// two uploads cannot both pass. `Err` = a user-facing sentence.
+pub fn new_job(file_name: Option<String>) -> Result<(UploadGuard, PathBuf), String> {
     let p = paths().ok_or("Video analysis is not set up on this server.")?;
-    if busy() {
+    let mut all = jobs();
+    if is_busy(&all) {
         return Err("A clip is already being analysed. Wait for it to finish.".into());
     }
+    evict(&mut all);
     let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
@@ -99,10 +164,11 @@ pub fn new_job(file_name: Option<String>) -> Result<(String, PathBuf), String> {
     let id = format!("v{ms}");
     let dir = p.data.join("video-jobs").join(&id);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not make the job folder: {e}"))?;
-    jobs().insert(
+    all.insert(
         id.clone(),
         Job {
             started: Instant::now(),
+            ended: None,
             ended_s: None,
             file_name,
             stage: "queued",
@@ -112,7 +178,7 @@ pub fn new_job(file_name: Option<String>) -> Result<(String, PathBuf), String> {
             error: None,
         },
     );
-    Ok((id, dir))
+    Ok((UploadGuard { id, armed: true }, dir))
 }
 
 /// Forget a job whose upload failed.
@@ -131,6 +197,7 @@ fn set(id: &str, stage: &'static str, message: impl Into<String>) {
 
 fn fail(id: &str, error: String) {
     if let Some(j) = jobs().get_mut(id) {
+        j.ended = Some(Instant::now());
         j.ended_s = Some(j.started.elapsed().as_secs_f64());
         j.stage = "error";
         j.message = "Analysis failed".into();
@@ -200,6 +267,27 @@ fn tail(path: &Path, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join(" | ")
 }
 
+/// Start a handed-off job. The analysis runs in its own task so that a panic there is caught
+/// here: the clip and the still are deleted and the job is marked failed (never left running).
+pub fn start(id: String, clip: PathBuf, ai: AiConfig, client: reqwest::Client) {
+    let dir = clip.parent().map(Path::to_path_buf).unwrap_or_default();
+    supervise(id.clone(), dir, run(id, clip, ai, client));
+}
+
+fn supervise(id: String, dir: PathBuf, work: impl std::future::Future<Output = ()> + Send + 'static) {
+    tokio::spawn(async move {
+        if let Err(e) = tokio::spawn(work).await {
+            delete_pictures(&dir);
+            let why = if e.is_panic() {
+                "The analysis crashed."
+            } else {
+                "The analysis was cancelled."
+            };
+            fail(&id, format!("{why} The clip was deleted."));
+        }
+    });
+}
+
 /// Run the whole job: the analysis script, then the AI model on the blurred still, then the floor-plan check.
 pub async fn run(id: String, clip: PathBuf, ai: AiConfig, client: reqwest::Client) {
     let Some(p) = paths() else {
@@ -265,6 +353,7 @@ pub async fn run(id: String, clip: PathBuf, ai: AiConfig, client: reqwest::Clien
     }
     let _ = std::fs::write(dir.join("draft.json"), serde_json::to_vec(&draft).unwrap_or_default());
     if let Some(j) = jobs().get_mut(&id) {
+        j.ended = Some(Instant::now());
         j.ended_s = Some(j.started.elapsed().as_secs_f64());
         j.stage = "done";
         j.message = "Done".into();
@@ -301,15 +390,21 @@ async fn run_script(vision: &Path, clip: &Path, dir: &Path) -> Result<(), String
         .stderr(err)
         .spawn()
         .map_err(|e| format!("Could not run `uv` in scripts/vision ({e}). Install uv and run `uv sync` there."))?;
+    // `uv` starts python: on a timeout or a cancel the whole tree goes, not just `uv`.
+    let mut tree = crate::ai::cli::TreeGuard::new(child.id());
     let status = match tokio::time::timeout(JOB_TIMEOUT, child.wait()).await {
         Err(_) => {
+            drop(tree);
             let _ = child.kill().await;
             return Err(format!(
                 "The analysis took longer than {} min and was stopped.",
                 JOB_TIMEOUT.as_secs() / 60
             ));
         }
-        Ok(s) => s.map_err(|e| format!("The analysis failed: {e}"))?,
+        Ok(s) => {
+            tree.disarm();
+            s.map_err(|e| format!("The analysis failed: {e}"))?
+        }
     };
     if status.success() {
         return Ok(());
@@ -344,11 +439,15 @@ pub fn attach(job: &str, site_id: &str) -> Result<(), String> {
     });
     let dir = p.data.join("video");
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not save: {e}"))?;
-    std::fs::write(
-        dir.join(format!("{site_id}.json")),
-        serde_json::to_vec_pretty(&doc).unwrap_or_default(),
-    )
-    .map_err(|e| format!("Could not save: {e}"))
+    // Write a temp file and rename it over the target: a reader never sees half a document.
+    let target = dir.join(format!("{site_id}.json"));
+    let tmp = dir.join(format!("{site_id}.json.tmp"));
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&doc).unwrap_or_default())
+        .and_then(|()| std::fs::rename(&tmp, &target))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("Could not save: {e}")
+        })
 }
 
 pub fn for_site(site_id: &str) -> Option<Value> {
@@ -424,5 +523,147 @@ mod tests {
         );
         assert_eq!(clip_name(Some("evil.exe")).1, "mp4");
         assert_eq!(clip_name(None), (None, "mp4"));
+    }
+
+    // ---- upload guard, eviction, sweep, supervision (these share the global job map: one at a time)
+
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    fn test_data() -> PathBuf {
+        static DIR: OnceLock<PathBuf> = OnceLock::new();
+        let d = DIR
+            .get_or_init(|| std::env::temp_dir().join(format!("flowline-video-test-{}", std::process::id())))
+            .clone();
+        init(d.clone(), d.join("vision"));
+        d
+    }
+
+    /// Finish and forget every job so the next test starts with none running.
+    fn clear_jobs() {
+        let mut all = jobs();
+        for j in all.values() {
+            let _ = std::fs::remove_dir_all(&j.dir);
+        }
+        all.clear();
+    }
+
+    #[test]
+    fn a_dropped_upload_removes_the_job_and_its_partial_clip_unless_handed_off() {
+        let _one = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        test_data();
+        clear_jobs();
+        // the client disconnects mid-upload: the guard is dropped with a partial clip on disk
+        let (guard, dir) = new_job(Some("a.mp4".into())).unwrap();
+        let id = guard.id().to_string();
+        std::fs::write(dir.join("clip.mp4"), b"partial").unwrap();
+        assert!(busy());
+        drop(guard);
+        assert!(!busy(), "busy() must not stay true forever");
+        assert!(view(&id).is_none());
+        assert!(!dir.exists(), "the partial clip and its folder are gone");
+        // handed to the worker: the job and its folder stay
+        let (guard, dir) = new_job(None).unwrap();
+        let id = guard.hand_off();
+        assert!(view(&id).is_some() && dir.exists());
+        assert!(busy(), "a running job blocks the next upload");
+        clear_jobs();
+    }
+
+    #[test]
+    fn only_one_of_many_simultaneous_uploads_gets_the_slot() {
+        let _one = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        test_data();
+        clear_jobs();
+        let results: Vec<_> = (0..8)
+            .map(|_| std::thread::spawn(|| new_job(None).map(|(g, _)| g)))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .collect();
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+        drop(results);
+        clear_jobs();
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)] // serialises tests that share the global job map
+    async fn a_panicking_analysis_deletes_the_clip_and_marks_the_job_failed() {
+        let _one = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        test_data();
+        clear_jobs();
+        let (guard, dir) = new_job(None).unwrap();
+        let clip = dir.join("clip.mp4");
+        std::fs::write(&clip, b"video").unwrap();
+        std::fs::write(dir.join("still.png"), b"png").unwrap();
+        let id = guard.hand_off();
+        supervise(id.clone(), dir.clone(), async { panic!("detector blew up") });
+        for _ in 0..100 {
+            if view(&id).is_some_and(|v| v.stage == "error") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let v = view(&id).unwrap();
+        assert_eq!(v.stage, "error");
+        assert!(v.error.unwrap().contains("crashed"));
+        assert!(!clip.exists() && !dir.join("still.png").exists());
+        assert!(!busy(), "a failed job frees the slot");
+        clear_jobs();
+    }
+
+    #[test]
+    fn startup_sweeps_leftover_job_folders() {
+        let data = std::env::temp_dir().join(format!("flowline-sweep-{}", std::process::id()));
+        let left = data.join("video-jobs").join("v123");
+        std::fs::create_dir_all(&left).unwrap();
+        std::fs::write(left.join("clip.mp4"), b"x").unwrap();
+        std::fs::create_dir_all(data.join("video")).unwrap();
+        std::fs::write(data.join("video").join("site.json"), b"{}").unwrap();
+        sweep(&data);
+        assert!(!data.join("video-jobs").exists());
+        assert!(
+            data.join("video").join("site.json").exists(),
+            "attached floor-plan data is kept"
+        );
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    fn finished(dir: PathBuf, age: Duration) -> Job {
+        Job {
+            started: Instant::now(),
+            ended: Instant::now().checked_sub(age),
+            ended_s: Some(1.0),
+            file_name: None,
+            stage: "done",
+            message: String::new(),
+            dir,
+            draft: None,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn finished_jobs_are_evicted_after_twenty_or_an_hour() {
+        let root = std::env::temp_dir().join(format!("flowline-evict-{}", std::process::id()));
+        let mut all = HashMap::new();
+        for i in 0..25u64 {
+            let dir = root.join(format!("v{i}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            all.insert(format!("v{i}"), finished(dir, Duration::from_secs(i + 1)));
+        }
+        let old = root.join("old");
+        std::fs::create_dir_all(&old).unwrap();
+        all.insert("vold".into(), finished(old.clone(), Duration::from_secs(2 * 3600)));
+        let running = root.join("running");
+        std::fs::create_dir_all(&running).unwrap();
+        let mut r = finished(running, Duration::ZERO);
+        (r.ended, r.stage) = (None, "detect");
+        all.insert("vrun".into(), r);
+        evict(&mut all);
+        assert_eq!(all.len(), 21, "20 newest finished + the running one");
+        assert!(all.contains_key("v0") && all.contains_key("v19") && !all.contains_key("v20"));
+        assert!(!all.contains_key("vold") && !old.exists());
+        assert!(all.contains_key("vrun"));
+        let _ = std::fs::remove_dir_all(root);
     }
 }

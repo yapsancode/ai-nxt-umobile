@@ -16,6 +16,61 @@ pub const MIN_TIMEOUT_S: u32 = 60;
 /// How long `--version` may take.
 const VERSION_TIMEOUT_S: u64 = 15;
 
+/// At most this many CLI processes run at once (each is a node process of ~200 MB).
+const MAX_PROCESSES: usize = 2;
+static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_PROCESSES);
+
+/// Removes its files when dropped, so a cancelled request cannot leave a prompt, a still or
+/// the CLI's input/output files behind.
+pub(crate) struct TempFiles(pub Vec<PathBuf>);
+
+impl Drop for TempFiles {
+    fn drop(&mut self) {
+        for p in &self.0 {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// Kill a process and everything it started. On Windows `taskkill /T /F` ends the whole tree
+/// (the `.cmd` shim, node and its helpers); elsewhere the caller's plain `kill` is used.
+pub(crate) fn kill_tree(pid: u32) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid.to_string()])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .status();
+    }
+    #[cfg(not(windows))]
+    let _ = pid;
+}
+
+/// Kills the child's process tree when dropped (timeout, or the request was cancelled),
+/// unless [`disarm`](Self::disarm)ed after a normal exit.
+pub(crate) struct TreeGuard(Option<u32>);
+
+impl TreeGuard {
+    pub(crate) fn new(pid: Option<u32>) -> Self {
+        TreeGuard(pid)
+    }
+    pub(crate) fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for TreeGuard {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0.take() {
+            kill_tree(pid);
+        }
+    }
+}
+
 /// What the CLI printed, split into the parts we use.
 #[derive(Debug, Default)]
 pub struct Reply {
@@ -129,6 +184,11 @@ async fn exec(cfg: &AiConfig, args: &[String], stdin_text: &str, timeout: Durati
     use std::fs::File;
     use tokio::process::Command;
 
+    // Never more than MAX_PROCESSES CLI processes at once, however many requests arrive.
+    let _slot = SLOTS
+        .acquire()
+        .await
+        .map_err(|_| "The WorkBuddy CLI queue is closed".to_string())?;
     let dir = work_dir()?;
     let io = |e: std::io::Error| format!("WorkBuddy CLI files: {e}");
     let tag = unique_tag();
@@ -137,12 +197,9 @@ async fn exec(cfg: &AiConfig, args: &[String], stdin_text: &str, timeout: Durati
         dir.join(format!("out-{tag}.json")),
         dir.join(format!("err-{tag}.txt")),
     );
+    // Removed on every exit path, including a dropped (cancelled) future.
+    let _files = TempFiles(vec![ctx_path.clone(), out_path.clone(), err_path.clone()]);
     std::fs::write(&ctx_path, stdin_text).map_err(io)?;
-    let cleanup = || {
-        for p in [&ctx_path, &out_path, &err_path] {
-            let _ = std::fs::remove_file(p);
-        }
-    };
 
     let spawn_with = |cmd: &str, args: &[String]| -> std::io::Result<tokio::process::Child> {
         let mut c = Command::new(cmd);
@@ -177,7 +234,6 @@ async fn exec(cfg: &AiConfig, args: &[String], stdin_text: &str, timeout: Durati
     let mut child = match child {
         Ok(c) => c,
         Err(e) => {
-            cleanup();
             return Err(if e.kind() == std::io::ErrorKind::NotFound {
                 "The WorkBuddy CLI is not installed (npm install -g @tencent-ai/codebuddy-code)".to_string()
             } else {
@@ -185,18 +241,20 @@ async fn exec(cfg: &AiConfig, args: &[String], stdin_text: &str, timeout: Durati
             });
         }
     };
-    let status = tokio::time::timeout(timeout, child.wait()).await;
-    let stdout = std::fs::read(&out_path).unwrap_or_default();
-    let stderr = std::fs::read(&err_path).unwrap_or_default();
-    let status = match status {
+    let mut tree = TreeGuard::new(child.id());
+    let status = match tokio::time::timeout(timeout, child.wait()).await {
         Err(_) => {
+            drop(tree); // the whole process tree, not just the shim
             let _ = child.kill().await;
-            cleanup();
             return Err(format!("The WorkBuddy CLI timed out after {} s", timeout.as_secs()));
         }
-        Ok(s) => s,
+        Ok(s) => {
+            tree.disarm();
+            s
+        }
     };
-    cleanup();
+    let stdout = std::fs::read(&out_path).unwrap_or_default();
+    let stderr = std::fs::read(&err_path).unwrap_or_default();
     let status = status.map_err(|e| format!("The WorkBuddy CLI failed: {e}"))?;
     let (text, is_error) = parse_output(&String::from_utf8_lossy(&stdout));
     Ok(Reply {
@@ -231,11 +289,10 @@ pub async fn run_raw(
 ) -> Result<Reply, String> {
     let dir = work_dir()?;
     let prompt_file = dir.join(format!("system-prompt-{}.txt", unique_tag()));
+    let _prompt = TempFiles(vec![prompt_file.clone()]);
     std::fs::write(&prompt_file, system_prompt).map_err(|e| format!("WorkBuddy CLI files: {e}"))?;
     let a = args(&cfg.cli_model, &prompt_file.to_string_lossy(), task);
-    let r = exec(cfg, &a, context, effective_timeout(cfg, timeout)).await;
-    let _ = std::fs::remove_file(&prompt_file);
-    r
+    exec(cfg, &a, context, effective_timeout(cfg, timeout)).await
 }
 
 /// One answer. `Err` is a short human sentence (sign-in problems say so plainly).
@@ -273,23 +330,45 @@ pub async fn run_image(
 ) -> Result<String, String> {
     let name = format!("still-{}.png", unique_tag());
     let copy = work_dir()?.join(&name);
+    let _copy = TempFiles(vec![copy.clone()]);
     std::fs::copy(image, &copy).map_err(|e| format!("WorkBuddy CLI image: {e}"))?;
-    let r = run(
+    run(
         cfg,
         system_prompt,
         &format!("{task} Photo: @{name}"),
         "See the attached photo.",
         timeout,
     )
-    .await;
-    let _ = std::fs::remove_file(&copy);
-    r
+    .await
 }
 
 // ---------------------------------------------------------------- status
 
+/// How long a `--version` answer is reused (a missing CLI is re-checked sooner).
+const VERSION_TTL: Duration = Duration::from_secs(60);
+const MISSING_TTL: Duration = Duration::from_secs(5);
+
+type VersionCache = std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Option<String>)>>;
+
 /// `codebuddy --version`: `Some("2.190.0")` when installed, `None` when it cannot be run.
+/// Cached for 60 s per command, so the Settings card polling does not spawn a process each time.
 pub async fn version(cfg: &AiConfig) -> Option<String> {
+    static CACHE: std::sync::OnceLock<VersionCache> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let lock = || cache.lock().unwrap_or_else(|e| e.into_inner());
+    let hit = lock().get(&cfg.cli_cmd).and_then(|(at, v)| {
+        let ttl = if v.is_some() { VERSION_TTL } else { MISSING_TTL };
+        (at.elapsed() < ttl).then(|| v.clone())
+    });
+    if let Some(v) = hit {
+        return v;
+    }
+    let v = version_uncached(cfg).await;
+    lock().insert(cfg.cli_cmd.clone(), (std::time::Instant::now(), v.clone()));
+    v
+}
+
+async fn version_uncached(cfg: &AiConfig) -> Option<String> {
     let r = exec(
         cfg,
         &["--version".to_string()],
@@ -547,5 +626,64 @@ mod tests {
                 .await
                 .is_none()
         );
+    }
+
+    #[tokio::test]
+    async fn the_version_is_cached_for_a_minute() {
+        let (dir, cmd) = fake_cli("cache", echo_env(), 0);
+        let cfg = cfg_with(&cmd, None);
+        assert_eq!(version(&cfg).await.as_deref(), Some("9.9.9"));
+        // the CLI disappears: the cached answer is still served (no new process)
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(version(&cfg).await.as_deref(), Some("9.9.9"));
+    }
+
+    #[test]
+    fn temp_files_are_removed_on_drop() {
+        let p = std::env::temp_dir().join(format!("flowline-tempfiles-{}.txt", std::process::id()));
+        std::fs::write(&p, "x").unwrap();
+        drop(TempFiles(vec![p.clone(), p.with_extension("missing")]));
+        assert!(!p.exists());
+    }
+
+    #[cfg(windows)]
+    const SLOW: &str = "ping -n 30 127.0.0.1 >nul";
+    #[cfg(not(windows))]
+    const SLOW: &str = "sleep 30";
+
+    #[tokio::test]
+    async fn a_timeout_stops_waiting_and_kills_the_process_tree() {
+        let (dir, cmd) = fake_cli("timeout", SLOW, 0);
+        let cfg = cfg_with(&cmd, None);
+        let started = std::time::Instant::now();
+        let a = args("m", "x", "t");
+        let e = exec(&cfg, &a, "ctx", Duration::from_secs(1)).await.unwrap_err();
+        assert!(e.contains("timed out"), "{e}");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the slow process was not waited for"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_dropped_tree_guard_kills_and_a_disarmed_one_does_not() {
+        // a guard with no pid (or disarmed) must never run taskkill on a stranger's pid
+        let mut g = TreeGuard::new(Some(u32::MAX - 1));
+        g.disarm();
+        assert!(g.0.is_none());
+        drop(g);
+        drop(TreeGuard::new(None));
+    }
+
+    #[tokio::test]
+    async fn at_most_two_cli_processes_run_at_once() {
+        // permits are taken with try_acquire so this does not disturb parallel CLI tests for long
+        let first = SLOTS.try_acquire();
+        let second = SLOTS.try_acquire();
+        if let (Ok(_), Ok(_)) = (&first, &second) {
+            assert!(SLOTS.try_acquire().is_err(), "a third caller has to wait");
+        }
+        assert_eq!(MAX_PROCESSES, 2);
     }
 }

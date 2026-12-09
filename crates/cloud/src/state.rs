@@ -148,7 +148,8 @@ pub struct Inner {
     /// Staff notices for Telegram (congestion, stale observations, clearance).
     pub floor_alerts: FloorAlerts,
     /// The evaluation per site (computed once, then cached).
-    pub evals: HashMap<String, Evaluation>,
+    /// One cell per site id: the first caller computes, concurrent callers wait for that run.
+    pub evals: HashMap<String, Arc<tokio::sync::OnceCell<Evaluation>>>,
 }
 
 impl Inner {
@@ -296,6 +297,10 @@ pub struct AppState {
     inner: Mutex<Inner>,
     pub settings: Mutex<SettingsStore>,
     pub tx: broadcast::Sender<Arc<String>>,
+    /// Same frames without the heat grid (`/api/stream?heat=0`).
+    pub tx_no_heat: broadcast::Sender<Arc<String>>,
+    /// Same frames without people, heat grid and trend (`/api/stream?lite=1`).
+    pub tx_lite: broadcast::Sender<Arc<String>>,
     pub http: reqwest::Client,
     /// Where custom floor plans are saved (`data/spaces`); `None` keeps them in memory (tests).
     spaces_dir: Mutex<Option<PathBuf>>,
@@ -311,6 +316,8 @@ pub struct AppState {
     pub cli_check: Mutex<Option<crate::ai::cli::Check>>,
     /// A probe is running (one at a time).
     pub cli_checking: std::sync::atomic::AtomicBool,
+    /// Background cache warm-up after startup / site switch / plan save (off in tests: a run is seconds of CPU).
+    pub warm_caches: std::sync::atomic::AtomicBool,
     /// Opens the sign-in terminal window on this computer (swapped for a fake in tests).
     pub cli_login_launcher: Mutex<fn() -> Result<(), crate::ai::cli::LoginError>>,
 }
@@ -333,12 +340,16 @@ impl AppState {
 
     pub fn with_auth(space: Space, settings: SettingsStore, auth: Auth) -> Shared {
         let (tx, _) = broadcast::channel(16);
+        let (tx_no_heat, _) = broadcast::channel(16);
+        let (tx_lite, _) = broadcast::channel(16);
         Arc::new(AppState {
             auth,
             snapshots: Mutex::new(Vec::new()),
             inner: Mutex::new(Inner::new(space)),
             settings: Mutex::new(settings),
             tx,
+            tx_no_heat,
+            tx_lite,
             http: reqwest::Client::new(),
             spaces_dir: Mutex::new(None),
             history: Mutex::new(None),
@@ -347,6 +358,7 @@ impl AppState {
             telegram_override: Mutex::new(None),
             cli_check: Mutex::new(None),
             cli_checking: std::sync::atomic::AtomicBool::new(false),
+            warm_caches: std::sync::atomic::AtomicBool::new(false),
             cli_login_launcher: Mutex::new(crate::ai::cli::open_login_window),
         })
     }
@@ -508,16 +520,47 @@ pub async fn run_sim_loop(state: Shared) {
         };
         if let Some(mut out) = frame {
             out.devices = state.auth.devices();
-            if let Ok(json) = serde_json::to_string(&out) {
-                // No receivers is fine: nobody is watching.
-                let _ = state.tx.send(Arc::new(json));
-            }
+            publish(&state, &mut out);
         }
         if pending {
             // A full channel means the worker already has a wake-up; it drains the whole queue.
             let _ = notices.try_send(());
         }
     }
+}
+
+/// Serialise a frame once per stream variant, and only for variants somebody is subscribed to.
+/// The default payload is untouched; `heat=0` and `lite=1` keep every field name but leave the
+/// dropped lists empty (taken out of `out` in turn, so nothing is cloned).
+fn publish(state: &AppState, out: &mut Frame) {
+    let send = |tx: &broadcast::Sender<Arc<String>>, out: &Frame| {
+        if let Ok(json) = serde_json::to_string(out) {
+            // No receivers is fine: nobody is watching.
+            let _ = tx.send(Arc::new(json));
+        }
+    };
+    if state.tx.receiver_count() > 0 {
+        send(&state.tx, out);
+    }
+    let (no_heat, lite) = (
+        state.tx_no_heat.receiver_count() > 0,
+        state.tx_lite.receiver_count() > 0,
+    );
+    if !no_heat && !lite {
+        return;
+    }
+    let heat = std::mem::take(&mut out.snap.heat.values);
+    if no_heat {
+        send(&state.tx_no_heat, out);
+    }
+    if lite {
+        let people = std::mem::take(&mut out.snap.people);
+        let trend = std::mem::take(&mut out.snap.trend);
+        send(&state.tx_lite, out);
+        out.snap.people = people;
+        out.snap.trend = trend;
+    }
+    out.snap.heat.values = heat;
 }
 
 /// Load every custom floor plan saved in `dir` into the registry. Unreadable files and plans that no

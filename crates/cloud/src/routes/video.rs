@@ -17,7 +17,9 @@ use tokio_stream::StreamExt;
 /// `POST /api/video`: the clip's raw bytes (header `X-File-Name`). Streams to disk, starts the job.
 pub(super) async fn upload(State(s): State<Shared>, headers: HeaderMap, body: Body) -> Response {
     let (name, ext) = video::clip_name(headers.get("x-file-name").and_then(|v| v.to_str().ok()));
-    let (job, dir) = match video::new_job(name) {
+    // Dropped (and the job, its folder and the partial clip deleted) on every early return and
+    // when the client disconnects mid-upload; `hand_off` below gives the job to the worker.
+    let (guard, dir) = match video::new_job(name) {
         Ok(x) => x,
         Err(e) if e.contains("already") => return ApiError(StatusCode::CONFLICT, e).into_response(),
         Err(e) => return bad(e).into_response(),
@@ -55,11 +57,11 @@ pub(super) async fn upload(State(s): State<Shared>, headers: HeaderMap, body: Bo
     }
     .await;
     if let Err(e) = saved {
-        video::drop_job(&job);
-        return e.into_response();
+        return e.into_response(); // `guard` removes the job and the partial clip
     }
     let ai = s.settings().ai_config();
-    tokio::spawn(video::run(job.clone(), clip, ai, s.http.clone()));
+    let job = guard.hand_off();
+    video::start(job.clone(), clip, ai, s.http.clone());
     (StatusCode::ACCEPTED, Json(json!({ "job": job }))).into_response()
 }
 

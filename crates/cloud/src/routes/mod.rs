@@ -21,14 +21,48 @@ mod video;
 
 pub use settings::SettingsTest;
 
+/// Turn on the background cache warm-up and start it for the active site (called once at startup).
+pub fn start_warmup(state: &Shared) {
+    state.warm_caches.store(true, std::sync::atomic::Ordering::Relaxed);
+    eval::warm(state);
+}
+
 use crate::auth::{self, ApiErr as ApiError};
 use crate::state::Shared;
 use axum::extract::DefaultBodyLimit;
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use std::path::PathBuf;
+use tower_http::compression::CompressionLayer;
 use tower_http::services::{ServeDir, ServeFile};
+
+/// The dashboard files, gzip-compressed. Vite's hashed `/assets/*` never change under the same
+/// name, so browsers keep them for a year; everything else (index.html) is revalidated each time.
+fn static_files(dist: PathBuf) -> Router {
+    async fn cache_headers(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+        let hashed = req.uri().path().starts_with("/assets/");
+        let mut res = next.run(req).await;
+        let is_html = res
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|t| t.starts_with("text/html"));
+        let value = if hashed && res.status().is_success() && !is_html {
+            "public, max-age=31536000, immutable"
+        } else {
+            "no-cache"
+        };
+        res.headers_mut()
+            .insert(header::CACHE_CONTROL, header::HeaderValue::from_static(value));
+        res
+    }
+    let files = ServeDir::new(&dist).fallback(ServeFile::new(dist.join("index.html")));
+    Router::new()
+        .fallback_service(files)
+        .layer(axum::middleware::from_fn(cache_headers))
+        .layer(CompressionLayer::new())
+}
 
 pub fn router(state: Shared, dist: Option<PathBuf>) -> Router {
     let api = Router::new()
@@ -86,14 +120,73 @@ pub fn router(state: Shared, dist: Option<PathBuf>) -> Router {
         .route("/leave", post(team::leave))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "unknown endpoint".into()) })
         // Added last so it wraps every route above (join/me/leave/health are let through inside).
-        .layer(axum::middleware::from_fn_with_state(state.clone(), auth::guard));
+        .layer(axum::middleware::from_fn_with_state(state.clone(), auth::guard))
+        // gzip for JSON; the default predicate leaves text/event-stream (the SSE stream) alone.
+        .layer(CompressionLayer::new());
     let app = Router::new().nest("/api", api).with_state(state);
     match dist {
         // SPA: unknown paths serve index.html so client-side routes survive a refresh.
-        Some(d) => app.fallback_service(ServeDir::new(&d).fallback(ServeFile::new(d.join("index.html")))),
+        Some(d) => app.fallback_service(static_files(d)),
         None => app.route(
             "/",
             get(|| async { "Flowline API is running. Start the dashboard with: cd web && npm run dev" }),
         ),
+    }
+}
+
+#[cfg(test)]
+mod static_tests {
+    use super::testkit::*;
+    use axum::http::header;
+
+    fn dist() -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("flowline-dist-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("assets")).unwrap();
+        std::fs::write(d.join("index.html"), "<!doctype html><title>Flowline</title>").unwrap();
+        std::fs::write(
+            d.join("assets").join("index-abc123.js"),
+            "console.log('flowline');".repeat(200),
+        )
+        .unwrap();
+        d
+    }
+
+    async fn fetch(app: &Router, uri: &str, gzip: bool) -> axum::response::Response {
+        let mut b = Request::get(uri);
+        if gzip {
+            b = b.header(header::ACCEPT_ENCODING, "gzip");
+        }
+        app.clone().oneshot(b.body(Body::empty()).unwrap()).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn static_files_are_gzipped_and_cached_but_the_stream_is_not() {
+        let d = dist();
+        let state = AppState::new(space::Space::demo_concourse(), SettingsStore::load(None, None));
+        let app = super::router(state, Some(d.clone()));
+        let h = |r: &axum::response::Response, k: header::HeaderName| {
+            r.headers().get(k).and_then(|v| v.to_str().ok()).map(str::to_string)
+        };
+        let js = fetch(&app, "/assets/index-abc123.js", true).await;
+        assert_eq!(js.status(), StatusCode::OK);
+        assert_eq!(h(&js, header::CONTENT_ENCODING).as_deref(), Some("gzip"));
+        assert_eq!(
+            h(&js, header::CACHE_CONTROL).as_deref(),
+            Some("public, max-age=31536000, immutable")
+        );
+        let plain = fetch(&app, "/assets/index-abc123.js", false).await;
+        assert_eq!(h(&plain, header::CONTENT_ENCODING), None, "no gzip unless asked");
+        let html = fetch(&app, "/", true).await;
+        assert_eq!(h(&html, header::CACHE_CONTROL).as_deref(), Some("no-cache"));
+        let spa = fetch(&app, "/some/client/route", true).await;
+        assert_eq!(h(&spa, header::CACHE_CONTROL).as_deref(), Some("no-cache"));
+        let missing = fetch(&app, "/assets/missing.js", true).await;
+        assert_eq!(h(&missing, header::CACHE_CONTROL).as_deref(), Some("no-cache"));
+        let sse = fetch(&app, "/api/stream", true).await;
+        assert_eq!(sse.status(), StatusCode::OK);
+        assert_eq!(h(&sse, header::CONTENT_ENCODING), None, "SSE must not be compressed");
+        let api = fetch(&app, "/api/sites", true).await;
+        assert_eq!(h(&api, header::CONTENT_ENCODING).as_deref(), Some("gzip"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
