@@ -50,6 +50,19 @@ export interface TelegramTest {
   message: string
 }
 
+/** GET /api/archive: the SQLite session archive on the server. */
+export interface ArchiveStatus {
+  enabled: boolean
+  /** File name only. */
+  path?: string
+  events: number
+  zone_counts: number
+  grid_frames: number
+  /** UTC timestamp of the oldest stored count or grid. */
+  oldest?: string
+  size_bytes?: number
+}
+
 export interface DataKept {
   stored: string[]
   never_stored: string[]

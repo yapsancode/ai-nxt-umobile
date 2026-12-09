@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
-import type { Alert, DataKept as DataKeptT, Frame, Space, ZoneRecord } from '../api/types'
+import type { Alert, ArchiveStatus, DataKept as DataKeptT, Frame, Space, ZoneRecord } from '../api/types'
 import { f1, f2, mmss, recordFor } from '../util'
 
 export function Pill({ tone, children, title, className = '' }: { tone: 'neutral' | 'amber' | 'red' | 'green'; children: React.ReactNode; title?: string; className?: string }) {
@@ -132,13 +132,23 @@ export function RecordsTable({ records }: { records: ZoneRecord[] }) {
   )
 }
 
+/** One line on where the live session is kept; the numbers come from GET /api/archive. */
+function archiveLine(a: ArchiveStatus): string {
+  if (!a.enabled) return 'Database off: this session is kept in memory only'
+  const n = (v: number) => v.toLocaleString('en-US')
+  const since = a.oldest ? ` · since ${new Date(a.oldest).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''
+  return `Stored in a SQLite database on this server · ${n(a.events)} events · ${n(a.zone_counts)} zone counts${since}`
+}
+
 export function DataKept({ defaultOpen = false }: { defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen)
   const [d, setD] = useState<DataKeptT | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [archive, setArchive] = useState<ArchiveStatus | null>(null)
   useEffect(() => {
     if (!open || d) return
     api.dataKept().then(setD).catch((e: Error) => setErr(e.message))
+    api.archive().then(setArchive).catch(() => setArchive(null))
   }, [open, d])
   return (
     <div className="card">
@@ -150,6 +160,7 @@ export function DataKept({ defaultOpen = false }: { defaultOpen?: boolean }) {
         <div className="datakept">
           {err && <div className="err">{err}</div>}
           {!d && !err && <p className="muted">Loading</p>}
+          {d && archive && <p className="mono muted">{archiveLine(archive)}</p>}
           {d && (
             <>
               <div>

@@ -60,25 +60,40 @@ pub(super) async fn test_telegram(State(s): State<Shared>) -> Json<TelegramTest>
     })
 }
 
-pub(super) async fn data_kept() -> Json<DataKept> {
+pub(super) async fn data_kept(State(s): State<Shared>) -> Json<DataKept> {
+    let archived = s.archive_status().await.enabled;
     Json(DataKept {
-        stored: vec![
-            "Counts per zone every 5 s (arrivals, waiting, passing)",
-            "Heat grid values (0.5 m cells, every 10 s)",
-            "Anonymous positions (x, y in metres) and track ids",
-            "Alerts, dispatches and checks with timestamps",
-        ],
+        stored: if archived {
+            vec![
+                "Counts per zone every 5 simulated seconds (arrivals, waiting, passing), in the SQLite database on this server",
+                "Heat grid values (0.5 m cells) every 10 simulated seconds, same database",
+                "Alerts, dispatches and checks with timestamps (the event list, restored after a restart)",
+                "Daily summaries per site, as files, for the staffing plan",
+            ]
+        } else {
+            vec![
+                "Database off: this session is kept in memory only",
+                "Daily summaries per site, as files, for the staffing plan",
+            ]
+        },
         never_stored: vec![
             "Video or camera images",
             "Faces or any biometric data",
+            "Individual people's positions or tracks",
             "Names, phone numbers or payment data",
         ],
         retention: vec![
-            "Raw counts and grids: 30 days",
-            "Minute and hour summaries: kept for reports",
+            "Zone counts and heat grids in the database: 30 days, then deleted",
+            "Events in the database: kept until the file is deleted; Reset starts a fresh list but does not delete them",
+            "Daily summaries: kept for reports",
             "Snap & suggest photos: face-blurred on the device, sent once to HY4, discarded after the answer",
         ],
     })
+}
+
+/// Is the session archive on, and what does it hold? File name only, never the full path.
+pub(super) async fn get_archive(State(s): State<Shared>) -> Json<crate::archive::Status> {
+    Json(s.archive_status().await)
 }
 
 #[cfg(test)]

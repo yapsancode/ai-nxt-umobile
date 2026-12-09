@@ -36,6 +36,7 @@ Endpoints (all JSON; dev server proxies /api to http://localhost:8080):
   POST /api/settings  Partial<Settings> & { api_key?: string } → Settings
   POST /api/settings/test                 → SettingsTest
   GET  /api/data-kept                     → DataKept
+  GET  /api/archive                       → ArchiveStatus   (session database on/off, row counts)
   POST /api/plan      PlanRequest         → PlanResult      (~1-3 s; runs several futures side by side)
   GET  /api/sites                         → SiteInfo[]      (built-in + custom floor plans)
   POST /api/site      { id }              → SiteInfo        (switch the live floor to this plan)

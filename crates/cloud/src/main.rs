@@ -3,6 +3,7 @@
 //! `web/src/api/types.ts`. If `web/dist` exists it is served at `/`.
 
 mod ai;
+mod archive;
 mod ask;
 mod auth;
 mod floor_alerts;
@@ -97,6 +98,20 @@ async fn main() {
     };
     tracing::info!("site: {}", space.name);
     let state = state::AppState::with_auth(space, store, auth);
+    // Session archive (SQLite). FLOWLINE_DB=<file> must work or startup fails; with nothing set the
+    // default file is tried and, if unusable, the server runs without it (the demo may be unattended).
+    let location = archive::Location::from_env(
+        std::env::var("FLOWLINE_DB").ok().as_deref(),
+        root.join("data").join("flowline.sqlite3"),
+    );
+    match archive::open(location, !state.auth.room_required(), 500).await {
+        Ok(Some((db, restored))) => state.set_archive(db, restored),
+        Ok(None) => {}
+        Err(message) => {
+            eprintln!("error: {message}");
+            std::process::exit(1);
+        }
+    }
     state.set_spaces_dir(spaces_dir);
     state.set_history_dir(history_dir(&root));
     tokio::spawn(state::run_sim_loop(state.clone()));

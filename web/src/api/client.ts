@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type {
+  ArchiveStatus,
   DataKept,
   Evaluation,
   Frame,
@@ -292,6 +293,7 @@ export const api = {
   join: (code: string, name: string, role: Role) =>
     local ? Promise.resolve(SOLO_ME) : http<Me>('/api/join', 'POST', { code, name, role }),
   leave: () => (local ? Promise.resolve({ ok: true }) : http<{ ok: boolean }>('/api/leave', 'POST', {})),
+  archive: () => (local ? needsServer('Data kept') : http<ArchiveStatus>('/api/archive')),
   dataKept: () => (local ? needsServer('Data kept') : http<DataKept>('/api/data-kept')),
 }
 

@@ -26,7 +26,7 @@ If code and these docs disagree, ask; don't silently change the plan.
 ## Stack (decided; don't swap without asking)
 
 - **Rust** (stable, edition 2024) workspace: tokio, axum (REST + SSE), serde, sqlx, thiserror.
-- **Storage (status 9 Dec)**: history is JSON day files in `data/history/` (28 days per site). PostgreSQL + TimescaleDB + PostGIS with `sqlx-cli` migrations is planned, not built.
+- **Storage (status 9 Dec)**: two layers. (1) Live session archive in **SQLite** (`crates/store`, sqlx with bundled SQLite, schema embedded and applied at startup; no service): incident events, zone counts every 5 simulated s, heat grids every 10 simulated s; counts and grids expire after 30 real days. Written by one writer task through a bounded queue, never from the sim tick. `FLOWLINE_DB=<file>` moves it (unusable explicit path: startup fails), `FLOWLINE_DB=off` disables it; with nothing set and `data/flowline.sqlite3` unusable, the server logs one warning and runs without it. `GET /api/archive` reports it. (2) Daily history summaries for the staffing plan, Ask and Results are JSON day files in `data/history/` (28 days per site). PostgreSQL + TimescaleDB + PostGIS for many sites is planned, not built. `crates/wasm` must never depend on `store` (sqlx does not build for wasm32).
 - **Web**: React + TypeScript + Vite in `web/`; three.js **r187** (WebGPURenderer + TSL), @react-three/fiber **v10 beta** (fallback v9), drei. Pin exact versions.
 - **AI**: AI is switchable in Settings: own API key (BYOK, OpenAI-compatible presets) or the WorkBuddy/CodeBuddy CLI (signed-in account or CODEBUDDY_API_KEY); built-in text is always the fallback. One dispatcher (`ai::complete`, `ai::describe_image`) picks API (`ai::chat`) or CLI (`ai/cli.rs`). Default API preset **Tencent HY4 Flash** via TokenHub (`https://tokenhub.tencentmaas.com/v1`, `hy4-flash`, key in `.env` as `TOKENHUB_API_KEY` or pasted in Settings); other presets: Gemini 4 Hydrogen, OpenRouter, DeepSeek V4.1 Flash, OpenAI, or Custom (`GET /api/ai/providers`).
   - Used for: recommendation card, Ask, staff brief, Telegram alert wording, and the one blurred video still (as an `image_url` message). Numbers never come from the model; always keep the built-in (simulator) text as the fallback when AI is off, there is no key or the call fails.
@@ -42,7 +42,7 @@ crates/
   sim/     simulated floor (Scenario Lab) + what-if engine; collision-free speed model; runs on any space
   cloud/   ingest, rules, LOS, alerts, forecast, axum API + SSE
   wasm/    the same engine compiled for the browser (solo mode, tuandev.app/flowline)
-  store/   (planned) sqlx repository, migrations
+  store/   SQLite session archive (sqlx, bundled SQLite; server only, never linked into wasm)
   mcp/     (planned) read-only MCP server for HY4/CodeBuddy tools
   edge/    (planned) live detector + tracker → records
 web/       dashboard (React + Vite + three.js)
@@ -86,7 +86,9 @@ Hermes Ultramarine: ground `#141412`, card `#1B1B19`, border `#2F2F2C`, text `#F
 ```
 # Rust (on Windows the build folder is set by CARGO_TARGET_DIR=D:/flowline-rust-target)
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                                  # 228 tests
+cargo test --workspace                                  # includes crates/store and crates/cloud/tests/sqlite_restart.rs (real server processes, temp files)
+cargo test -p cloud --test sqlite_restart               # events survive a restart; Reset starts a fresh list
+FLOWLINE_DB=off cargo run --release -p cloud            # no archive; FLOWLINE_DB=<file> picks the file (default data/flowline.sqlite3)
 cargo run --release -p cloud                            # API + SSE on http://localhost:8080
 PORT=8091 cargo run --release -p cloud                  # a second server on another port
 cargo run --release -p cloud -- gen-history --site demo-concourse --days 28 --seed 1
@@ -102,7 +104,7 @@ powershell -File scripts/publish-site.ps1              # republish tuandev.app/f
 ```
 
 Not built yet (leave out of the list until they exist): `docker compose up -d db`, `sqlx migrate run`.
-The PostgreSQL/TimescaleDB/PostGIS store is still on the plan; history is JSON day files in `data/history/`.
+The PostgreSQL/TimescaleDB/PostGIS store is still on the plan; the session archive is SQLite and daily history summaries are JSON day files in `data/history/`.
 See `docs/CHECKLIST.md` for what is done and what is missing.
 
 ## Working rules

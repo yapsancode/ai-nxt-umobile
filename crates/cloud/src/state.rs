@@ -142,6 +142,8 @@ pub struct Inner {
     pub recorder: crate::history::Recorder,
     /// Where finished live days are written (`None` in tests).
     pub history_store: Option<crate::history::HistoryStore>,
+    /// Queue to the session archive (SQLite); `None` when the archive is off. Never awaited.
+    archive: Option<crate::archive::Sink>,
     /// Wall-clock instant the alert level first reached Alert (until the next dispatch).
     alert_since: Option<Instant>,
     was_alert: bool,
@@ -165,6 +167,7 @@ impl Inner {
             roster: Default::default(),
             recorder: Default::default(),
             history_store: None,
+            archive: None,
             alert_since: None,
             was_alert: false,
             decisions: Vec::new(),
@@ -184,6 +187,9 @@ impl Inner {
                 }
             }
         }
+        if let Some(sink) = &mut self.archive {
+            new.iter().for_each(|event| sink.event(event));
+        }
         self.history.extend(new);
         if self.history.len() > HISTORY_CAP {
             let extra = self.history.len() - HISTORY_CAP;
@@ -193,7 +199,7 @@ impl Inner {
 
     pub fn log(&mut self, kind: &str, text: String) {
         self.drain();
-        self.history.push(HistoryEvent {
+        let event = HistoryEvent {
             clock: self.sim.clock(),
             t: self.sim.t(),
             kind: kind.into(),
@@ -201,7 +207,11 @@ impl Inner {
             passage_los: None,
             entrance_los: None,
             task_check: None,
-        });
+        };
+        if let Some(sink) = &mut self.archive {
+            sink.event(&event);
+        }
+        self.history.push(event);
         if self.history.len() > HISTORY_CAP {
             self.history.remove(0);
         }
@@ -220,6 +230,7 @@ impl Inner {
             self.was_alert = now_alert;
         }
         self.drain();
+        self.archive_sample();
         if let Some(day) = self.recorder.observe(&self.sim) {
             // end of the live clock day: keep its summary
             match self.history_store.as_ref().map(|s| s.write(&day)) {
@@ -227,6 +238,23 @@ impl Inner {
                 Some(Err(e)) => tracing::warn!("history: not written: {e}"),
                 None => {}
             }
+        }
+    }
+
+    /// Queue this moment's zone counts (and, every other sample, the heat grid) for the archive.
+    /// Only a few times per simulated minute; a queue slot is all it takes, no disk work.
+    fn archive_sample(&mut self) {
+        let Some(sink) = &mut self.archive else { return };
+        if sink.due(self.sim.t()) {
+            let snap = self.sim.snapshot();
+            sink.sample(snap.t, snap.records, snap.heat);
+        }
+    }
+
+    /// The dashboard timeline starts over; tell the archive so a restart does not bring it back.
+    fn archive_reset(&mut self) {
+        if let Some(sink) = &mut self.archive {
+            sink.reset();
         }
     }
 
@@ -250,6 +278,7 @@ impl Inner {
         // a reset starts a new story: drop the old history (and the sim's own start-up note)
         let _ = self.sim.take_history();
         self.history.clear();
+        self.archive_reset();
         self.tasks.clear();
         self.roster.clear_tasks();
         self.reset_observations();
@@ -272,6 +301,7 @@ impl Inner {
         self.sim = Sim::new(space, c);
         let _ = self.sim.take_history();
         self.history.clear();
+        self.archive_reset();
         self.tasks.clear();
         self.roster.clear_tasks();
         self.reset_observations();
@@ -306,6 +336,8 @@ pub struct AppState {
     /// token (`local` when open), oldest first.
     snapshots: Mutex<Vec<(String, Sim)>>,
     inner: Mutex<Inner>,
+    /// Read side of the session archive; unset when it is off.
+    archive: std::sync::OnceLock<crate::archive::Handle>,
     pub settings: Mutex<SettingsStore>,
     pub tx: broadcast::Sender<Arc<String>>,
     /// Same frames without the heat grid (`/api/stream?heat=0`).
@@ -357,6 +389,7 @@ impl AppState {
             auth,
             snapshots: Mutex::new(Vec::new()),
             inner: Mutex::new(Inner::new(space)),
+            archive: std::sync::OnceLock::new(),
             settings: Mutex::new(settings),
             tx,
             tx_no_heat,
@@ -372,6 +405,31 @@ impl AppState {
             warm_caches: std::sync::atomic::AtomicBool::new(false),
             cli_login_launcher: Mutex::new(crate::ai::cli::open_login_window),
         })
+    }
+
+    /// Start archiving the live session and show `restored` as the dashboard's event list.
+    /// Call once, before the sim loop starts.
+    pub fn set_archive(&self, db: store::Archive, restored: Vec<HistoryEvent>) {
+        let (sink, handle) = crate::archive::start(db);
+        let mut inner = self.lock();
+        let skip = restored.len().saturating_sub(HISTORY_CAP);
+        inner.history = restored.into_iter().skip(skip).collect();
+        inner.archive = Some(sink);
+        drop(inner);
+        let _ = self.archive.set(handle);
+    }
+
+    /// What `GET /api/archive` reports.
+    pub async fn archive_status(&self) -> crate::archive::Status {
+        match self.archive.get() {
+            Some(handle) => handle.status().await,
+            None => crate::archive::Status::off(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn archive_handle(&self) -> Option<&crate::archive::Handle> {
+        self.archive.get()
     }
 
     /// Read day summaries from `dir` and write the live sim's finished days there.

@@ -11,6 +11,7 @@ serde_json.workspace = true
 proto.workspace = true
 space.workspace = true
 sim.workspace = true
+store = { path = "../store" }
 tokio.workspace = true
 tokio-stream.workspace = true
 axum.workspace = true

@@ -28,7 +28,8 @@ Needs stable Rust and Node 22. Optional: an AI key (`TOKENHUB_API_KEY` in `.env`
 | Video clip -> tracks -> floor plan (`scripts/vision`) | Real, offline pipeline; not a live camera feed |
 | Count accuracy on the CUHK Mall dataset | Real: MAE 10.02 over 2,000 frames (undercounts dense crowds) |
 | History | 28 days per site of **synthetic** data, JSON day files |
-| Database, MCP tools, live camera ingest | **Not built** |
+| Live session archive | Real, in SQLite on the server: events, zone counts and heat grids (counts and grids kept 30 days). The values stored are simulated. Daily history summaries for the staffing plan are still files. Postgres/Timescale for many sites is planned. |
+| MCP tools, live camera ingest | **Not built** |
 
 ## Evaluation (simulated)
 

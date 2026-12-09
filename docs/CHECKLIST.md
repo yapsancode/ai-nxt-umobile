@@ -11,6 +11,7 @@ Waves: **W1** runs first in parallel; **W2** needs W1's engine/API; **W3** joins
 ## Decisions taken (change here if the team disagrees)
 
 - History store: JSON day files in `data/history/` behind one interface; Postgres later.
+- Live session archive: SQLite (`crates/store`, `data/flowline.sqlite3`; events, zone counts, heat grids; counts and grids 30 days); `GET /api/archive`.
 - Footage: CUHK Mall dataset (research use, cite the paper) for count accuracy; own simulated
   floor for the demo; a real filmed queue is optional if someone films one with permission.
 - 5G: architecture slide only, no live measurements.

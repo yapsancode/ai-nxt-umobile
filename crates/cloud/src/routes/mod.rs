@@ -1,6 +1,8 @@
 //! REST + SSE routes: exactly the endpoints listed at the bottom of `web/src/api/types.ts`.
 //! One module per area; this file only assembles the router.
 
+#[cfg(test)]
+mod archive_tests;
 mod ask;
 mod cli;
 mod common;
@@ -113,6 +115,7 @@ pub fn router(state: Shared, dist: Option<PathBuf>) -> Router {
         .route("/settings/test", post(settings::test_settings))
         .route("/settings/telegram-test", post(settings::test_telegram))
         .route("/data-kept", get(settings::data_kept))
+        .route("/archive", get(settings::get_archive))
         .route("/plan", post(plan::post_plan))
         .route("/health", get(team::health).options(team::health_options))
         .route("/join", post(team::join))

@@ -32,6 +32,18 @@ tuandev.app/flowline/ (always on)  --reads-->  flowline/live.json {url}  --Join-
 
 ## What is and isn't kept
 
-- Sessions, tasks and history live in the server's memory and end with the session. No database is
-  needed for a demo; when one is added it is optional and switched on by a connection setting.
+- `cargo run -p cloud` creates `data/flowline.sqlite3` on the host by itself; no database service or
+  Docker is needed. `FLOWLINE_DB=<file>` moves it and `FLOWLINE_DB=off` runs in memory only. If
+  `FLOWLINE_DB` is set and cannot be used, the server refuses to start. If it is not set and the
+  default file cannot be used, the server logs one warning and runs without the archive.
+- The server archives incident events, zone counts (every 5 simulated seconds) and heat grids (every
+  10). Counts and grids are deleted after 30 real days, checked at startup and while sampling. No
+  video, images or individual tracks are stored. Writes go through a queue to a separate task; if
+  the disk falls behind, samples are dropped and a warning is logged, the floor keeps running.
+  `GET /api/archive` shows what the file holds.
+- The local dashboard restores up to 500 recent events from earlier local runs at startup. Reset starts
+  a fresh visible list without deleting the archive. Each hosted room (`FLOWLINE_ROOM`) starts its own
+  timeline, so visitors cannot read another room's history. The active floor, unfinished tasks and
+  sign-ins are not restored. The in-browser solo demo and Simulate comparisons never write to it.
+- Tasks, sessions and the live floor itself live in memory and end with the session.
 - Environment: `FLOWLINE_ROOM` (room code), `FLOWLINE_PUBLIC=1`, `FLOWLINE_ADMIN_PIN`, `PORT`.

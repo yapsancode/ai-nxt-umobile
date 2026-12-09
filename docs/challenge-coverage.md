@@ -132,7 +132,7 @@ test `no_checkout_stays_frozen_on_a_wedged_customer`); the seeded evaluation is 
 3. **5G is simulated**, described on an architecture slide; no real SIM or slice measurement.
 4. **Layout A vs B comparison UI is not built.** The space-use card is built (9 Dec).
 5. **Not tested on a real iPad / touch**, and public 3D on a real GPU is unverified.
-6. **No database.** History is JSON day files in `data/history/`; Postgres/Timescale is planned. MCP tools are not built either.
+6. **Database is one SQLite file, not a multi-site store.** The live session (events, zone counts, heat grids) is archived in SQLite on the server; daily history summaries are still JSON day files in `data/history/`. Postgres/Timescale for many sites is planned. MCP tools are not built.
 7. **HY4 floor-plan drafting** works through the server only (not on the public in-browser site); there is no live camera ingest at the edge.
 
 Keep the brief's three beats as the demo spine; the extras sit on top, never replace them.

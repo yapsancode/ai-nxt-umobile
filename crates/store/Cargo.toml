@@ -1,0 +1,19 @@
+[package]
+name = "store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "SQLite archive of the live Flowline session (server only; never built for the browser)"
+
+[dependencies]
+# Bundled SQLite: no system library, no database service. sqlx does not build for wasm32, so
+# crates/wasm must never depend on this crate.
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "sqlite"] }
+sim.workspace = true
+proto.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+space.workspace = true
