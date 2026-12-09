@@ -221,6 +221,9 @@ export const api = {
       r === null ? null : Array.isArray(r) ? r : (r.days ?? []),
     ),
   historyProfile: (q: { site?: string; weekday?: string }) => optional(() => http<HistoryProfile>(`/api/history/profile?${new URLSearchParams(q as Record<string, string>).toString()}`)),
+  /** Where the first checkout's line would stand under each line option (metres); null when the
+   *  server has no such endpoint or in solo mode. */
+  linePreview: () => optional(() => http<Partial<Record<'normal' | 'folded' | 'into_aisle', [number, number][]>>>('/api/line-preview')),
   /** Upload a clip for analysis (server only): raw bytes, file name in a header. */
   videoUpload: async (file: File): Promise<{ job: string }> => {
     if (local) return needsServer('Video analysis')

@@ -38,6 +38,7 @@ pub fn router(state: Shared, dist: Option<PathBuf>) -> Router {
         .route("/spaces/{id}", delete(sites::delete_space))
         .route("/stream", get(live::stream))
         .route("/scenario", get(live::get_scenario).post(live::post_scenario))
+        .route("/line-preview", get(live::line_preview))
         .route("/whatif", get(plan::get_whatif))
         .route("/recommend", post(plan::recommend))
         .route("/dispatch", post(team::dispatch))

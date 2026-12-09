@@ -47,6 +47,20 @@ pub(super) async fn get_scenario(State(s): State<Shared>) -> Json<Value> {
     Json(sim::api::scenario_json(&s.lock().sim))
 }
 
+/// Where the first checkout's line would stand under each line option (first 24 places, metres),
+/// so Simulate can draw the path on the floor before the owner picks one.
+pub(super) async fn line_preview(State(s): State<Shared>) -> Json<Value> {
+    use sim::Barrier;
+    let inner = s.lock();
+    let l = &inner.sim.layout;
+    let take = |v: Vec<proto::Pt>| v.into_iter().take(24).collect::<Vec<_>>();
+    Json(serde_json::json!({
+        "normal": take(l.slots(0, Barrier::Straight, false)),
+        "folded": take(l.slots(0, Barrier::Folded, false)),
+        "into_aisle": take(l.slots(0, Barrier::Straight, true)),
+    }))
+}
+
 pub(super) async fn post_scenario(State(s): State<Shared>, Json(body): Json<Value>) -> ApiResult<Value> {
     let obj = body.as_object().ok_or_else(|| bad("expected a JSON object"))?;
     let preset = match obj.get("preset").filter(|v| !v.is_null()) {
