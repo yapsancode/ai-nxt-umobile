@@ -143,6 +143,7 @@ pub(super) fn panel_verdict(
     minutes: f64,
     peak_demand: f64,
     cap_end: f64,
+    freed: u32,
 ) -> String {
     let s = &run.summary;
     let mut gains = vec![];
@@ -162,6 +163,18 @@ pub(super) fn panel_verdict(
     let overloaded = peak_demand > cap_end - 0.2 && peak_demand > 0.5;
     let mut v = if !changed {
         "Nothing changes on the floor in this plan, so the result is the same as doing nothing.".to_string()
+    } else if freed > 0 && gains.is_empty() {
+        let who = if freed == 1 {
+            "a cashier".to_string()
+        } else {
+            format!("{freed} cashiers")
+        };
+        format!(
+            "{} frees {who} to restock or help on the floor, and the walkway and the waits stay about the same as keeping it open.",
+            run.label
+        )
+    } else if freed > 0 {
+        format!("{} frees a cashier, but: {}.", run.label, gains.join("; "))
     } else if gains.is_empty() {
         format!(
             "{} makes no real difference over these {minutes:.0} minutes: the walkway and the waits come out about the same as doing nothing.",

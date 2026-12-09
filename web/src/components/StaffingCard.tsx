@@ -9,6 +9,17 @@ const DAYS: { v: string; t: string }[] = [
   { v: 'weekday', t: 'Any weekday' },
 ]
 const TARGETS = [60, 120]
+const DAY_NAME: Record<string, string> = {
+  mon: 'Monday',
+  tue: 'Tuesday',
+  wed: 'Wednesday',
+  thu: 'Thursday',
+  fri: 'Friday',
+  sat: 'Saturday',
+  sun: 'Sunday',
+  weekday: 'weekday',
+}
+const dayName = (d: string) => DAY_NAME[d] ?? d
 
 const ROWS: { t: string; u: string; f: (o: DayOutcome) => string }[] = [
   { t: 'Cashier time at checkouts', u: 'h', f: (o) => (o.staff_min / 60).toFixed(1) },
@@ -111,8 +122,8 @@ export function StaffingCard() {
           <div className="headline">
             <b>
               {p.staff_min_saved >= 30
-                ? `Saves ${(p.staff_min_saved / 60).toFixed(1)} cashier-hours on a typical ${res.weekday}`
-                : `About the same cashier time on a typical ${res.weekday}`}
+                ? `Saves ${(p.staff_min_saved / 60).toFixed(1)} cashier-hours on a typical ${dayName(res.weekday)}`
+                : `About the same cashier time on a typical ${dayName(res.weekday)}`}
             </b>
             <span className="muted small">
               {' '}
@@ -121,7 +132,7 @@ export function StaffingCard() {
           </div>
           <PlanChart p={p} />
           <div className="muted small">
-            Bars: staffed checkouts open per 15 min (left axis). Line: customers per minute (peak {Math.max(...p.blocks.map((b) => b.customers_per_min)).toFixed(1)}/min). From {res.days_used} past {res.weekday} days{res.synthetic ? ' (synthetic history)' : ''}.
+            Bars: staffed checkouts open per 15 min (left axis). Line: customers per minute (peak {Math.max(...p.blocks.map((b) => b.customers_per_min)).toFixed(1)}/min). From {res.days_used} past {dayName(res.weekday)} days{res.synthetic ? ' (synthetic history)' : ''}.
           </div>
           <table className="tbl compact">
             <thead>

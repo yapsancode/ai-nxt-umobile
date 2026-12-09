@@ -288,7 +288,6 @@ export function Now() {
           <h4>Zones</h4>
           <ZoneRow icon="till" name={`Line · ${checkouts}`} chip={lineLevel} extra={<Spark trend={frame.trend} />}>
             {q.length} waiting · ~{mmss(q.est_wait_s)}
-            {busyText && <span className="muted" title="How busy each open staffed checkout was over the last 5 minutes"> · busy {busyText}</span>}
           </ZoneRow>
           <ZoneRow icon="arrows" name="Walkway" chip={pl}>
             {frame.passage.density.toFixed(2)} p/m² · {standing} standing
@@ -302,6 +301,11 @@ export function Now() {
           <h4>Forecast</h4>
           <div className="fc">{fc}</div>
           <div className="muted small">Arrivals {Math.round(f.arrivals_per_min)}/min · capacity {Math.round(f.capacity_per_min)}/min</div>
+          {busyText && (
+            <div className="muted small" title="Share of the last 5 minutes each open staffed checkout spent serving">
+              Checkouts busy {busyText}
+            </div>
+          )}
         </section>
 
         <section className="sec rec">

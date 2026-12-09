@@ -375,18 +375,21 @@ fn the_verdict_never_says_x_instead_of_x_and_admits_when_nothing_drains() {
         summary: sum,
     };
     // 8.4 and 7.9 min both print as "8 min": that is not a difference worth a sentence
-    let v = panel_verdict(&s(8.4, 100.0), &run(s(7.9, 100.0)), true, 15.0, 3.0, 12.0);
+    let v = panel_verdict(&s(8.4, 100.0), &run(s(7.9, 100.0)), true, 15.0, 3.0, 12.0, 0);
     assert!(!v.contains("instead of"), "{v}");
     assert!(v.contains("no real difference"), "{v}");
-    let v = panel_verdict(&s(9.0, 250.0), &run(s(1.0, 80.0)), true, 15.0, 3.0, 12.0);
+    let v = panel_verdict(&s(9.0, 250.0), &run(s(1.0, 80.0)), true, 15.0, 3.0, 12.0, 0);
     assert!(
         v.contains("walkway blocked 1 min instead of 9 min") && v.contains("average wait 1:20 instead of 4:10"),
         "{v}"
     );
     // utilisation at or above 1: nothing drains, so say so
-    let v = panel_verdict(&s(9.0, 250.0), &run(s(1.0, 80.0)), true, 15.0, 14.0, 12.0);
+    let v = panel_verdict(&s(9.0, 250.0), &run(s(1.0, 80.0)), true, 15.0, 14.0, 12.0, 0);
     assert!(v.contains("the line keeps growing"), "{v}");
-    let v = panel_verdict(&s(0.0, 20.0), &run(s(0.0, 20.0)), false, 15.0, 3.0, 12.0);
+    let v = panel_verdict(&s(0.0, 20.0), &run(s(0.0, 20.0)), false, 15.0, 3.0, 12.0, 0);
+    let freed = panel_verdict(&s(0.0, 20.0), &run(s(0.0, 22.0)), true, 15.0, 1.0, 6.0, 1);
+    assert!(freed.contains("frees a cashier"), "{freed}");
+    assert!(!freed.contains("no real difference"), "{freed}");
     assert!(v.starts_with("Nothing changes"), "{v}");
 }
 

@@ -114,7 +114,8 @@ pub(super) fn plan_panel(
         .fold((f64::MAX, 0.0_f64), |(lo, hi), v| (lo.min(v), hi.max(v)));
     // steady demand at the end of the run decides whether anything can drain (a short tour group does not)
     let end_demand = spec.panel.as_ref().map_or(0.0, |p| p.customers_at(minutes * 60.0));
-    let verdict = panel_verdict(&baseline.summary, &mine, changed, minutes, end_demand, cap_end);
+    let freed = start.lanes_open().saturating_sub(after.lanes_open());
+    let verdict = panel_verdict(&baseline.summary, &mine, changed, minutes, end_demand, cap_end, freed);
     let n_open = start.lanes_open().max(1);
     let n_self = start.layout.kinds.len() - start.layout.n_staffed;
     let lanes_txt = {
