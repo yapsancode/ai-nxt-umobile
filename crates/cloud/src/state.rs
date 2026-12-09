@@ -25,6 +25,17 @@ pub enum TaskStatus {
     Declined,
 }
 
+/// The phone card's state: `status` above stays for older clients, this one adds `on_way` and `cant`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskState {
+    Sent,
+    Accepted,
+    OnWay,
+    Done,
+    Cant,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Task {
     pub id: u32,
@@ -33,6 +44,14 @@ pub struct Task {
     pub title: String,
     pub zone: String,
     pub status: TaskStatus,
+    pub state: TaskState,
+    /// Why the person could not do it (state `cant`).
+    pub cant_reason: Option<String>,
+    /// Team member id the task was given to; null = everyone, first to accept takes it.
+    pub assignee: Option<String>,
+    pub assignee_name: Option<String>,
+    /// Where on the floor (metres) for the pin on the card.
+    pub pin: crate::team::Place,
     pub created: String,
     pub ack: Option<String>,
     pub done: Option<String>,
@@ -109,6 +128,12 @@ pub struct Inner {
     pub history: Vec<HistoryEvent>,
     pub tasks: Vec<Task>,
     pub next_task_id: u32,
+    /// Who is on shift (survives a scenario reset; their task links do not).
+    pub roster: crate::team::Roster,
+    /// Summarises the live clock day for the history store.
+    pub recorder: crate::history::Recorder,
+    /// Where finished live days are written (`None` in tests).
+    pub history_store: Option<crate::history::HistoryStore>,
     /// Wall-clock instant the alert level first reached Alert (until the next dispatch).
     alert_since: Option<Instant>,
     was_alert: bool,
@@ -126,6 +151,9 @@ impl Inner {
             history: Vec::new(),
             tasks: Vec::new(),
             next_task_id: 1,
+            roster: Default::default(),
+            recorder: Default::default(),
+            history_store: None,
             alert_since: None,
             was_alert: false,
             decisions: Vec::new(),
@@ -172,6 +200,14 @@ impl Inner {
             self.was_alert = now_alert;
         }
         self.drain();
+        if let Some(day) = self.recorder.observe(&self.sim) {
+            // end of the live clock day: keep its summary
+            match self.history_store.as_ref().map(|s| s.write(&day)) {
+                Some(Ok(p)) => tracing::info!("history: wrote {}", p.display()),
+                Some(Err(e)) => tracing::warn!("history: not written: {e}"),
+                None => {}
+            }
+        }
     }
 
     /// Called on dispatch: record how long the alert waited for a decision.
@@ -195,6 +231,7 @@ impl Inner {
         let _ = self.sim.take_history();
         self.history.clear();
         self.tasks.clear();
+        self.roster.clear_tasks();
         self.link.clear();
         self.alert_since = None;
         self.was_alert = false;
@@ -216,6 +253,7 @@ impl Inner {
         let _ = self.sim.take_history();
         self.history.clear();
         self.tasks.clear();
+        self.roster.clear_tasks();
         self.link.clear();
         self.alert_since = None;
         self.was_alert = false;
@@ -241,6 +279,10 @@ pub struct AppState {
     pub http: reqwest::Client,
     /// Where custom floor plans are saved (`data/spaces`); `None` keeps them in memory (tests).
     spaces_dir: Mutex<Option<PathBuf>>,
+    /// Where day summaries live (`data/history`); `None` = no history (tests).
+    history: Mutex<Option<crate::history::HistoryStore>>,
+    /// Replaces the HY4 text model for Ask (tests); `None` = built from the settings.
+    pub ask_model: Mutex<Option<Arc<dyn crate::ask::TextModel>>>,
 }
 
 /// Why a custom floor plan could not be deleted.
@@ -269,7 +311,32 @@ impl AppState {
             tx,
             http: reqwest::Client::new(),
             spaces_dir: Mutex::new(None),
+            history: Mutex::new(None),
+            ask_model: Mutex::new(None),
         })
+    }
+
+    /// Read day summaries from `dir` and write the live sim's finished days there.
+    pub fn set_history_dir(&self, dir: PathBuf) {
+        let store = crate::history::HistoryStore::new(dir);
+        self.lock().history_store = Some(store.clone());
+        *self.history.lock().unwrap_or_else(|e| e.into_inner()) = Some(store);
+    }
+
+    pub fn history_store(&self) -> Option<crate::history::HistoryStore> {
+        self.history.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Apply who is online now to the roster (dropped devices go offline; their task goes back).
+    pub fn sweep_team(&self) {
+        let open_mode = !self.auth.room_required();
+        let mut inner = self.lock();
+        crate::team::sweep(
+            &mut inner,
+            open_mode,
+            |t| self.auth.is_online(t),
+            |t| self.auth.idle_s(t),
+        );
     }
 
     /// Lock the floor state; a poisoned lock still holds valid data, so keep serving.
@@ -375,6 +442,9 @@ pub async fn run_sim_loop(state: Shared) {
     loop {
         tick.tick().await;
         n += 1;
+        if n.is_multiple_of(20) {
+            state.sweep_team();
+        }
         let mut inner = state.lock();
         if n.is_multiple_of(2) {
             let c = inner.sim.controls();

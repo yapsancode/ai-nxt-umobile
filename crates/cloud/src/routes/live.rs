@@ -8,7 +8,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use serde_json::Value;
-use sim::{HistoryEvent, Preset, ScenarioEvent};
+use sim::{Preset, ScenarioEvent};
 use std::convert::Infallible;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
@@ -82,12 +82,6 @@ pub(super) async fn post_scenario(State(s): State<Shared>, Json(body): Json<Valu
     }
     inner.drain();
     Ok(Json(sim::api::scenario_json(&inner.sim)))
-}
-
-pub(super) async fn get_history(State(s): State<Shared>) -> Json<Vec<HistoryEvent>> {
-    let mut inner = s.lock();
-    inner.drain();
-    Json(inner.history.clone())
 }
 
 #[cfg(test)]

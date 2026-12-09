@@ -1,10 +1,13 @@
 //! REST + SSE routes: exactly the endpoints listed at the bottom of `web/src/api/types.ts`.
 //! One module per area; this file only assembles the router.
 
+mod ask;
 mod common;
 mod eval;
+mod history;
 mod live;
 mod plan;
+mod roster;
 mod settings;
 mod sites;
 mod team;
@@ -35,11 +38,21 @@ pub fn router(state: Shared, dist: Option<PathBuf>) -> Router {
         .route("/whatif", get(plan::get_whatif))
         .route("/recommend", post(plan::recommend))
         .route("/dispatch", post(team::dispatch))
-        .route("/tasks", get(team::get_tasks))
+        .route("/tasks", get(team::get_tasks).post(team::dispatch))
+        .route("/tasks/{id}/on_way", post(team::on_way))
+        .route("/team", get(roster::get_team))
+        .route("/team/places", get(roster::get_places))
+        .route("/team/location", post(roster::post_location))
+        .route("/team/suggest", get(roster::suggest))
+        .route("/team/roster", post(roster::set_roster))
+        .route("/team/remove", post(roster::remove))
+        .route("/join-qr", get(roster::join_qr))
+        .route("/ask", post(ask::post_ask))
+        .route("/history/profile", get(history::get_profile))
         .route("/tasks/{id}/ack", post(team::ack))
         .route("/tasks/{id}/done", post(team::done))
         .route("/tasks/{id}/decline", post(team::decline))
-        .route("/history", get(live::get_history))
+        .route("/history", get(history::get_history))
         .route("/evaluation", get(eval::get_evaluation))
         .route("/settings", get(settings::get_settings).post(settings::post_settings))
         .route("/settings/test", post(settings::test_settings))

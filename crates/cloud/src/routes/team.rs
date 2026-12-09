@@ -1,10 +1,13 @@
 //! The floor team: dispatching and acknowledging tasks, joining the room, and health.
+//! The roster endpoints (who is on shift, where, nearest free person) are in `roster.rs`.
 
 use super::common::*;
 use crate::auth::{self, ApiErr as ApiError, Ctx, Role};
-use crate::state::{Shared, TASK_ZONE, Task, TaskStatus};
+use crate::state::{Inner, Shared, TASK_ZONE, Task, TaskState, TaskStatus};
+use crate::team::{MemberStatus, pin_for};
 use axum::Extension;
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{AppendHeaders, IntoResponse, Response};
@@ -15,6 +18,9 @@ use serde_json::{Value, json};
 pub(super) struct DispatchBody {
     #[serde(with = "crate::ids")]
     action: WhatIfId,
+    /// Team member id. Absent = everyone: the first to accept takes it.
+    #[serde(default)]
+    assignee: Option<String>,
 }
 
 pub(super) async fn dispatch(
@@ -22,14 +28,42 @@ pub(super) async fn dispatch(
     Extension(ctx): Extension<Ctx>,
     Json(b): Json<DispatchBody>,
 ) -> ApiResult<Task> {
+    s.sweep_team();
     let mut inner = s.lock();
+    let who = match &b.assignee {
+        None => None,
+        Some(id) => {
+            let m = inner
+                .roster
+                .get(id)
+                .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("no team member {id}")))?;
+            match m.status {
+                MemberStatus::Offline => {
+                    return Err(ApiError(StatusCode::CONFLICT, format!("{} is offline", m.name)));
+                }
+                MemberStatus::OnTask => {
+                    return Err(ApiError(
+                        StatusCode::CONFLICT,
+                        format!("{} is already on a task", m.name),
+                    ));
+                }
+                MemberStatus::Free => Some((m.id.clone(), m.name.clone())),
+            }
+        }
+    };
     inner.note_dispatch();
+    let pin = pin_for(&inner.sim.space, b.action);
     let task = Task {
         id: inner.next_task_id,
         action: b.action,
         title: b.action.task_title().to_string(),
         zone: TASK_ZONE.to_string(),
         status: TaskStatus::Sent,
+        state: TaskState::Sent,
+        cant_reason: None,
+        assignee: who.as_ref().map(|w| w.0.clone()),
+        assignee_name: who.as_ref().map(|w| w.1.clone()),
+        pin,
         created: inner.sim.clock(),
         ack: None,
         done: None,
@@ -39,54 +73,165 @@ pub(super) async fn dispatch(
     };
     inner.next_task_id += 1;
     inner.tasks.push(task.clone());
-    inner.log("dispatch", format!("Sent to floor team: {}", task.title));
+    let text = match &who {
+        Some((_, name)) => format!("Sent to {name}: {}", task.title),
+        None => format!("Sent to floor team: {}", task.title),
+    };
+    if let Some((id, _)) = &who
+        && let Some(m) = inner.roster.get_mut(id)
+    {
+        m.status = MemberStatus::OnTask;
+        m.task_id = Some(task.id);
+        m.task_since = Some(auth::iso_now());
+    }
+    inner.log("dispatch", text);
     Ok(Json(task))
 }
 
 pub(super) async fn get_tasks(State(s): State<Shared>) -> Json<Vec<Task>> {
+    s.sweep_team();
     Json(s.lock().tasks.clone())
 }
 
-/// Move a task to `next` if its current status allows it.
-pub(super) fn transition(s: &Shared, who: Option<String>, id: u32, next: TaskStatus) -> ApiResult<Task> {
-    use TaskStatus::*;
-    let mut inner = s.lock();
+/// Who is acting on a task.
+pub(super) struct Actor {
+    pub name: Option<String>,
+    /// Their team member id (room mode, staff).
+    pub member: Option<String>,
+    /// Managers (and the single local user in open mode) may act for anyone.
+    pub manager: bool,
+}
+
+pub(super) fn actor(s: &Shared, ctx: &Ctx) -> Actor {
+    let manager = s.auth.whoami(&ctx.key).map(|(_, r)| r == Role::Manager).unwrap_or(true);
+    Actor {
+        name: ctx.name.clone(),
+        member: s.lock().roster.by_token(&ctx.key).map(|m| m.id.clone()),
+        manager,
+    }
+}
+
+pub(super) enum Step {
+    Accept,
+    OnWay,
+    Done,
+    Cant(Option<String>),
+}
+
+fn state_word(t: &Task) -> String {
+    format!("{:?}", t.status).to_lowercase()
+}
+
+/// Move a task one step if its current state allows it.
+pub(super) fn transition(s: &Shared, who: &Actor, id: u32, step: Step) -> ApiResult<Task> {
+    s.sweep_team();
+    let mut guard = s.lock();
+    let inner: &mut Inner = &mut guard;
     let clock = inner.sim.clock();
     let task = inner
         .tasks
         .iter_mut()
         .find(|t| t.id == id)
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("no task {id}")))?;
-    let allowed = match next {
-        Acknowledged => task.status == Sent,
-        Done => matches!(task.status, Sent | Acknowledged),
-        Declined => matches!(task.status, Sent | Acknowledged),
-        Sent => false,
+    // first to accept wins: anyone later is told it is taken (not "this task is for ...")
+    if matches!(step, Step::Accept) && task.status != TaskStatus::Sent {
+        let by = task
+            .assignee_name
+            .as_deref()
+            .map(|n| format!(" by {n}"))
+            .unwrap_or_default();
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            format!("task {id} is already {}{by}", state_word(task)),
+        ));
+    }
+    if let Some(a) = &task.assignee
+        && !who.manager
+        && who.member.as_deref() != Some(a)
+    {
+        let name = task.assignee_name.clone().unwrap_or_default();
+        return Err(ApiError(StatusCode::FORBIDDEN, format!("This task is for {name}")));
+    }
+    let allowed = match &step {
+        Step::Accept => task.status == TaskStatus::Sent,
+        Step::OnWay => task.state == TaskState::Accepted,
+        Step::Done | Step::Cant(_) => matches!(task.status, TaskStatus::Sent | TaskStatus::Acknowledged),
     };
     if !allowed {
         return Err(ApiError(
             StatusCode::CONFLICT,
-            format!("task {id} is already {:?}", task.status).to_lowercase(),
+            format!("task {id} is already {}", state_word(task)),
         ));
     }
-    task.status = next;
-    task.acted_by = who.clone();
-    match next {
-        Acknowledged => {
-            task.ack = Some(clock);
-            task.ack_by = who;
+    if matches!(step, Step::Accept)
+        && task.assignee.is_none()
+        && let Some(mid) = &who.member
+    {
+        // first to accept takes an everyone-task, unless they are already busy
+        let m = inner.roster.get_mut(mid);
+        match m {
+            Some(m) if m.task_id.is_some() => {
+                return Err(ApiError(
+                    StatusCode::CONFLICT,
+                    "finish your current task first".to_string(),
+                ));
+            }
+            Some(m) => {
+                m.status = MemberStatus::OnTask;
+                m.task_id = Some(task.id);
+                m.task_since = Some(auth::iso_now());
+                task.assignee = Some(m.id.clone());
+                task.assignee_name = Some(m.name.clone());
+            }
+            None => {}
         }
-        Done => task.done = Some(clock),
-        _ => {}
+    }
+    task.acted_by = who.name.clone();
+    match &step {
+        Step::Accept => {
+            task.status = TaskStatus::Acknowledged;
+            task.state = TaskState::Accepted;
+            task.ack = Some(clock);
+            task.ack_by = who.name.clone();
+        }
+        Step::OnWay => task.state = TaskState::OnWay,
+        Step::Done => {
+            task.status = TaskStatus::Done;
+            task.state = TaskState::Done;
+            task.done = Some(clock);
+        }
+        Step::Cant(reason) => {
+            task.status = TaskStatus::Declined;
+            task.state = TaskState::Cant;
+            task.cant_reason = reason.clone();
+        }
     }
     let task = task.clone();
-    let (kind, text) = match next {
-        Acknowledged => ("ack", format!("Floor team acknowledged: {}", task.title)),
-        Done => ("done", format!("Floor team done: {}", task.title)),
-        _ => ("check", format!("Floor team declined: {}", task.title)),
+    if matches!(step, Step::Done | Step::Cant(_))
+        && let Some(m) = task.assignee.as_deref().and_then(|a| inner.roster.get_mut(a))
+        && m.task_id == Some(task.id)
+    {
+        m.task_id = None;
+        m.task_since = None;
+        if m.status == MemberStatus::OnTask {
+            m.status = MemberStatus::Free;
+        }
+    }
+    let by = task.assignee_name.clone().unwrap_or_else(|| "Floor team".into());
+    let (kind, text) = match &step {
+        Step::Accept => ("ack", format!("{by} acknowledged: {}", task.title)),
+        Step::OnWay => ("ack", format!("{by} is on the way: {}", task.title)),
+        Step::Done => ("done", format!("{by} done: {}", task.title)),
+        Step::Cant(r) => (
+            "check",
+            match r {
+                Some(r) => format!("{by} can't: {} ({r})", task.title),
+                None => format!("{by} declined: {}", task.title),
+            },
+        ),
     };
     inner.log(kind, text);
-    if next == Done {
+    if matches!(step, Step::Done) {
         // The floor changes now; the sim logs the passage and entrance checks itself.
         inner.sim.apply_action(task.action);
         inner.drain();
@@ -95,21 +240,38 @@ pub(super) fn transition(s: &Shared, who: Option<String>, id: u32, next: TaskSta
 }
 
 pub(super) async fn ack(State(s): State<Shared>, Extension(c): Extension<Ctx>, Path(id): Path<u32>) -> ApiResult<Task> {
-    transition(&s, c.name, id, TaskStatus::Acknowledged)
+    transition(&s, &actor(&s, &c), id, Step::Accept)
+}
+pub(super) async fn on_way(
+    State(s): State<Shared>,
+    Extension(c): Extension<Ctx>,
+    Path(id): Path<u32>,
+) -> ApiResult<Task> {
+    transition(&s, &actor(&s, &c), id, Step::OnWay)
 }
 pub(super) async fn done(
     State(s): State<Shared>,
     Extension(c): Extension<Ctx>,
     Path(id): Path<u32>,
 ) -> ApiResult<Task> {
-    transition(&s, c.name, id, TaskStatus::Done)
+    transition(&s, &actor(&s, &c), id, Step::Done)
 }
+/// "Can't": the body may carry `{ "reason": "..." }` (at most 120 characters).
 pub(super) async fn decline(
     State(s): State<Shared>,
     Extension(c): Extension<Ctx>,
     Path(id): Path<u32>,
+    body: Bytes,
 ) -> ApiResult<Task> {
-    transition(&s, c.name, id, TaskStatus::Declined)
+    let reason = serde_json::from_slice::<Value>(&body)
+        .ok()
+        .and_then(|v| {
+            v.get("reason")
+                .and_then(Value::as_str)
+                .map(crate::team::clean_name_long)
+        })
+        .filter(|r| !r.is_empty());
+    transition(&s, &actor(&s, &c), id, Step::Cant(reason))
 }
 
 #[derive(serde::Deserialize)]
@@ -119,8 +281,9 @@ pub(super) struct JoinBody {
     role: Role,
 }
 
-pub(super) fn me_json(name: &str, role: Role, room: Option<&str>) -> Value {
-    json!({ "name": name, "role": role, "room": room })
+/// `member` is the caller's team member id (staff in a room), else null.
+pub(super) fn me_json(name: &str, role: Role, room: Option<&str>, member: Option<&str>) -> Value {
+    json!({ "name": name, "role": role, "room": room, "member": member })
 }
 
 /// Open a session. The code is the only secret; the cookie it sets is HttpOnly.
@@ -130,7 +293,11 @@ pub(super) async fn join(
     Json(b): Json<JoinBody>,
 ) -> Result<Response, ApiError> {
     let (token, name) = s.auth.join(&b.code, &b.name, b.role)?;
-    let body = Json(me_json(&name, b.role, s.auth.room()));
+    // staff become team members (claiming a name the manager typed, if it matches)
+    let member = (b.role == Role::Staff)
+        .then(|| s.lock().roster.join(&name, &token))
+        .flatten();
+    let body = Json(me_json(&name, b.role, s.auth.room(), member.as_deref()));
     Ok((
         AppendHeaders([(header::SET_COOKIE, auth::set_cookie(&token, &headers))]),
         body,
@@ -140,11 +307,15 @@ pub(super) async fn join(
 
 pub(super) async fn me(State(s): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
     if s.auth.room().is_none() {
-        return Ok(Json(me_json("This device", Role::Manager, None)));
+        return Ok(Json(me_json("This device", Role::Manager, None, None)));
     }
+    let token = auth::token_from(&headers).unwrap_or_default();
     s.auth
-        .whoami(&auth::token_from(&headers).unwrap_or_default())
-        .map(|(n, r)| Json(me_json(&n, r, s.auth.room())))
+        .whoami(&token)
+        .map(|(n, r)| {
+            let member = s.lock().roster.by_token(&token).map(|m| m.id.clone());
+            Json(me_json(&n, r, s.auth.room(), member.as_deref()))
+        })
         .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "join required"))
 }
 

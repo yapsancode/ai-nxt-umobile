@@ -23,6 +23,8 @@ const COOKIE_MAX_AGE_S: u64 = 12 * 3600;
 const MAX_SESSIONS: usize = 200;
 /// Failed joins allowed per minute, server-wide: a 4-digit code must not be guessable.
 const JOIN_FAILS_PER_MIN: usize = 10;
+/// A device with no open stream and no request for this long counts as offline.
+pub const OFFLINE_AFTER: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -72,10 +74,16 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Seconds since the epoch as an ISO-8601 UTC string (no extra dependency).
 pub fn iso_now() -> String {
+    iso_ago(0)
+}
+
+/// The time `ago_s` seconds before now, as an ISO-8601 UTC string.
+pub fn iso_ago(ago_s: u64) -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
-        .unwrap_or(0) as i64;
+        .unwrap_or(0) as i64
+        - ago_s as i64;
     let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
     // civil-from-days (Howard Hinnant)
     let z = days + 719_468;
@@ -234,6 +242,35 @@ impl Auth {
         }
     }
 
+    /// Is this session present: an open stream, or a request within [`OFFLINE_AFTER`]? A token the
+    /// server no longer knows (left, or evicted) is not.
+    pub fn is_online(&self, token: &str) -> bool {
+        lock(&self.sessions)
+            .get(token)
+            .is_some_and(|s| s.streams > 0 || s.last_seen.elapsed() < OFFLINE_AFTER)
+    }
+
+    /// Seconds since this session was last heard from (an open stream counts as now).
+    pub fn idle_s(&self, token: &str) -> Option<u64> {
+        lock(&self.sessions).get(token).map(|s| {
+            if s.streams > 0 {
+                0
+            } else {
+                s.last_seen.elapsed().as_secs()
+            }
+        })
+    }
+
+    /// Test hook: pretend the session was last heard from `secs` ago.
+    #[cfg(test)]
+    pub fn backdate(&self, token: &str, secs: u64) {
+        if let Some(s) = lock(&self.sessions).get_mut(token) {
+            s.last_seen = Instant::now()
+                .checked_sub(Duration::from_secs(secs))
+                .expect("monotonic clock has run long enough");
+        }
+    }
+
     /// Sessions with at least one open stream, oldest first.
     pub fn devices(&self) -> Vec<Device> {
         let mut v: Vec<Device> = lock(&self.sessions)
@@ -352,14 +389,20 @@ pub fn clear_cookie(headers: &HeaderMap) -> String {
 /// What a staff member may call (path is relative to `/api`).
 fn staff_allowed(method: &Method, path: &str) -> bool {
     if method == Method::GET {
-        return matches!(path, "/space" | "/sites" | "/stream" | "/tasks" | "/history");
+        return matches!(
+            path,
+            "/space" | "/sites" | "/stream" | "/tasks" | "/history" | "/team/places"
+        );
     }
     if method == Method::POST {
         let p: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+        if p == ["team", "location"] {
+            return true;
+        }
         return p.len() == 3
             && p[0] == "tasks"
             && p[1].parse::<u32>().is_ok()
-            && matches!(p[2], "ack" | "done" | "decline");
+            && matches!(p[2], "ack" | "on_way" | "done" | "decline");
     }
     false
 }

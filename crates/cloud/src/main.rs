@@ -3,12 +3,15 @@
 //! `web/src/api/types.ts`. If `web/dist` exists it is served at `/`.
 
 mod ai;
+mod ask;
 mod auth;
+mod history;
 mod ids;
 mod link;
 mod routes;
 mod settings;
 mod state;
+mod team;
 
 use settings::{SettingsStore, read_dotenv};
 use std::path::{Path, PathBuf};
@@ -22,8 +25,22 @@ fn workspace_root() -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
+/// `FLOWLINE_HISTORY_DIR` moves the history folder (a test server must not write into `data/history`).
+fn history_dir(root: &Path) -> PathBuf {
+    std::env::var("FLOWLINE_HISTORY_DIR")
+        .ok()
+        .filter(|d| !d.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("data").join("history"))
+}
+
 #[tokio::main]
 async fn main() {
+    // `cloud gen-history ...` writes synthetic history days and exits; it never starts the server
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("gen-history") {
+        std::process::exit(history::run_cli(&args[1..], history_dir(&workspace_root())));
+    }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
@@ -65,6 +82,7 @@ async fn main() {
     tracing::info!("site: {}", space.name);
     let state = state::AppState::with_auth(space, store, auth);
     state.set_spaces_dir(spaces_dir);
+    state.set_history_dir(history_dir(&root));
     tokio::spawn(state::run_sim_loop(state.clone()));
 
     let dist = root.join("web").join("dist");
