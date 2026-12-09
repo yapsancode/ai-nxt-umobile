@@ -306,7 +306,12 @@ pub async fn test_connection(client: &reqwest::Client, cfg: &AiConfig) -> crate:
     let model = cfg.fast_model.clone();
     let started = Instant::now();
     let msgs = json!([{"role": "user", "content": "Reply with OK."}]);
-    let res = chat(client, cfg, ModelTier::Fast, msgs, 64, false).await;
+    // A host testing a key can wait for a cold model. Live advice and dispatch keep their own deadlines.
+    let probe = AiConfig {
+        timeout_s: cfg.timeout_s.max(60),
+        ..cfg.clone()
+    };
+    let res = chat(client, &probe, ModelTier::Fast, msgs, 64, false).await;
     let latency_ms = started.elapsed().as_millis() as u64;
     let (ok, message) = match res {
         Ok(_) => (true, format!("Connected. {model} replied in {latency_ms} ms.")),
@@ -573,6 +578,33 @@ mod tests {
             "yo"
         );
         assert_eq!(codebuddy_text("plain"), "plain");
+    }
+
+    #[tokio::test]
+    async fn connection_test_waits_past_the_live_request_timeout() {
+        use axum::{Json, Router, routing::post};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let mock = Router::new().route(
+            "/chat/completions",
+            post(|| async {
+                tokio::time::sleep(Duration::from_millis(1400)).await;
+                Json(json!({"choices":[{"message":{"content":"OK"}}]}))
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+        let mut cfg = crate::settings::SettingsStore::load(None, None).ai_config();
+        cfg.base_url = base;
+        cfg.api_key = Some("test-key".into());
+        cfg.timeout_s = 1;
+        let client = reqwest::Client::new();
+        let (test, live) = tokio::join!(
+            test_connection(&client, &cfg),
+            chat(&client, &cfg, ModelTier::Fast, json!([]), 64, false)
+        );
+        assert!(test.ok, "{}", test.message);
+        assert_eq!(live.unwrap_err(), "Timed out after 1 s");
+        server.abort();
     }
 
     #[tokio::test]
