@@ -24,7 +24,9 @@ const optSubs = new Set<() => void>()
 
 /** On a public link we cannot trust WebGPU: it can report a working adapter and still draw nothing.
  * Start with the flat SVG plan (always renders) and let the visitor opt into 3D. On localhost,
- * where the demo laptop has a real GPU, 3D stays the default. `?2d` / `?3d` override. */
+ * where the demo laptop has a real GPU, 3D stays the default. A phone-sized screen always starts on
+ * the flat plan: it is lighter and its labels stay readable in a small stage. `?2d` / `?3d` and the
+ * person's own choice (the 3D / 2D plan buttons) override. */
 function preferFlat(): boolean {
   try {
     const q = new URLSearchParams(window.location.search)
@@ -33,6 +35,7 @@ function preferFlat(): boolean {
     const saved = localStorage.getItem(OPT3D)
     if (saved === '1') return false
     if (saved === '0') return true
+    if (window.matchMedia('(max-width: 760px)').matches) return true
     return !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname)
   } catch {
     return false
