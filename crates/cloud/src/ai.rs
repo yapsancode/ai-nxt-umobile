@@ -230,6 +230,12 @@ pub async fn chat(
         if tier == ModelTier::Fast && cfg.base_url.trim_end_matches('/') == "https://api.deepseek.com" {
             body["thinking"] = json!({"type": "disabled"});
         }
+        if model == "gemini-4-hydrogen" && cfg.base_url.trim_end_matches('/') == "https://generativelanguage.googleapis.com/v1beta/openai" {
+            body["reasoning_effort"] = json!("low");
+            // Hydrogen's token budget includes thinking as well as the requested text.
+            body["max_tokens"] = json!(max_tokens.max(1024));
+            body.as_object_mut().expect("chat body").remove("temperature");
+        }
         if tier == ModelTier::Fast
             && model == "hy4-flash"
             && cfg.base_url.trim_end_matches('/') == crate::settings::TOKENHUB_URL
@@ -330,7 +336,7 @@ async fn run_codebuddy(cfg: &AiConfig, prompt: &str) -> Result<String, String> {
     use tokio::process::Command;
     let spawn = |cmd: &str| {
         Command::new(cmd)
-            .args(["-p", prompt, "--output-format", "json"])
+            .args(["-p", prompt, "--output-format", "json", "--model", &cfg.deep_model])
             .kill_on_drop(true)
             .stdin(std::process::Stdio::null())
             .output()

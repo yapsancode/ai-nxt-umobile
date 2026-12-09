@@ -2,9 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, personalAI } from '../api/client'
 import type { ProviderPreset } from '../api/types'
 
-export function PersonalAI() {
+export function PersonalAI({ presets }: { presets: ProviderPreset[] }) {
   const [active, setActive] = useState(personalAI.current)
-  const [presets, setPresets] = useState<ProviderPreset[]>([])
   const [provider, setProvider] = useState('')
   const [base, setBase] = useState('')
   const [model, setModel] = useState('')
@@ -15,11 +14,6 @@ export function PersonalAI() {
 
   useEffect(() => {
     mounted.current = true
-    api.providers().then((items) => {
-      if (mounted.current) setPresets(items)
-    }).catch((e: Error) => {
-      if (mounted.current) setError(e.message)
-    })
     return () => { mounted.current = false }
   }, [])
 

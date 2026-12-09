@@ -73,6 +73,7 @@ pub fn router(state: Shared, dist: Option<PathBuf>) -> Router {
         .route("/settings", get(get_settings).post(post_settings))
         .route("/settings/test", post(test_settings))
         .route("/ai/providers", get(async || Json(PRESETS)))
+        .route("/ai/team", get(team_models))
         .route("/ai/test", post(test_personal))
         .route("/data-kept", get(data_kept))
         .route("/plan", post(post_plan))
@@ -568,6 +569,18 @@ async fn health_options() -> Response {
 
 async fn get_settings(State(s): State<Shared>) -> Json<Settings> {
     Json(s.settings().public())
+}
+
+/// Managers can read the shared model choices before unlocking the host's settings.
+async fn team_models(State(s): State<Shared>) -> Json<Value> {
+    let cfg = s.settings().ai_config();
+    let api_ready = cfg.engine != crate::settings::Engine::Off && cfg.api_key.is_some();
+    let advice_ready = api_ready || cfg.engine == crate::settings::Engine::Codebuddy;
+    Json(json!({
+        "telegram_model": api_ready.then_some(cfg.fast_model),
+        "recommendation_model": advice_ready.then_some(cfg.deep_model),
+        "editable": s.auth.team_settings_editable(),
+    }))
 }
 
 async fn post_settings(State(s): State<Shared>, Json(u): Json<SettingsUpdate>) -> ApiResult<Settings> {

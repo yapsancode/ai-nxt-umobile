@@ -232,7 +232,7 @@ export interface Evaluation {
 }
 
 export interface Settings {
-  provider: 'tokenhub' | 'workbuddy' | 'custom'
+  provider: 'tokenhub' | 'gemini' | 'openrouter' | 'deepseek' | 'openai' | 'workbuddy' | 'custom'
   base_url: string
   api_key_set: boolean
   api_key_hint: string // e.g. "sk-…a9F2", never the full key
@@ -257,9 +257,16 @@ export interface PersonalConnection {
 }
 
 export interface ProviderPreset {
+  provider: Settings['provider']
   name: string
   base_url: string
   model: string
+}
+
+export interface TeamModels {
+  telegram_model: string | null
+  recommendation_model: string | null
+  editable: boolean
 }
 
 export interface DataKept {
@@ -276,6 +283,7 @@ Endpoints (all JSON; dev server proxies /api to http://localhost:8080):
   POST /api/scenario  Partial<ScenarioControls> & { preset?: Preset; event?: ScenarioEvent; reset?: boolean } → ScenarioControls
   GET  /api/whatif                        → WhatIf          (forks the live state, runs 10 min ahead)
   GET  /api/ai/providers                  → ProviderPreset[]
+  GET  /api/ai/team                       → TeamModels
   POST /api/ai/test   PersonalConnection  → SettingsTest
   POST /api/recommend { personal? }       → Recommendation
   POST /api/dispatch  { action: WhatIfId, personal? } → Task

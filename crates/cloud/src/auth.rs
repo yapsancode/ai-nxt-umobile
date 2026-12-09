@@ -147,6 +147,10 @@ impl Auth {
         self.room.is_some()
     }
 
+    pub fn team_settings_editable(&self) -> bool {
+        !self.room_required() || self.admin_pin.is_some()
+    }
+
     fn pin_ok(&self, header_pin: Option<&str>) -> bool {
         matches!((&self.admin_pin, header_pin), (Some(p), Some(h)) if p == h)
     }

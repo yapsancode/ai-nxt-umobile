@@ -17,33 +17,39 @@ pub struct PersonalConnection {
 
 #[derive(Serialize)]
 pub struct ProviderPreset {
+    provider: Provider,
     name: &'static str,
     base_url: &'static str,
     model: &'static str,
 }
 
 impl ProviderPreset {
-    const fn new(name: &'static str, base_url: &'static str, model: &'static str) -> Self {
-        Self { name, base_url, model }
+    const fn new(provider: Provider, name: &'static str, base_url: &'static str, model: &'static str) -> Self {
+        Self { provider, name, base_url, model }
     }
 }
 
 pub const PRESETS: &[ProviderPreset] = &[
-    ProviderPreset::new("Tencent TokenHub", TOKENHUB_URL, "hy4-flash"),
+    ProviderPreset::new(Provider::Tokenhub, "Tencent HY4 Flash", TOKENHUB_URL, "hy4-flash"),
     ProviderPreset::new(
-        "Google Gemini",
+        Provider::Gemini,
+        "Gemini 4 Hydrogen",
         "https://generativelanguage.googleapis.com/v1beta/openai",
-        "gemini-3.1-flash-lite",
+        "gemini-4-hydrogen",
     ),
-    ProviderPreset::new("OpenRouter", "https://openrouter.ai/api/v1", "tencent/hy4-flash"),
-    ProviderPreset::new("DeepSeek", "https://api.deepseek.com", "deepseek-flash"),
-    ProviderPreset::new("OpenAI", "https://api.openai.com/v1", "gpt-4.1-mini"),
+    ProviderPreset::new(Provider::Openrouter, "OpenRouter", "https://openrouter.ai/api/v1", "tencent/hy4-flash"),
+    ProviderPreset::new(Provider::Deepseek, "DeepSeek V4.1 Flash", "https://api.deepseek.com", "deepseek-flash"),
+    ProviderPreset::new(Provider::Openai, "OpenAI", "https://api.openai.com/v1", "gpt-4.1-mini"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Provider {
     Tokenhub,
+    Gemini,
+    Openrouter,
+    Deepseek,
+    Openai,
     Workbuddy,
     Custom,
 }
@@ -263,8 +269,10 @@ impl SettingsStore {
     pub fn update(&mut self, u: SettingsUpdate) -> Result<Settings, String> {
         let mut next = self.stored.clone();
         if let Some(p) = u.provider {
-            if p != next.provider && p == Provider::Tokenhub && u.base_url.is_none() {
-                next.base_url = TOKENHUB_URL.into();
+            if p != next.provider && let Some(preset) = PRESETS.iter().find(|preset| preset.provider == p) {
+                next.base_url = preset.base_url.into();
+                next.fast_model = preset.model.into();
+                next.deep_model = preset.model.into();
             }
             next.provider = p;
         }

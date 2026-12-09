@@ -20,6 +20,7 @@ import type {
   SiteInfo,
   Space,
   Task,
+  TeamModels,
   WhatIf,
   WhatIfId,
 } from './types'
@@ -176,6 +177,7 @@ export const api = {
   saveSettings: (p: SettingsPatch) => (local ? needsServer('Settings') : http<Settings>('/api/settings', 'POST', p)),
   testSettings: () => (local ? needsServer('Settings') : http<SettingsTest>('/api/settings/test', 'POST', {})),
   providers: () => http<ProviderPreset[]>('/api/ai/providers'),
+  teamModels: () => http<TeamModels>('/api/ai/team'),
   testPersonal: (connection: PersonalConnection) => http<SettingsTest>('/api/ai/test', 'POST', connection),
   plan: (r: PlanRequest) => (local ? viaLocal<PlanResult>((e) => e.plan(r)) : planWithRetry(r)),
   health: () =>
