@@ -409,9 +409,9 @@ impl Sim {
     fn jockey_pass(&mut self) {
         let anchor = self.anchor();
         let mut lines: Vec<(usize, usize)> = vec![]; // (till index, line index)
-        for i in 0..self.layout.n_staffed {
-            if (i == anchor || self.tills[i].open) && !lines.iter().any(|&(_, l)| l == self.tills[i].line) {
-                lines.push((i, self.tills[i].line));
+        for (i, till) in self.tills.iter().take(self.layout.n_staffed).enumerate() {
+            if (i == anchor || till.open) && !lines.iter().any(|&(_, l)| l == till.line) {
+                lines.push((i, till.line));
             }
         }
         if lines.len() < 2 {
