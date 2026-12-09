@@ -101,6 +101,10 @@ export function Simulate() {
   const [sent, setSent] = useState(false)
   const [sending, setSending] = useState(false)
   const [sendErr, setSendErr] = useState<string | null>(null)
+  // "Apply to the live floor": the plan from Ask AI set straight on the live controls
+  const [liveBusy, setLiveBusy] = useState(false)
+  const [liveDone, setLiveDone] = useState(false)
+  const [liveErr, setLiveErr] = useState<string | null>(null)
   const [assignee, setAssignee] = useState<Assignee>(null)
 
   // "Open in Simulate" from the Ask box: use the inputs the answer was based on
@@ -197,6 +201,8 @@ export function Simulate() {
     setEdits({ ...NO_EDITS, checkouts, line, lineAt: 0, lineLimit })
     setNonce((n) => n + 1)
     setApplied({ question: l.question, source: l.source ?? null, plan: l.proposal })
+    setLiveDone(false)
+    setLiveErr(null)
     setShowResult(false)
     setAppliedCount((n) => n + 1)
   }, [pendingPlan, start, from])
@@ -398,6 +404,23 @@ export function Simulate() {
   const closeName = start?.checkouts.find((c) => c.id === closeId)?.label ?? `a ${vw.lane}`
   const canSend = from === 'live' && !sendPlan.later && sendPlan.actions.length > 0
 
+  /** Set the Ask AI plan on the live floor's own controls (lanes open or closed, line layout), then show Live. */
+  const applyLive = () => {
+    if (!applied) return
+    const checkouts = applied.plan.changes.filter((c) => c.control === 'lanes' && c.lane).map((c) => ({ id: c.lane as string, open: c.value === 'open' }))
+    const line = applied.plan.changes.find((c) => c.control === 'line')?.value as LineMode | undefined
+    setLiveBusy(true)
+    setLiveErr(null)
+    api
+      .setScenario({ ...(checkouts.length ? { checkouts } : {}), ...(line ? { line } : {}) })
+      .then(() => {
+        setLiveDone(true)
+        window.location.hash = '#/live'
+      })
+      .catch((e) => setLiveErr(e instanceof Error ? e.message : 'Could not change the live floor'))
+      .finally(() => setLiveBusy(false))
+  }
+
   const above = (
     <>
       <AskBox />
@@ -417,6 +440,14 @@ export function Simulate() {
               </>
             )}
           </span>
+          {liveDone ? (
+            <span className="ok small">Set on the live floor</span>
+          ) : (
+            <button type="button" className="btn small" onClick={applyLive} disabled={liveBusy} title="Sets these controls on the live floor now: opens or closes the lanes and changes the line. No task is sent to the team.">
+              Apply to the live floor
+            </button>
+          )}
+          {liveErr && <span className="err small">{liveErr}</span>}
           <button type="button" className="linkbtn small" onClick={() => setApplied(null)}>
             Hide
           </button>

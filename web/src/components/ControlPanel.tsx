@@ -9,6 +9,9 @@ const EVENT_ORDER: PlanEventKind[] = ['tour_group', 'lunch_rush', 'cashier_break
 const LINES: LineMode[] = ['normal', 'folded', 'into_aisle', 'shared']
 
 
+/** The most a typed number may be (people a minute); the simulator accepts up to this. */
+const TYPED_MAX = 500
+
 function Slider({ id, label, unit, value, now, min, max, onChange, showNow }: { id: string; label: string; unit: string; value: number; now: number; min: number; max: number; onChange: (v: number) => void; showNow: boolean }) {
   return (
     <div className="cp-slider">
@@ -20,12 +23,29 @@ function Slider({ id, label, unit, value, now, min, max, onChange, showNow }: { 
         max={max}
         step={1}
         value={value}
-        style={{ ['--pct' as string]: `${((value - min) / (max - min)) * 100}%` }}
+        style={{ ['--pct' as string]: `${Math.min(100, ((value - min) / (max - min)) * 100)}%` }}
         onChange={(e) => onChange(Number(e.target.value))}
         aria-valuetext={`${value} ${unit}`}
       />
       <output>
-        <b>{value}</b> {unit}
+        {/* the slider covers the usual range; type a number to go beyond it */}
+        <input
+          className="cp-num"
+          type="number"
+          inputMode="numeric"
+          min={min}
+          max={TYPED_MAX}
+          step={1}
+          value={value}
+          aria-label={`${label}, ${unit}: type a number`}
+          title={`Slide up to ${max}, or type any number up to ${TYPED_MAX}`}
+          onFocus={(e) => e.target.select()}
+          onChange={(e) => {
+            const n = Math.round(Number(e.target.value))
+            if (Number.isFinite(n)) onChange(Math.min(TYPED_MAX, Math.max(min, n)))
+          }}
+        />{' '}
+        {unit}
         {showNow && <span className="cp-now">now {now}</span>}
       </output>
     </div>

@@ -110,7 +110,7 @@
   .livecol > .stage > .stage-view, .simleft > .stage > .stage-view { height: clamp(300px, 40vh, 380px); }
   .ask-chips { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
   .ask-chip { flex: none; max-width: none; }
-  .cp-slider { grid-template-columns: minmax(0, 96px) minmax(0, 1fr) 54px; }
+  .cp-slider { grid-template-columns: minmax(0, 96px) minmax(0, 1fr) 92px; }
   .pb-top { flex-wrap: wrap; }
   .pb-legend { display: none; }
   .panes.two { grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr 1fr; }

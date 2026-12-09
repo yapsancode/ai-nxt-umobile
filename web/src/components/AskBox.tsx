@@ -232,7 +232,7 @@ export function AskBox({ onOpened }: { onOpened?: () => void }) {
                     </button>
                   </div>
                   <div className="muted small">
-                    Numbers from the simulator · nothing changes on the floor until you send it to the team
+                    Numbers from the simulator · nothing changes on the live floor until you say so
                   </div>
                 </div>
               )}
