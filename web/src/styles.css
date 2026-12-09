@@ -698,10 +698,58 @@ h1 { font-size: 22px; }
 .floor .task-session { margin-top: 4px; }
 .staff-main .task-workspace { grid-template-columns: minmax(0,1fr); }
 
+.floor .steps li.on.green { color: var(--green); border-color: var(--green); }
+.floor .steps li.on.red { color: var(--red); border-color: var(--red); }
+.floor .practice-label + .steps { margin-top: 16px; }
+.floor .task.completed .zchip.green { color: var(--green); background: var(--green-a08); }
+.floor .practice-label { color: var(--sub); }
+.floor .need-help-panel {
+  margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunk);
+}
+.floor .reason-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.floor .reason-chip {
+  padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: none;
+  color: var(--sub); font: 500 12px var(--sans); cursor: pointer;
+}
+.floor .reason-chip.selected { border-color: var(--amber); color: var(--amber); background: var(--amber-a08); }
+.floor .need-help-note {
+  width: 100%; margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--sunk); color: var(--text); font: 14px var(--sans);
+}
+.floor .reason-chip:focus-visible, .floor .need-help-note:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
+.floor .task-blocker { margin: 10px 0; padding: 10px 12px; background: var(--amber-a08); border-radius: 6px; border-left: 3px solid var(--amber); }
+.floor .task-blocker .blocker-label, .floor .route-box .zone-label {
+  font: 500 10px var(--mono); text-transform: uppercase; letter-spacing: 0.1em;
+}
+.floor .task-blocker .blocker-label { color: var(--amber); }
+.floor .task-blocker .blocker-note { margin: 2px 0 0; color: var(--sub); font-size: 13px; overflow-wrap: anywhere; }
+
+.floor .route-review { margin-top: 16px; }
+.floor .route-check { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
+.floor .route-box { padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunk); }
+.floor .route-box.clear { border-color: var(--green); background: var(--green-a08); }
+.floor .route-box.clear .lvl { color: var(--green); }
+.floor .route-box.busy { border-color: var(--amber); background: var(--amber-a08); }
+.floor .route-box.crowded, .floor .route-box.blocked { border-color: var(--red); background: var(--red-a08); }
+.floor .route-box.unknown { border-color: var(--dim); opacity: 0.7; }
+.floor .route-box .zone-label { margin: 0 0 4px; color: var(--sub); }
+.floor .route-box .zone-level { font-size: 14px; font-weight: 600; }
+.floor .route-box .zone-detail, .floor .route-caption { color: var(--dim); font: 11px var(--mono); }
+.floor .route-box .zone-detail { margin: 2px 0 0; }
+.floor .route-caption { margin: 4px 0; }
+.floor .route-summary { margin: 10px 0 14px; padding: 10px 12px; border-radius: 6px; font-size: 14px; line-height: 1.5; }
+.floor .route-summary.clear { color: var(--green); background: var(--green-a08); }
+.floor .route-summary.mixed { color: var(--text); background: var(--amber-a08); border-left: 3px solid var(--amber); }
+.floor .route-summary.unknown { color: var(--dim); background: var(--sunk); }
+.floor .route-summary .next-step { display: block; margin-top: 2px; color: var(--sub); font-size: 13px; }
+
 @media (max-width: 760px) {
   .floor .workspace-head { gap: 2px 8px; }
   .floor .workspace-head p { font-size: 12px; }
   .floor .task-workspace { grid-template-columns: minmax(0,1fr); }
+  .floor .route-check { grid-template-columns: minmax(0, 1fr); }
+  .floor .task button, .floor .need-help-note { min-height: 48px; }
+  .floor .need-help-note { font-size: 16px; }
 }
 
 /* keep the manager top bar on one line on an iPad */
