@@ -14,12 +14,14 @@ mod staffing;
 mod team;
 #[cfg(test)]
 mod testkit;
+mod video;
 
 pub use settings::SettingsTest;
 
 use crate::auth::{self, ApiErr as ApiError};
 use crate::state::Shared;
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::http::StatusCode;
 use axum::routing::{delete, get, post};
 use std::path::PathBuf;
@@ -51,6 +53,15 @@ pub fn router(state: Shared, dist: Option<PathBuf>) -> Router {
         .route("/ask", post(ask::post_ask))
         .route("/history/profile", get(history::get_profile))
         .route("/staffing", get(staffing::get_staffing))
+        .route(
+            "/video",
+            post(video::upload).layer(DefaultBodyLimit::max(
+                crate::video::MAX_UPLOAD_BYTES as usize + 1024 * 1024,
+            )),
+        )
+        .route("/video/site/{site}", get(video::for_site))
+        .route("/video/{job}", get(video::get_job))
+        .route("/video/{job}/attach", post(video::attach))
         .route("/tasks/{id}/ack", post(team::ack))
         .route("/tasks/{id}/done", post(team::done))
         .route("/tasks/{id}/decline", post(team::decline))

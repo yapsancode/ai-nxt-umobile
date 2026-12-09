@@ -151,6 +151,37 @@ pub async fn run_codebuddy(cfg: &AiConfig, system_prompt: &str, task: &str, cont
     Ok(codebuddy_text(&String::from_utf8_lossy(&stdout)))
 }
 
+/// Same call with one picture: the image is copied into the CLI's work folder under a fixed,
+/// quote-free name and referred to as `@<name>` in the task (the CLI attaches it as an image),
+/// then deleted. Used for the blurred still frame of an uploaded clip.
+pub async fn run_codebuddy_image(
+    cfg: &AiConfig,
+    system_prompt: &str,
+    task: &str,
+    image: &std::path::Path,
+) -> Result<String, String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static IMG: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join("flowline-codebuddy");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("CodeBuddy work dir: {e}"))?;
+    let name = format!(
+        "still-{}-{}.png",
+        std::process::id(),
+        IMG.fetch_add(1, Ordering::Relaxed)
+    );
+    let copy = dir.join(&name);
+    std::fs::copy(image, &copy).map_err(|e| format!("CodeBuddy image: {e}"))?;
+    let r = run_codebuddy(
+        cfg,
+        system_prompt,
+        &format!("{task} Photo: @{name}"),
+        "See the attached photo.",
+    )
+    .await;
+    let _ = std::fs::remove_file(&copy);
+    r
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

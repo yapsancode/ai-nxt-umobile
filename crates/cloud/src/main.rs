@@ -12,6 +12,7 @@ mod routes;
 mod settings;
 mod state;
 mod team;
+mod video;
 
 use settings::{SettingsStore, read_dotenv};
 use std::path::{Path, PathBuf};
@@ -84,6 +85,8 @@ async fn main() {
     state.set_spaces_dir(spaces_dir);
     state.set_history_dir(history_dir(&root));
     tokio::spawn(state::run_sim_loop(state.clone()));
+    // uploaded clips -> draft floor plans: jobs under data/video-jobs, analysis in scripts/vision
+    video::init(root.join("data"), root.join("scripts").join("vision"));
 
     let dist = root.join("web").join("dist");
     let dist = dist.join("index.html").exists().then_some(dist);

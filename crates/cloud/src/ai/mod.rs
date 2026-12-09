@@ -2,7 +2,7 @@
 //! CLI runner, and the deterministic fallback recommendation built from the what-if ranking.
 //! HY4 recommends; the supervisor decides. Nothing here ever returns or logs the API key.
 
-mod codebuddy;
+pub(crate) mod codebuddy;
 
 use crate::settings::{AiConfig, Engine};
 use codebuddy::codebuddy_model;
