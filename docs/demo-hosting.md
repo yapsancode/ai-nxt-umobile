@@ -39,7 +39,7 @@ tuandev.app/flowline/ (always on)  --reads-->  flowline/live.json {url}  --Join-
 
 ## Telegram notifications for floor staff
 
-With the bot configured, the shared server watches the floor even when nobody has the dashboard open. Automatic messages carry the **SCENARIO** label, site and simulated time. These alerts use the floor observations directly and work with AI turned off.
+With the bot configured, the shared server watches the floor even when nobody has the dashboard open. Flowline decides when to notify staff. The team’s Telegram model writes a short message around the verified readings. Flowline inserts the actual location and evidence and labels simulated messages **SCENARIO** with the site and simulated time. The footer names the model when its wording was used. A missing key, disabled AI, unusable reply or four-second timeout produces **Built-in wording**. Alerts that become obsolete while a model is drafting are discarded.
 
 | Staff notification | When it arrives |
 |---|---|

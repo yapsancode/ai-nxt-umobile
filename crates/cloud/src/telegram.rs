@@ -1,6 +1,6 @@
 //! Outbound Telegram messages for shared-floor alerts and supervisor dispatches.
 use crate::settings::{AiConfig, read_dotenv};
-use crate::staff_brief::StaffForecast;
+use crate::staff_brief::{StaffForecast, people_waiting};
 use crate::state::{Shared, Task, TaskStatus};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -99,11 +99,36 @@ pub fn floor_sender(state: Shared) -> mpsc::Sender<()> {
     tokio::spawn(async move {
         let Some(bot) = &state.telegram else { return };
         while rx.recv().await.is_some() {
-            loop {
-                let next = state.lock().floor_alerts.take_next();
+            'pending: loop {
+                let next = state.lock().floor_alerts.next();
                 let Some(notice) = next else { break };
+                let config = state.settings().ai_config();
+                let draft = notice.draft(&state.http, &config);
+                tokio::pin!(draft);
+                let result = loop {
+                    tokio::select! {
+                        result = &mut draft => break result,
+                        wake = rx.recv() => {
+                            if wake.is_none() { return; }
+                            if !state.lock().floor_alerts.is_next(&notice) {
+                                continue 'pending;
+                            }
+                        }
+                    }
+                };
+                {
+                    let mut floor = state.lock();
+                    if !floor.floor_alerts.is_next(&notice) {
+                        continue;
+                    }
+                    floor.floor_alerts.take_next();
+                }
+                let text = match result {
+                    Some(message) => format!("{message}\nWording by {}", config.fast_model),
+                    None => format!("{}\nBuilt-in wording", notice.fallback()),
+                };
                 // A timeout can follow a successful send. Retrying could page staff twice.
-                if let Err(reason) = bot.send(&notice.text).await {
+                if let Err(reason) = bot.send(&text).await {
                     tracing::warn!(%reason, "Telegram floor alert delivery unconfirmed");
                 }
             }
@@ -127,16 +152,17 @@ impl DispatchNotice {
         let (fallback, fresh) = match briefing {
             Ok(facts) => (
                 format!(
-                    "{} waiting at the latest observation. Expect about {:.0} in 3 minutes if current rates hold.",
-                    facts.waiting, facts.forecast.queue_in_3min
+                    "{} At this pace, expect about {:.0} in line in 3 minutes.",
+                    people_waiting(facts.waiting),
+                    facts.forecast.queue_in_3min
                 ),
                 Some(facts),
             ),
             Err(check) => (check, None),
         };
         let header = format!(
-            "Flowline · SCENARIO · {}\nTask #{} at {} · {}\n{}",
-            sim.space.name, task.id, task.created, sim.layout.queue_name, task.title
+            "SCENARIO · {}\nYour supervisor sent Task #{} for {}.\n{} · {} simulated time",
+            task.title, task.id, sim.layout.queue_name, sim.space.name, task.created
         );
         Self {
             task_id: task.id,
