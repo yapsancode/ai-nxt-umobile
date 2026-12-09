@@ -4,9 +4,17 @@ How Flowline uses Tencent's CodeBuddy CLI (also published as "WorkBuddy Code CLI
 
 ## What it does
 
-The **Ask HY4** button on the Live page (sparkle icon next to *Send*) asks Tencent HY4 to recommend one
-response to the current queue. The Rust server runs the CodeBuddy CLI headless; no API key is needed,
-because the CLI uses the account it is logged into.
+Flowline uses the CLI in two places:
+
+1. **Ask HY4** on Live (sparkle icon next to *Send*): recommend one response to the current queue.
+2. **Ask HY4 box** on Live and Simulate ("I expect 500 people today…"): grounded planning. The CLI
+   reads the question into a strict JSON intent; the Rust server then reads history through read-only
+   tools, runs seeded simulations, and gives the result back to the CLI to explain. **Numbers always
+   come from the tools, never from the model.** If the answer contains a number not in the result, a
+   template sentence replaces it. The same question with the same data gives the same numbers.
+
+The Rust server runs the CodeBuddy CLI headless; no API key is needed, because the CLI uses the
+account it is logged into.
 
 ```
 node <npm>/@tencent-ai/codebuddy-code/bin/codebuddy \
@@ -57,6 +65,9 @@ for the moment the button was pressed.
   The public solo site (tuandev.app/flowline) runs in the browser and always uses the built-in advice.
 - One CLI call at a time per request; `/api/recommend` is rate-limited to 5 a minute per session.
 - Not yet used: the read-only MCP tools planned in `PLAN.md` Phase 2 (the data goes in the prompt instead).
+- The CLI **does accept images** (`@file.png` in a headless prompt), confirmed 9 Dec 2026 with two
+  synthetic PNGs. Floor-plan drafting from a video frame is planned, not built; HY4 still needs a
+  person to supply two measured distances and fix the draft in the editor. See `docs/vision.md`.
 
 ## Use during development
 

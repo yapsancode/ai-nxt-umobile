@@ -8,7 +8,7 @@ has produced the RESULT JSON you are given. Write 2 to 4 short plain sentences t
 RESULT. Rules: quote every number exactly as it is written in the RESULT; never convert units, round, add, subtract or \
 compute a new number; do not mention a number that is not in the RESULT; say the figures come from simulation and, if \
 basis.synthetic is true, from synthetic history; if basis.days_used is 0, say no history was available and the day was \
-assumed; if `supported` is false, say so using the `note`. No markdown, no lists, no JSON, no headings. HY4 recommends; \
+assumed; if `supported` is false, say so using the `note`. No markdown, no lists, no JSON, no headings. Spell weekdays in full (Saturday, not sat) and say \"minute\" rather than a decimal target. HY4 recommends; \
 the owner decides.";
 
 /// Every number in `text`, in order: `12`, `9.3`, `1,200` (a comma only before exactly three digits).

@@ -82,16 +82,26 @@ Hermes Ultramarine: ground `#141412`, card `#1B1B19`, border `#2F2F2C`, text `#F
 ## Commands
 
 ```
+# Rust (on Windows the build folder is set by CARGO_TARGET_DIR=D:/flowline-rust-target)
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo run -p cloud                    # API + SSE on http://localhost:8080
-cargo run -p sim -- --preset spot-a-queue --seed 42
-docker compose up -d db               # timescale/timescaledb-ha with PostGIS
-sqlx migrate run
-cd web && npm install && npm run dev  # dashboard
+cargo test --workspace                                  # 159 tests
+cargo run --release -p cloud                            # API + SSE on http://localhost:8080
+PORT=8091 cargo run --release -p cloud                  # a second server on another port
+cargo run --release -p cloud -- gen-history --site demo-concourse --days 28 --seed 1
+cargo run --release -p sim -- --preset spot-a-queue --seed 42
+cargo run --release -p sim -- --eval                    # seeded evaluation table (docs/specs/eval-baseline-w0.txt)
+cargo run --release -p sim -- --site mall-supermarket --eval
+cd web && npm install && npm run dev                    # dashboard (proxies /api to :8080)
+cd web && npm run typecheck && npm run build            # web/dist, served by cloud
+cd scripts/vision && uv sync                           # Python 3.12 vision pipeline
+cd scripts/vision && bash run_count_accuracy.sh small 0.3 4   # all 2,000 Mall frames -> docs/results/
+cd scripts/vision && uv run python pipeline.py --video <clip.mp4> --calib calib-meva.json --out ../../docs/results/pipeline-demo
+powershell -File scripts/publish-site.ps1              # republish tuandev.app/flowline
 ```
 
-(Add the real commands here as they come into existence; keep this list true.)
+Not built yet (leave out of the list until they exist): `docker compose up -d db`, `sqlx migrate run`.
+The PostgreSQL/TimescaleDB/PostGIS store is still on the plan; history is JSON day files in `data/history/`.
+See `docs/CHECKLIST.md` for what is done and what is missing.
 
 ## Working rules
 

@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Flowline · AI NXT 2026 pitch deck</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ground:#141412;--card:#1B1B19;--line:#2F2F2C;--text:#F3F3EE;--sub:#A6A69E;
+  --blue:#0000F2;--stroke:#7FA2FF;--amber:#FFC46B;--red:#FF6B5E;--green:#7ED79B;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{scroll-snap-type:y mandatory;scroll-behavior:smooth}
+body{background:var(--ground);color:var(--text);font-family:Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.slide{min-height:100vh;scroll-snap-align:start;display:flex;flex-direction:column;justify-content:center;padding:5vh 7vw;border-bottom:1px solid var(--line)}
+.kicker{font:500 11px IBM Plex Mono,monospace;letter-spacing:.16em;text-transform:uppercase;color:var(--stroke);margin-bottom:18px}
+h1{font-size:clamp(38px,6vw,76px);font-weight:700;line-height:1.02;letter-spacing:-.03em;max-width:16ch}
+h2{font-size:clamp(28px,3.6vw,48px);font-weight:600;line-height:1.1;letter-spacing:-.02em;margin-bottom:24px}
+p{color:var(--sub);font-size:clamp(15px,1.4vw,20px);line-height:1.55;max-width:72ch}
+.lead{color:var(--text);font-size:clamp(18px,1.8vw,26px);max-width:60ch;margin-top:20px}
+.tag{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:6px;padding:6px 10px;font:500 11px IBM Plex Mono,monospace;color:var(--amber);text-transform:uppercase;letter-spacing:.1em;margin-top:28px}
+.tag.sim{color:var(--stroke)}
+.row{display:flex;gap:14px;flex-wrap:wrap;margin-top:32px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:22px;flex:1 1 240px;min-width:220px}
+.card h3{font-size:15px;font-weight:600;margin-bottom:8px}
+.card p{font-size:14px;line-height:1.45}
+.card .big{font:600 34px Inter,sans-serif;letter-spacing:-.03em;color:var(--text);font-variant-numeric:tabular-nums;display:block;margin-bottom:4px}
+.card .unit{font:500 11px IBM Plex Mono,monospace;color:var(--sub)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start;margin-top:20px}
+@media(max-width:800px){.grid2{grid-template-columns:1fr}}
+ul{list-style:none;margin-top:18px}
+li{color:var(--sub);font-size:clamp(15px,1.35vw,19px);line-height:1.55;padding-left:22px;position:relative;margin-bottom:10px}
+li:before{content:"";position:absolute;left:0;top:.65em;width:8px;height:8px;border-radius:2px;background:var(--blue)}
+.mono{font-family:IBM Plex Mono,monospace;font-size:12px;color:var(--sub)}
+.num{font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;margin-top:22px;font-size:14px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{font:500 10px IBM Plex Mono,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--stroke)}
+td{color:var(--sub)}td:first-child{color:var(--text)}
+td.n{text-align:right;font-variant-numeric:tabular-nums;color:var(--text)}
+.flow{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:24px}
+.node{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:14px 16px;font-size:14px;min-width:130px}
+.node b{display:block;font-size:13px;margin-bottom:4px;color:var(--stroke);font:500 10px IBM Plex Mono,monospace;letter-spacing:.1em;text-transform:uppercase}
+.arrow{color:var(--stroke);font:500 20px IBM Plex Mono,monospace}
+.foot{margin-top:36px;font:500 11px IBM Plex Mono,monospace;color:var(--sub);letter-spacing:.08em}
+.ok{color:var(--green)}.warn{color:var(--amber)}.bad{color:var(--red)}
+.bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin-top:6px}
+.bar>i{display:block;height:100%;background:var(--blue)}
+.small{font-size:13px;color:var(--sub);margin-top:10px}
+a{color:var(--stroke)}
+</style>
+</head>
+<body>
+
+<section class="slide">
+  <div class="kicker">AI NXT 2026 · Challenge 01 · Intelligent Visitor Flow &amp; Space Utilisation</div>
+  <h1>See the queue. Test the fix. Prove it cleared.</h1>
+  <p class="lead">Flowline turns movement into decisions: it spots a line spilling into a shared walkway, simulates the cheapest response, sends it to a named team member, and checks that both the walkway and the entrance cleared.</p>
+  <div class="tag sim">SCENARIO · simulated data, labelled</div>
+  <div class="foot">Property ops supervisor decides · Team acts · HY4 recommends, never decides</div>
+</section>
+
+<section class="slide">
+  <div class="kicker">The problem</div>
+  <h2>A short rush can look crowded without causing a problem.</h2>
+  <p>The brief's walkthrough: a pop-up counter near a mall entrance. The operator needs to know when the checkout queue actually blocks the through-route, whether an intervention restores movement, and whether the blockage just shifts toward the entrance.</p>
+  <ul>
+    <li>Information is fragmented and hard to read while the floor is busy.</li>
+    <li>Opening another checkout works, but it costs staff — and sometimes a layout or a helper is cheaper.</li>
+    <li>Managers watch dashboards; the people who can act are on the floor with a phone.</li>
+  </ul>
+</section>
+
+<section class="slide">
+  <div class="kicker">The loop · the brief's three beats</div>
+  <h2>From counts to a verified clear floor.</h2>
+  <div class="flow">
+    <div class="node"><b>1 · Sense</b>Cameras count arrivals, people waiting, people passing — three separate measures</div><span class="arrow">→</span>
+    <div class="node"><b>2 · Alert</b>Queue crosses the passage; reason, zone, confidence, how recent, overlap timer</div><span class="arrow">→</span>
+    <div class="node"><b>3 · Simulate</b>Before → After on the same customers; rank fixes by staff-minutes</div><span class="arrow">→</span>
+    <div class="node"><b>4 · Act</b>Task with a pin to a named team member; Accept → Done</div><span class="arrow">→</span>
+    <div class="node"><b>5 · Verify</b>Re-grade the passage AND the entrance</div>
+  </div>
+  <p class="small">The 3D view is secondary. The graph is where "when does it clear?" is obvious.</p>
+</section>
+
+<section class="slide">
+  <div class="kicker">Live · the graph as the main view</div>
+  <h2>Simple when you're busy, detailed when you need to know why.</h2>
+  <div class="grid2">
+    <div>
+      <ul>
+        <li>Simple: line length, a "walkway blocked" band, and a "clears at 12:25" label.</li>
+        <li>Detailed: peak with value and time, wait, Fruin A–F crowding bands, events, Before dashed vs After solid, hover for exact numbers.</li>
+        <li>Axes always carry units: minutes on x, people on y.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Edge cases the brief names, handled</h3>
+      <p>A stationary group gets an amber <b>Review</b> before red. A stale zone shows <b>uncertain</b> with "last observation N s ago". A missing count shows <b>unknown</b>, never 0. The in-app panel states what data is kept and why: counts only, no video.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="kicker">Simulate · the core requirement</div>
+  <h2>Same customers, same random numbers, different decisions.</h2>
+  <p>Change how many customers arrive, how people behave (weekday lunch, family weekend, quiet morning, event burst), which checkouts are open and how fast, the line layout, and timed events. Every change re-runs Before → After from one frozen moment with a fixed seed.</p>
+  <div class="row">
+    <div class="card"><span class="big">Before</span><span class="unit">Do nothing, on the left</span></div>
+    <div class="card"><span class="big">After</span><span class="unit">Your change, on the right</span></div>
+    <div class="card"><span class="big">Cheapest</span><span class="unit">Move that meets the target, highlighted</span></div>
+  </div>
+  <p class="small">Low-cost moves: bagging helper, line-buster, express lane, send to self-checkout, borrow staff for 10 min, move the line into an aisle. Speed-up factors are labelled assumptions.</p>
+</section>
+
+<section class="slide">
+  <div class="kicker">Space utilisation · beyond the queue</div>
+  <h2>Any space the owner draws.</h2>
+  <p>Floor plans are their own page. The editor draws walls, doors, shelves, a walkway, a queue area and service points in metres. The simulator runs any plan that passes its checks.</p>
+  <ul>
+    <li>Service points: Checkout, Self-checkout, Kiosk, Registration, Ticket check, Clinic desk, Food stall — the owner's word per type.</li>
+    <li>Open-air plans need no walls: event grounds and kiosk fields with limited kiosks and a human helper rule.</li>
+    <li>Opening hours: "serve until 21:00 → close the line at 20:41, or after about 38 people". Simulate the cut-off, people turned away and overtime.</li>
+    <li>Layout A vs B and space-use metrics (occupancy, dwell, dead areas, main routes, queue/route clashes) are in the engine; the app view is next.</li>
+  </ul>
+</section>
+
+<section class="slide">
+  <div class="kicker">AI + Team + 5G</div>
+  <h2>Grounded AI, a named person, one reliable link.</h2>
+  <div class="grid2">
+    <div>
+      <h3 style="font-size:18px;margin-bottom:10px">Ask HY4, grounded in data</h3>
+      <p>"I expect 500 people on Wednesday, how many checkouts should I open?" HY4 reads the question, read-only tools read the history, a seeded simulation produces the numbers, and HY4 explains them. Same question + same data = same numbers. Built-in advice is the fallback.</p>
+      <h3 style="font-size:18px;margin:22px 0 10px">Team</h3>
+      <p>QR join, roster with status and location, send a task to the nearest free person, a mini map with a pin on the phone, Accept → On the way → Done / "Can't, because…", and offline handling. The same pin appears on the supervisor's floor.</p>
+    </div>
+    <div class="card">
+      <h3>5G: the connection story (slide only)</h3>
+      <p>Counts up from the edge, HY4 in the cloud, the task down to staff phones, confirmation back. Strongest where there is no wired network — events, kiosk fields, pop-ups — and where crowds congest mall Wi-Fi. A slice reserves capacity for counts, not video.</p>
+      <p class="small">In the demo the 5G link is <b>simulated and labelled</b>; no real SIM measurement. See <a href="5g-architecture-slide.html">5g-architecture-slide.html</a>.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="kicker">Evaluation · numbers from actual runs</div>
+  <h2>Three ways of running the same seeded floor.</h2>
+  <table>
+    <thead><tr><th>Policy</th><th class="n">Walkway blocked (s)</th><th class="n">Obstruction→alert (s)</th><th class="n">Missed</th><th class="n">False</th><th class="n">Avg wait (s)</th><th class="n">Walk-aways</th><th class="n">Staff min</th></tr></thead>
+    <tbody>
+      <tr><td>No system</td><td class="n">854</td><td class="n">—</td><td class="n">1</td><td class="n">0</td><td class="n">192</td><td class="n">26.3</td><td class="n">20</td></tr>
+      <tr><td>Simple rule (open at queue &gt; 8)</td><td class="n">249</td><td class="n">0</td><td class="n">0</td><td class="n">1</td><td class="n">62</td><td class="n">10.0</td><td class="n">31</td></tr>
+      <tr><td><b>Flowline</b> (passage LOS + forecast)</td><td class="n ok">97</td><td class="n">8</td><td class="n">0.7</td><td class="n">0</td><td class="n ok">45</td><td class="n ok">5.7</td><td class="n">32</td></tr>
+    </tbody>
+  </table>
+  <p class="small">3 seeded runs per policy, 20-minute lunch rush on the concourse plan. `cargo run --release -p sim -- --eval` reproduces the table; `docs/specs/eval-baseline-w0.txt` is the frozen baseline.</p>
+</section>
+
+<section class="slide">
+  <div class="kicker">Real footage · the brief's evaluation check</div>
+  <h2>We compared counts with hand labels. Honestly.</h2>
+  <div class="row">
+    <div class="card"><span class="big">10.02</span><span class="unit">MAE, people per frame</span></div>
+    <div class="card"><span class="big">30.5%</span><span class="unit">MAPE</span></div>
+    <div class="card"><span class="big">2,000</span><span class="unit">hand-labelled frames</span></div>
+    <div class="card"><span class="big">−9.98</span><span class="unit">bias: it undercounts</span></div>
+  </div>
+  <p style="margin-top:24px">CUHK Mall dataset with RF-DETR small, off the shelf, CPU. The error grows in dense crowds — exactly the case we care about. So this is a <b>baseline showing the evaluation method works</b>, not a claim that our counting is good. The demo's live numbers are simulated and labelled SCENARIO.</p>
+  <p class="small">A clip → detect → track → 4-point homography → metre positions → zone records pipeline runs on a CC BY 4.0 MEVA clip with an assumed calibration. No frames, crops or faces are stored. See <a href="vision.md">docs/vision.md</a>.</p>
+</section>
+
+<section class="slide">
+  <div class="kicker">Honesty · what we would not claim</div>
+  <h2>What's real, what's simulated, what's next.</h2>
+  <div class="grid2">
+    <div>
+      <h3 style="font-size:18px;margin-bottom:10px">Be straight with judges</h3>
+      <ul>
+        <li>No live camera is connected at the stand; the brief allows synthetic data.</li>
+        <li>5G is simulated; no real slice measurement.</li>
+        <li>Counting accuracy is a weak baseline, not a product claim.</li>
+        <li>Not tested on a real iPad / touch; public 3D on a real GPU unverified.</li>
+        <li>The DB/store crate is not built; history is JSON day files.</li>
+      </ul>
+    </div>
+    <div>
+      <h3 style="font-size:18px;margin-bottom:10px">Next steps</h3>
+      <ul>
+        <li>Calibrate behaviour from a real clip; tune the detector for dense crowds.</li>
+        <li>Space-use view and layout A vs B in the app.</li>
+        <li>HY4 drafts a floor plan from a video frame, fixed by a person in the editor.</li>
+        <li>Visitor guidance as a simulated option; push alerts to phones.</li>
+        <li>PostgreSQL / TimescaleDB / PostGIS store and real 5G measurement.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="kicker">Demo spine · about 3 minutes</div>
+  <h2>Flow → Response → Space → the 5G slide.</h2>
+  <ul>
+    <li><b>Flow:</b> the brief's three beats on the concourse, shown on the simple graph.</li>
+    <li><b>Response:</b> Compare fixes picks the cheapest move; Ask HY4 explains it with numbers; send the task to a named Team member; verify the walkway and entrance cleared.</li>
+    <li><b>Space:</b> open the Floor plans page, draw or edit a plan, and show that the simulator runs any plan.</li>
+    <li><b>5G:</b> one architecture slide — how the link joins edge, HY4 and phones.</li>
+  </ul>
+  <p class="lead" style="margin-top:28px">Flowline doesn't just spot the queue. It finds the cheapest way to fix it, and proves the fix worked.</p>
+  <div class="foot">Submission · Thu 10 Dec 2026, 12:00 · EIP Hub · tuandev.app/flowline</div>
+</section>
+
+</body>
+</html>

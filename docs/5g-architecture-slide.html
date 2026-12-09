@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Flowline · 5G architecture slide</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'JetBrains Mono',monospace;background:#020617;min-height:100vh;padding:2rem;color:#fff}
+.container{max-width:1200px;margin:0 auto}
+.header{display:flex;align-items:center;gap:1rem;margin-bottom:.4rem}
+.pulse-dot{width:12px;height:12px;background:#22d3ee;border-radius:50%;animation:pulse 2s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.5}}
+h1{font-size:1.5rem;font-weight:700;letter-spacing:-.025em}
+.subtitle{color:#94a3b8;font-size:.85rem;margin-left:1.75rem;margin-bottom:1.25rem}
+.diagram-container{background:rgba(15,23,42,.5);border-radius:1rem;border:1px solid #1e293b;padding:1.5rem;overflow-x:auto}
+svg{width:100%;min-width:900px;display:block}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:1rem;margin-top:1.5rem}
+.card{background:rgba(15,23,42,.5);border-radius:.75rem;border:1px solid #1e293b;padding:1.1rem}
+.card-header{display:flex;align-items:center;gap:.5rem;margin-bottom:.6rem}
+.card-dot{width:8px;height:8px;border-radius:50%}
+.card-dot.cyan{background:#22d3ee}.card-dot.emerald{background:#34d399}.card-dot.amber{background:#fbbf24}.card-dot.rose{background:#fb7185}
+.card h3{font-size:.85rem;font-weight:600}
+.card ul{list-style:none;color:#94a3b8;font-size:.75rem;line-height:1.5}
+.card li{margin-bottom:.3rem}
+.footer{text-align:center;margin-top:1.25rem;color:#475569;font-size:.72rem}
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header"><div class="pulse-dot"></div><h1>Flowline — one 5G link for the whole loop</h1></div>
+  <p class="subtitle">Slide only: 5G is simulated in the demo, not measured. Counts up, decision down, confirmation back.</p>
+
+  <div class="diagram-container">
+    <svg viewBox="0 0 1000 470" role="img" aria-label="Flowline 5G architecture">
+      <defs>
+        <marker id="arrow" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#64748b"/></marker>
+        <marker id="arrowc" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#22d3ee"/></marker>
+        <marker id="arrowg" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#34d399"/></marker>
+        <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5"/></pattern>
+      </defs>
+      <rect width="100%" height="100%" fill="url(#grid)"/>
+
+      <!-- 5G slice boundary -->
+      <rect x="28" y="150" width="944" height="180" rx="12" fill="rgba(251,191,36,.05)" stroke="#fbbf24" stroke-width="1" stroke-dasharray="8,4"/>
+      <text x="42" y="170" fill="#fbbf24" font-size="10" font-weight="600">5G NETWORK SLICE · reserved capacity where Wi-Fi fails in a crowd</text>
+
+      <!-- arrows (drawn early) -->
+      <line x1="150" y1="250" x2="268" y2="250" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#arrowc)"/>
+      <text x="209" y="242" fill="#94a3b8" font-size="8" text-anchor="middle">counts only</text>
+      <line x1="410" y1="250" x2="528" y2="250" stroke="#fbbf24" stroke-width="1.5" marker-end="url(#arrow)"/>
+      <text x="469" y="242" fill="#94a3b8" font-size="8" text-anchor="middle">SSE / JSON</text>
+      <line x1="690" y1="222" x2="810" y2="222" stroke="#34d399" stroke-width="1.5" marker-end="url(#arrowg)"/>
+      <text x="750" y="214" fill="#94a3b8" font-size="8" text-anchor="middle">question + data</text>
+      <line x1="810" y1="280" x2="690" y2="280" stroke="#34d399" stroke-width="1.5" marker-end="url(#arrowg)"/>
+      <text x="750" y="298" fill="#94a3b8" font-size="8" text-anchor="middle">words, numbers from tools</text>
+      <line x1="610" y1="310" x2="610" y2="378" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#arrowc)"/>
+      <text x="622" y="348" fill="#94a3b8" font-size="8">task + pin</text>
+      <line x1="450" y1="392" x2="450" y2="312" stroke="#34d399" stroke-width="1.5" stroke-dasharray="5,4" marker-end="url(#arrowg)"/>
+      <text x="300" y="352" fill="#94a3b8" font-size="8">Accept / Done / Can't</text>
+
+      <!-- Edge device -->
+      <rect x="30" y="215" width="120" height="70" rx="6" fill="#0f172a"/>
+      <rect x="30" y="215" width="120" height="70" rx="6" fill="rgba(8,51,68,.4)" stroke="#22d3ee" stroke-width="1.5"/>
+      <text x="90" y="240" fill="#fff" font-size="11" font-weight="600" text-anchor="middle">Camera / edge</text>
+      <text x="90" y="256" fill="#94a3b8" font-size="8" text-anchor="middle">detect + track</text>
+      <text x="90" y="272" fill="#22d3ee" font-size="7" text-anchor="middle">no video leaves</text>
+
+      <!-- 5G radio -->
+      <rect x="270" y="215" width="140" height="70" rx="6" fill="#0f172a"/>
+      <rect x="270" y="215" width="140" height="70" rx="6" fill="rgba(120,53,15,.3)" stroke="#fbbf24" stroke-width="1.5"/>
+      <text x="340" y="240" fill="#fff" font-size="11" font-weight="600" text-anchor="middle">5G uplink</text>
+      <text x="340" y="256" fill="#94a3b8" font-size="8" text-anchor="middle">timestamped counts</text>
+      <text x="340" y="272" fill="#fbbf24" font-size="7" text-anchor="middle">slice = reliable in crowds</text>
+
+      <!-- Cloud backend -->
+      <rect x="530" y="195" width="160" height="110" rx="6" fill="#0f172a"/>
+      <rect x="530" y="195" width="160" height="110" rx="6" fill="rgba(6,78,59,.4)" stroke="#34d399" stroke-width="1.5"/>
+      <text x="610" y="220" fill="#fff" font-size="11" font-weight="600" text-anchor="middle">Flowline cloud</text>
+      <text x="610" y="238" fill="#94a3b8" font-size="8" text-anchor="middle">Rust API + simulator</text>
+      <text x="610" y="253" fill="#94a3b8" font-size="8" text-anchor="middle">history + read-only tools</text>
+      <text x="610" y="268" fill="#94a3b8" font-size="8" text-anchor="middle">seeded what-if</text>
+      <text x="610" y="288" fill="#34d399" font-size="7" text-anchor="middle">numbers come from here</text>
+
+      <!-- HY4 -->
+      <rect x="810" y="195" width="160" height="110" rx="6" fill="#0f172a"/>
+      <rect x="810" y="195" width="160" height="110" rx="6" fill="rgba(76,29,149,.4)" stroke="#a78bfa" stroke-width="1.5"/>
+      <text x="890" y="220" fill="#fff" font-size="11" font-weight="600" text-anchor="middle">Tencent HY4</text>
+      <text x="890" y="238" fill="#94a3b8" font-size="8" text-anchor="middle">hy4-flash, cloud model</text>
+      <text x="890" y="253" fill="#94a3b8" font-size="8" text-anchor="middle">via CodeBuddy CLI</text>
+      <text x="890" y="268" fill="#94a3b8" font-size="8" text-anchor="middle">explains the evidence</text>
+      <text x="890" y="288" fill="#a78bfa" font-size="7" text-anchor="middle">AI proposes, owner decides</text>
+
+      <!-- Team phones -->
+      <rect x="360" y="378" width="180" height="66" rx="6" fill="#0f172a"/>
+      <rect x="360" y="378" width="180" height="66" rx="6" fill="rgba(8,51,68,.4)" stroke="#22d3ee" stroke-width="1.5"/>
+      <text x="450" y="400" fill="#fff" font-size="11" font-weight="600" text-anchor="middle">Team phones</text>
+      <text x="450" y="416" fill="#94a3b8" font-size="8" text-anchor="middle">task card + pin on mini map</text>
+      <text x="450" y="432" fill="#22d3ee" font-size="7" text-anchor="middle">scan QR to join · no app install</text>
+
+      <!-- Supervisor -->
+      <rect x="620" y="378" width="180" height="66" rx="6" fill="#0f172a"/>
+      <rect x="620" y="378" width="180" height="66" rx="6" fill="rgba(30,41,59,.5)" stroke="#94a3b8" stroke-width="1.5"/>
+      <text x="710" y="400" fill="#fff" font-size="11" font-weight="600" text-anchor="middle">Supervisor</text>
+      <text x="710" y="416" fill="#94a3b8" font-size="8" text-anchor="middle">graph · Before/After · cheapest fix</text>
+      <text x="710" y="432" fill="#94a3b8" font-size="7" text-anchor="middle">checks walkway AND entrance</text>
+
+      <!-- legend, outside the boundary -->
+      <text x="30" y="60" fill="#fff" font-size="10" font-weight="600">One loop, four hops</text>
+      <text x="30" y="80" fill="#94a3b8" font-size="8">1 · edge counts → 5G → cloud   2 · cloud → HY4 → cloud   3 · cloud → phones   4 · phones → cloud (verify)</text>
+      <text x="30" y="100" fill="#fb7185" font-size="8">Honesty: the demo's 5G link is simulated and labelled; no real SIM or slice measurement.</text>
+      <text x="30" y="118" fill="#94a3b8" font-size="8">Strongest case: event grounds, kiosk fields and pop-ups with no wired network, where staff are mobile and crowds congest Wi-Fi.</text>
+    </svg>
+  </div>
+
+  <div class="cards">
+    <div class="card"><div class="card-header"><div class="card-dot cyan"></div><h3>Why 5G, not just "internet"</h3></div>
+      <ul><li>• Crowds congest mall Wi-Fi exactly when the alert matters</li><li>• A slice reserves uplink capacity for counts, not fan video</li><li>• Many spaces have no wired network: events, kiosk fields, pop-ups</li><li>• Staff are mobile; phones work anywhere on site</li></ul></div>
+    <div class="card"><div class="card-header"><div class="card-dot emerald"></div><h3>What HY4 does and doesn't do</h3></div>
+      <ul><li>• Reads the question, writes plain sentences from tool results</li><li>• Never invents numbers: server tools + seeded simulation supply them</li><li>• Built-in simulator advice is the fallback if the link drops</li><li>• The supervisor still decides; staff still confirm on site</li></ul></div>
+    <div class="card"><div class="card-header"><div class="card-dot amber"></div><h3>Privacy and degradation</h3></div>
+      <ul><li>• Only counts, positions and timestamps leave the edge</li><li>• No video or images stored or sent off the edge</li><li>• Link down: edge keeps counting, simple rules still alert</li><li>• Data marked "uncertain"; missing count shown as "unknown"</li></ul></div>
+  </div>
+  <p class="footer">Flowline · AI NXT 2026 Challenge 01 · 5G is a connection story, shown on a slide only · SCENARIO data on screen</p>
+</div>
+</body>
+</html>
