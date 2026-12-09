@@ -195,20 +195,36 @@ fn truncate(s: &str, n: usize) -> String {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ModelTier {
+    Fast,
+    Deep,
+}
+
 /// One chat completion. `Err` is a short human sentence, safe to show (key scrubbed).
 pub async fn chat(
     client: &reqwest::Client,
     cfg: &AiConfig,
-    model: &str,
+    tier: ModelTier,
     messages: Value,
     max_tokens: u32,
     json_mode: bool,
 ) -> Result<String, String> {
     let key = cfg.api_key.clone().ok_or("No API key set")?;
+    let model = match tier {
+        ModelTier::Fast => cfg.fast_model.as_str(),
+        ModelTier::Deep => cfg.deep_model.as_str(),
+    };
     let url = format!("{}/chat/completions", cfg.base_url.trim_end_matches('/'));
     let mut use_json_mode = json_mode;
     loop {
         let mut body = json!({"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": 0.2});
+        if tier == ModelTier::Fast
+            && model == "hy4-flash"
+            && cfg.base_url.trim_end_matches('/') == crate::settings::TOKENHUB_URL
+        {
+            body["reasoning_effort"] = json!("no_think");
+        }
         if use_json_mode {
             body["response_format"] = json!({"type": "json_object"});
         }
@@ -269,7 +285,7 @@ pub async fn test_connection(client: &reqwest::Client, cfg: &AiConfig) -> crate:
     let model = cfg.fast_model.clone();
     let started = Instant::now();
     let msgs = json!([{"role": "user", "content": "Reply with OK."}]);
-    let res = chat(client, cfg, &model, msgs, 5, false).await;
+    let res = chat(client, cfg, ModelTier::Fast, msgs, 5, false).await;
     let latency_ms = started.elapsed().as_millis() as u64;
     let (ok, message) = match res {
         Ok(_) => (true, format!("Connected. {model} replied in {latency_ms} ms.")),
@@ -424,7 +440,7 @@ pub async fn recommend(client: &reqwest::Client, cfg: &AiConfig, snap: &Snapshot
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": format!("Current state and what-if results:\n{context}")},
             ]);
-            match chat(client, cfg, &cfg.deep_model, msgs, 700, true).await {
+            match chat(client, cfg, ModelTier::Deep, msgs, 700, true).await {
                 Ok(text) => parse_recommendation(&text).map(|p| (p, Source::Hy4)),
                 Err(e) => Err(e),
             }

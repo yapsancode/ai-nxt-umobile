@@ -718,7 +718,8 @@ mod tests {
         use tokio::time::{Duration, timeout};
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("http://{}/bot123:test/sendMessage", listener.local_addr().unwrap());
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let endpoint = format!("{base}/bot123:test/sendMessage");
         let (sent, mut messages) = tokio::sync::mpsc::unbounded_channel();
         let mock = Router::new().route(
             "/bot123:test/sendMessage",
@@ -731,31 +732,79 @@ mod tests {
                 }
             }),
         );
+        let (calls, mut prompts) = tokio::sync::mpsc::unbounded_channel();
+        let mock = mock.route(
+            "/v1/chat/completions",
+            post(move |Json(payload): Json<Value>| {
+                let calls = calls.clone();
+                async move {
+                    let context: Value =
+                        serde_json::from_str(payload["messages"][1]["content"].as_str().unwrap()).unwrap();
+                    let current = if context["approved_action"] == "fold_line" {
+                        "Evacuate the store"
+                    } else {
+                        "{waiting} shoppers are in line"
+                    };
+                    let content =
+                        json!({"current":current,"outlook":"the line could reach {projected}","detail":"throughput"});
+                    calls.send((payload["model"].clone(), context)).unwrap();
+                    Json(json!({"choices":[{"message":{"content":content.to_string()}}]}))
+                }
+            }),
+        );
         let mock_server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+        let mut settings = SettingsStore::load(None, Some("local-model-test".into()));
+        settings
+            .update(SettingsUpdate {
+                base_url: Some(format!("{base}/v1")),
+                ..Default::default()
+            })
+            .unwrap();
         let state = AppState::configured(
             space::Space::demo_concourse(),
-            SettingsStore::load(None, None),
+            settings,
             auth::Auth::open(),
             None,
             Vec::new(),
             Some(Telegram::new(endpoint, -1234567890).unwrap()),
         );
         let app = router(state.clone(), None);
-        for (id, expected) in [(1, "sent"), (2, "unconfirmed")] {
+        for (id, expected) in [(1, "sent"), (2, "unconfirmed"), (3, "unconfirmed")] {
             if id == 2 {
                 let mut floor = state.lock();
                 floor.sim.trigger(ScenarioEvent::CameraDrop);
                 floor.advance(170);
             }
-            let (status, task) = call(&app, post_json("/api/dispatch", json!({"action": "open_lane_2"}))).await;
+            if id == 3 {
+                state.lock().advance(300); // Camera has recovered.
+            }
+            let action = if id == 3 {
+                WhatIfId::FoldLine
+            } else {
+                WhatIfId::OpenLane2
+            };
+            let (status, task) = call(&app, post_json("/api/dispatch", json!({"action": action.id_str()}))).await;
             assert_eq!(status, StatusCode::OK);
             assert_eq!(task["telegram"], "pending");
             let payload = timeout(Duration::from_secs(3), messages.recv()).await.unwrap().unwrap();
             assert_eq!(payload["chat_id"], -1234567890_i64);
             let text = payload["text"].as_str().unwrap();
-            assert!(text.contains("SCENARIO") && text.contains("Open another till now"));
-            assert_eq!(text.contains("in 3 minutes"), id == 1);
+            assert!(text.contains("SCENARIO") && text.contains(action.task_title()));
+            assert_eq!(text.contains("in 3 minutes"), id != 2);
             assert_eq!(text.contains("Last observation"), id == 2);
+            assert_eq!(text.contains("shoppers are in line"), id == 1);
+            assert_eq!(text.contains("Queue brief · hy4-flash"), id == 1);
+            assert_eq!(text.contains("Queue brief · built-in"), id != 1);
+            assert!(!text.contains("Evacuate"));
+            if id == 2 {
+                assert!(prompts.try_recv().is_err(), "stale counts must bypass the model");
+            } else {
+                let (model, facts) = prompts.try_recv().unwrap();
+                assert_eq!(model, "hy4-flash");
+                assert_eq!(facts["approved_action"], action.id_str());
+                assert_eq!(facts.as_object().unwrap().len(), 6);
+                assert_eq!(facts["waiting"].as_u64(), Some(state.lock().sim.queue_len() as u64));
+            }
             timeout(Duration::from_secs(3), async {
                 loop {
                     let (_, tasks) = call(&app, Request::get("/api/tasks").body(Body::empty()).unwrap()).await;

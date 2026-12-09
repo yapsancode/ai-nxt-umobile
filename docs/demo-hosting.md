@@ -41,6 +41,10 @@ tuandev.app/flowline/ (always on)  --reads-->  flowline/live.json {url}  --Join-
 
 On the shared server, **Send** creates a floor task and sends its details to the configured Telegram chat. Each message includes the site, simulated time, task number, approved action and queue forecast. When the queue observation is stale or missing, the message asks staff to check the floor. Staff use **Got it** and **Done** in the Flowline floor team view.
 
+With **Settings → AI provider** configured for TokenHub and the fast model set to `hy4-flash`, HY4 writes the queue briefing and can highlight walkway spillover or checkout capacity. The server supplies the approved action and inserts the figures from the moment of dispatch. The message credits the fast model when its wording is used. With AI off, missing credentials, stale data, an invalid reply or a draft taking more than four seconds, the message reads **Queue brief · built-in**. The floor team can see and acknowledge the task while the briefing is being written.
+
+To preview a staff message, set `TOKENHUB_API_KEY` in the host environment or the repo’s ignored `.env` and run `cargo test -p cloud live_tokenhub_staff_brief -- --ignored --nocapture`. This calls TokenHub with a simulated checkout and prints the briefing in the terminal.
+
 1. Create the bot with BotFather. Tap **Start** in the bot’s private chat, or add it to the intended staff group and send `/start@your_bot_username` there.
 2. Add these two entries to the git-ignored `.env` at the repository root. Use the numeric ID of the chosen chat, including the minus sign for a group. For a new bot, its pending start message contains the ID in `message.chat.id`. [Telegram getUpdates](https://core.telegram.org/bots/api#getupdates)
 

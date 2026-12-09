@@ -1,6 +1,7 @@
 //! Optional, outbound-only notifications for supervisor dispatches.
 use crate::settings::read_dotenv;
-use crate::state::{Shared, Task};
+use crate::staff_brief::StaffForecast;
+use crate::state::{Shared, Task, TaskStatus};
 use proto::RecordStatus;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,7 @@ pub enum Delivery {
     Pending,
     Sent,
     Unconfirmed,
+    Skipped,
 }
 
 pub struct Telegram {
@@ -95,29 +97,45 @@ impl Telegram {
 #[derive(Clone)]
 pub struct DispatchNotice {
     task_id: u32,
-    text: String,
+    header: String,
+    fallback: String,
+    fresh: Option<StaffForecast>,
 }
 
 impl DispatchNotice {
     pub fn new(task: &Task, sim: &Sim) -> Self {
         let snap = sim.snapshot();
         let record = snap.records.iter().find(|r| r.zone == task.zone);
-        let evidence = match record.map(|r| (r.status, r.waiting_est, r.last_obs_age_s)) {
-            Some((RecordStatus::Ok, Some(waiting), _)) => format!(
-                "{waiting} waiting now. Expect about {:.0} in 3 minutes if current rates hold.",
-                snap.forecast.queue_in_3min
-            ),
+        let mut fresh = None;
+        let fallback = match record.map(|r| (r.status, r.waiting_est, r.last_obs_age_s)) {
+            Some((RecordStatus::Ok, Some(waiting), _)) => {
+                let text = format!(
+                    "{waiting} waiting now. Expect about {:.0} in 3 minutes if current rates hold.",
+                    snap.forecast.queue_in_3min
+                );
+                fresh = Some(StaffForecast {
+                    waiting,
+                    forecast: snap.forecast,
+                    action: task.action,
+                });
+                text
+            }
             Some((RecordStatus::Uncertain, Some(_), age)) => {
                 format!("Queue count uncertain. Last observation {age:.0} s ago. Check the floor.")
             }
             Some((_, _, age)) => format!("Queue count unknown. Last observation {age:.0} s ago. Check the floor."),
             None => "Queue count unknown. Check the floor.".to_owned(),
         };
-        let text = format!(
-            "Flowline · SCENARIO · {}\nTask #{} at {} · {}\n{}\n{}\nTap Got it in Flowline’s floor team view, then Done when finished.",
-            sim.space.name, task.id, task.created, sim.layout.queue_name, task.title, evidence
+        let header = format!(
+            "Flowline · SCENARIO · {}\nTask #{} at {} · {}\n{}",
+            sim.space.name, task.id, task.created, sim.layout.queue_name, task.title
         );
-        Self { task_id: task.id, text }
+        Self {
+            task_id: task.id,
+            header,
+            fallback,
+            fresh,
+        }
     }
 
     pub fn set_delivery(&self, state: &Shared, delivery: Delivery) {
@@ -128,7 +146,31 @@ impl DispatchNotice {
 
     pub async fn deliver(self, state: Shared) {
         let Some(bot) = &state.telegram else { return };
-        let status = match bot.send(&self.text).await {
+        let config = state.settings().ai_config();
+        let draft = match &self.fresh {
+            Some(facts) => facts.draft(&state.http, &config).await,
+            None => None,
+        };
+        // The floor team can close a task or the supervisor can reset the floor while HY4 drafts.
+        {
+            let mut floor = state.lock();
+            let Some(task) = floor.tasks.iter_mut().find(|t| t.id == self.task_id) else {
+                return;
+            };
+            if matches!(task.status, TaskStatus::Done | TaskStatus::Declined) {
+                task.telegram = Some(Delivery::Skipped);
+                return;
+            }
+        }
+        let (evidence, source) = match &draft {
+            Some(text) => (text.as_str(), config.fast_model.as_str()),
+            None => (self.fallback.as_str(), "built-in"),
+        };
+        let text = format!(
+            "{}\n{evidence}\nTap Got it in Flowline’s floor team view, then Done when finished.\nQueue brief · {source}",
+            self.header
+        );
+        let status = match bot.send(&text).await {
             Ok(()) => Delivery::Sent,
             Err(reason) => {
                 tracing::warn!(task_id = self.task_id, %reason, "Telegram dispatch unconfirmed");

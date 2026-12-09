@@ -8,6 +8,7 @@ mod ids;
 mod link;
 mod routes;
 mod settings;
+mod staff_brief;
 mod state;
 mod telegram;
 

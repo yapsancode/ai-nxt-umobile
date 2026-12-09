@@ -15,6 +15,7 @@ const TELEGRAM_STATUS = {
   pending: 'Sending to Telegram…',
   sent: 'Sent to Telegram',
   unconfirmed: 'Telegram delivery unconfirmed',
+  skipped: 'Task closed before Telegram send',
 }
 
 function pickOption(w: WhatIf | null): { best: WhatIfOption | null; dn: WhatIfOption | null; others: WhatIfOption[] } {
