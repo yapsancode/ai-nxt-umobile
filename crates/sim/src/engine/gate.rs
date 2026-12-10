@@ -41,9 +41,9 @@ impl Sim {
         let anchor = self.anchor();
         let mut seen: Vec<usize> = vec![];
         let mut out = vec![];
-        for i in 0..self.layout.n_staffed {
-            if (i == anchor || self.tills[i].open) && !seen.contains(&self.tills[i].line) {
-                seen.push(self.tills[i].line);
+        for (i, till) in self.tills.iter().take(self.layout.n_staffed).enumerate() {
+            if (i == anchor || till.open) && !seen.contains(&till.line) {
+                seen.push(till.line);
                 out.push(i);
             }
         }
