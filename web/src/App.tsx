@@ -13,6 +13,7 @@ import { Logo } from './components/Logo'
 import { Sidebar } from './components/Sidebar'
 import { PresenceBar } from './components/Presence'
 import { Pill } from './components/Widgets'
+import { CheckinApp } from './pages/Checkin'
 import { Evaluation } from './pages/Evaluation'
 import { Team } from './pages/Team'
 import { TeamPhone } from './pages/TeamPhone'
@@ -96,8 +97,15 @@ function StaffApp({ me, leave }: { me: Me; leave: () => void }) {
   )
 }
 
-/** Asks the server who we are; shows Join when a room code is needed. */
+/** The customer's check-in page (#/checkin) is decided here, before the join gate: it loads no shell, no top bar and no live stream. */
 export function App() {
+  const route = useHash()
+  if (route === '/checkin' || route.startsWith('/checkin?')) return <CheckinApp />
+  return <Dashboard />
+}
+
+/** Asks the server who we are; shows Join when a room code is needed. */
+function Dashboard() {
   const [me, setMe] = useState<Me | null>(null)
   const [phase, setPhase] = useState<'loading' | 'join' | 'ready'>('loading')
   const [notice, setNotice] = useState<string | undefined>()

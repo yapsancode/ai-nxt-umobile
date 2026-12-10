@@ -7,6 +7,8 @@ import { venueWords } from '../venueWords'
 import { NetworkLayer2D } from './network/NetworkLayer2D'
 import type { NetModel } from './network/netModel'
 import { useLabelsOn } from './labelStore'
+import type { BarrierStatus } from '../api/types'
+import { BarrierGate2D } from './BarrierGate'
 
 export type DotKind = 'shopper' | 'passer' | 'staff' | 'group' | 'waiting'
 export interface Dot {
@@ -167,7 +169,7 @@ function zoneCands(b: Box, fs: number): Cand[] {
   ]
 }
 
-export function FloorPlan({ space, view, className, network }: { space: Space; view: FloorView; className?: string; network?: NetModel | null }) {
+export function FloorPlan({ space, view, className, network, barrier }: { space: Space; view: FloorView; className?: string; network?: NetModel | null; barrier?: (BarrierStatus & { pos: [number, number] }) | null }) {
   const { palette: P } = useTheme()
   const labelsOn = useLabelsOn()
   const C = { wall: P.wall, ink: P.ink, sub: P.sub, dim: P.dim, fix: P.fix, fixL: P.fixL, link: P.link, blue: P.blue, red: P.red, amber: P.amber, green: P.green, bg: P.planBg }
@@ -227,6 +229,18 @@ export function FloorPlan({ space, view, className, network }: { space: Space; v
     return { tillBadges, areas, spillLbl, br }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [space, laneOpen, spillKey, P])
+
+  // the one-word tag of the line barrier: below its gate, else above, right, left; clear of the other labels
+  const barTag = useMemo(() => {
+    if (!barrier || !labelsOn) return null
+    const [x, y] = barrier.pos
+    const taken: Box[] = [...layout.areas.map((a) => a.box), ...layout.tillBadges.map((t) => t.box)]
+    if (layout.spillLbl) taken.push(layout.spillLbl.box)
+    const fs = 0.42
+    const p = place('Barrier', fs, C.ink, [{ x, y: y + 1.15, anchor: 'middle' }, { x, y: y - 1.25, anchor: 'middle' }, { x: x + 1.0, y: y + 0.15, anchor: 'start' }, { x: x - 1.0, y: y + 0.15, anchor: 'end' }], taken, bounds)
+    return { x: p.x, y: p.y, anchor: p.anchor, fs }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [barrier?.pos[0], barrier?.pos[1], labelsOn, layout])
 
   const heat = view.heat
   const heatCells = useMemo(() => {
@@ -354,6 +368,7 @@ export function FloorPlan({ space, view, className, network }: { space: Space; v
         )
       })}
 
+      {barrier && <BarrierGate2D b={barrier} tag={barTag} />}
       {network && <NetworkLayer2D space={space} m={network} />}
 
       {/* labels, one each; the Labels switch under the floor hides them */}

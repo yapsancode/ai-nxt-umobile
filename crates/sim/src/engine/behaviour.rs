@@ -452,6 +452,15 @@ impl Sim {
             self.agents[idx].goal = Goal::Exit(self.layout.entrance_out);
             return true;
         }
+        // the automated line barrier (off unless the server switches it on)
+        if let Some(h) = self.ext.gate_hold
+            && self.queue_len() as u32 >= h
+        {
+            self.ext.balked += 1;
+            self.ext.gate_held += 1;
+            self.agents[idx].goal = Goal::Exit(self.layout.entrance_out);
+            return true;
+        }
         let Some(n) = self.controls.behaviour.balk_at else {
             return false;
         };

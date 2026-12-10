@@ -23,6 +23,10 @@ pub(super) struct Ext {
     pub entry_cutoff: Option<f64>,
     /// Nobody joins a line while this is set (a timed cut-off in a plan run; off by default).
     pub queue_closed: bool,
+    /// The automated line barrier: nobody joins while the line holds this many (0 = shut). `None` = off.
+    pub gate_hold: Option<u32>,
+    /// People the barrier held back (also counted in `balked`).
+    pub gate_held: u32,
     /// Booked arrivals (sim seconds, till index), sorted.
     pub appointments: Vec<(f64, usize)>,
     pub next_appointment: usize,

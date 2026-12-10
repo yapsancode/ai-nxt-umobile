@@ -6,6 +6,7 @@ mod ai;
 mod archive;
 mod ask;
 mod auth;
+mod checkin;
 mod floor_alerts;
 mod history;
 mod ids;
@@ -112,6 +113,9 @@ async fn main() {
             std::process::exit(1);
         }
     }
+    state.set_checkin_offset(store::local_offset_s().await);
+    state.checkin_attach().await;
+    tokio::spawn(checkin::run_checkin_loop(state.clone()));
     state.set_spaces_dir(spaces_dir);
     state.set_history_dir(history_dir(&root));
     tokio::spawn(state::run_sim_loop(state.clone()));

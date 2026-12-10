@@ -13,6 +13,7 @@ export * from './types/team'
 export * from './types/ask'
 export * from './types/history'
 export * from './types/video'
+export * from './types/checkin'
 
 /*
 Video (docs/specs/video-floorplan.md):

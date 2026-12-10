@@ -4,6 +4,7 @@ import type { EvalPolicy, Evaluation as Ev } from '../api/types'
 import { useTheme, type Palette } from '../theme'
 import { StaffingCard } from '../components/StaffingCard'
 import { SpaceUseCard } from '../components/SpaceUseCard'
+import { CustomersSection } from '../components/CustomersSection'
 
 type Key = 'blocked_s' | 'obstruction_to_alert_s' | 'missed_alerts' | 'false_alerts' | 'avg_wait_s' | 'abandoned' | 'staff_min'
 const METRICS: { k: Key; t: string; tech: string; u: string }[] = [
@@ -53,6 +54,7 @@ export function Evaluation() {
         </div>
       </div>
       {err && <div className="err">{err}</div>}
+      <CustomersSection />
       {!ev && !err && <div className="card empty">Running seeded simulations (about 1-2 s)</div>}
       {ev && (
         <>

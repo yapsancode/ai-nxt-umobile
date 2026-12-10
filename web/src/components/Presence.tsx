@@ -58,7 +58,7 @@ function Devices({ devices }: { devices: Device[] }) {
   )
 }
 
-export function QR({ text }: { text: string }) {
+export function QR({ text, label = 'QR code for the invite link' }: { text: string; label?: string }) {
   const svg = useMemo(() => {
     const q = qrcode(0, 'M')
     q.addData(text)
@@ -66,7 +66,7 @@ export function QR({ text }: { text: string }) {
     return q.createSvgTag({ cellSize: 4, margin: 2, scalable: true })
   }, [text])
   // the SVG is generated locally from our own link; it carries no user markup
-  return <div className="qr" role="img" aria-label="QR code for the invite link" dangerouslySetInnerHTML={{ __html: svg }} />
+  return <div className="qr" role="img" aria-label={label} dangerouslySetInnerHTML={{ __html: svg }} />
 }
 
 function Invite({ room }: { room: string }) {

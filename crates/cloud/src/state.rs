@@ -339,6 +339,9 @@ pub struct AppState {
     /// Read side of the session archive; unset when it is off.
     archive: std::sync::OnceLock<crate::archive::Handle>,
     pub settings: Mutex<SettingsStore>,
+    /// Customer check-in and the line barrier (in memory; mirrored to the archive database).
+    pub(crate) checkin: Mutex<crate::checkin::Checkin>,
+    pub(crate) checkin_db: std::sync::OnceLock<crate::checkin::DbSink>,
     pub tx: broadcast::Sender<Arc<String>>,
     /// Same frames without the heat grid (`/api/stream?heat=0`).
     pub tx_no_heat: broadcast::Sender<Arc<String>>,
@@ -385,7 +388,9 @@ impl AppState {
         let (tx, _) = broadcast::channel(16);
         let (tx_no_heat, _) = broadcast::channel(16);
         let (tx_lite, _) = broadcast::channel(16);
-        Arc::new(AppState {
+        let state = Arc::new(AppState {
+            checkin: Mutex::new(crate::checkin::Checkin::new(0, crate::checkin::Stamp::now().unix)),
+            checkin_db: std::sync::OnceLock::new(),
             auth,
             snapshots: Mutex::new(Vec::new()),
             inner: Mutex::new(Inner::new(space)),
@@ -404,7 +409,19 @@ impl AppState {
             cli_checking: std::sync::atomic::AtomicBool::new(false),
             warm_caches: std::sync::atomic::AtomicBool::new(false),
             cli_login_launcher: Mutex::new(crate::ai::cli::open_login_window),
-        })
+        });
+        state.checkin_refresh();
+        state
+    }
+
+    /// The open archive database, for the check-in tables (`None` when the archive is off).
+    pub fn archive_db(&self) -> Option<Arc<store::Archive>> {
+        self.archive.get().map(|h| h.db())
+    }
+
+    /// Day boundaries and by-hour counts follow this computer's local time.
+    pub fn set_checkin_offset(&self, offset_s: i64) {
+        self.checkin().set_offset(offset_s, crate::checkin::Stamp::now().unix);
     }
 
     /// Start archiving the live session and show `restored` as the dashboard's event list.

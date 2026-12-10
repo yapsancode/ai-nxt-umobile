@@ -39,6 +39,8 @@ import type {
   VideoSite,
 } from './types'
 import { loadEngine, type LocalEngine } from '../engine/local'
+import type { BarrierMode, BarrierStatus, CheckinInfo, CheckinInsights, CheckinRecords, CheckinRequest, Ticket } from './types'
+import { mockCheckin, mockOn } from './mockCheckin' // MOCKCHECKIN
 
 // ---------------------------------------------------------------------------------------------
 // Backend: a Flowline server (shared floor, multiplayer) when this page is served by one, else the
@@ -130,7 +132,9 @@ async function http<T>(path: string, method = 'GET', body?: unknown): Promise<T>
     } catch {
       /* not JSON */
     }
-    if (res.status === 401 && path !== '/api/me' && path !== '/api/join') window.dispatchEvent(new Event(UNAUTH_EVENT))
+    if (res.status === 401 && path !== '/api/me' && path !== '/api/join' && !path.startsWith('/api/checkin')) window.dispatchEvent(new Event(UNAUTH_EVENT))
+    // customer check-in: the server's own sentence ("It is not your turn yet", "The line is full"), no login involved
+    if (path.startsWith('/api/checkin')) throw new ApiError(res.status, said || `Something went wrong (${res.status})`)
     if (res.status === 429) throw new ApiError(429, 'Busy, try again in a moment')
     if (res.status === 403) throw new ApiError(403, said || 'Manager only')
     if (res.status === 401) throw new ApiError(401, said || 'join required')
@@ -182,6 +186,13 @@ function sitesChanged<T>(p: Promise<T>): Promise<T> {
     window.dispatchEvent(new Event('flowline:site-changed'))
     return r
   })
+}
+
+/** A customer check-in call: the server's answer; in solo mode there is no server to check in to. */
+function ck<T>(mock: () => T, real: () => Promise<T>): Promise<T> {
+  if (mockOn()) return Promise.resolve().then(mock).catch((e: Error & { mockStatus?: number }) => { throw new ApiError(e.mockStatus ?? 500, e.message) }) // MOCKCHECKIN
+  if (local) return Promise.reject(new ApiError(503, 'Check-in needs the live server'))
+  return real()
 }
 
 const SOLO_ME: Me = { name: 'You', role: 'manager', room: null }
@@ -293,6 +304,19 @@ export const api = {
   join: (code: string, name: string, role: Role) =>
     local ? Promise.resolve(SOLO_ME) : http<Me>('/api/join', 'POST', { code, name, role }),
   leave: () => (local ? Promise.resolve({ ok: true }) : http<{ ok: boolean }>('/api/leave', 'POST', {})),
+  // ---- customer check-in (no login) and the line barrier (manager). A 404 on /api/barrier = older server: null.
+  checkinInfo: () => ck(mockCheckin.info, () => http<CheckinInfo>('/api/checkin/info')),
+  checkin: (b: CheckinRequest) => ck(() => mockCheckin.create(b), () => http<Ticket>('/api/checkin', 'POST', b)),
+  ticket: (token: string) => ck(() => mockCheckin.get(token), () => http<Ticket>(`/api/checkin/${encodeURIComponent(token)}`)),
+  ticketEnter: (token: string) => ck(mockCheckin.enter, () => http<Ticket>(`/api/checkin/${encodeURIComponent(token)}/enter`, 'POST', {})),
+  ticketLeave: (token: string) => ck(mockCheckin.leave, () => http<Ticket>(`/api/checkin/${encodeURIComponent(token)}/leave`, 'POST', {})),
+  forgetMember: (id: string) => ck(() => ({ ok: true }), () => http<{ ok: boolean }>(`/api/checkin/member/${encodeURIComponent(id)}/forget`, 'POST', {})),
+  barrier: () => (mockOn() ? Promise.resolve(mockCheckin.barrier()) : optional(() => http<BarrierStatus>('/api/barrier'))), // MOCKCHECKIN
+  setBarrier: (mode: BarrierMode) => (mockOn() ? Promise.resolve(mockCheckin.setMode(mode)) : local ? needsServer('The barrier') : http<BarrierStatus>('/api/barrier', 'POST', { mode })), // MOCKCHECKIN
+  /** Once when the customer page opens (a QR scan); failures are ignored. */
+  checkinScan: () => (mockOn() || local ? Promise.resolve(null) : http<{ ok: boolean }>('/api/checkin/scan', 'POST', {}).catch(() => null)), // MOCKCHECKIN
+  checkinInsights: (days: number) => (mockOn() ? Promise.resolve(mockCheckin.insights(days)) : optional(() => http<CheckinInsights>(`/api/checkin/insights?days=${days}`))), // MOCKCHECKIN
+  checkinRecords: (limit = 50) => (mockOn() ? Promise.resolve(mockCheckin.records()) : optional(() => http<CheckinRecords>(`/api/checkin/records?limit=${limit}`))), // MOCKCHECKIN
   archive: () => (local ? needsServer('Data kept') : http<ArchiveStatus>('/api/archive')),
   dataKept: () => (local ? needsServer('Data kept') : http<DataKept>('/api/data-kept')),
 }
