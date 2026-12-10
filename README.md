@@ -4,7 +4,7 @@
 
 Built for [AI NXT 2026](https://krackeddevs.com/ainxt/challenges/visitor-flow), Challenge 01: Intelligent Visitor Flow and Space Utilisation.
 
-**Online demo (in-browser engine, no server features):** https://tuandev.app/flowline
+**Online demo (in-browser engine, no server features):** https://flowline.iidevstudio.com
 
 ![Flowline live floor: 3D view, zones, forecast and recommendation](docs/pitch-assets/app-live.png)
 
