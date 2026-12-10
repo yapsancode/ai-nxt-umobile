@@ -1,17 +1,23 @@
 # Flowline
 
+[Open the Flowline demo](https://flowline-99y.pages.dev/) · No login or room code required.
+
 **Resource utilisation for shared spaces.** Flowline opens a checkout or counter when a line is about to block the walkway, and closes one (freeing the staff member) when it is quiet. It tests the options in a simulator on the same customers before anyone acts, sends the task to a named person's phone, then verifies that the walkway **and** the entrance cleared. AI recommends; the supervisor decides.
 
 Built for [AI NXT 2026](https://krackeddevs.com/ainxt/challenges/visitor-flow), Challenge 01: Intelligent Visitor Flow and Space Utilisation.
 
-**Online demo (in-browser engine, no server features):** https://tuandev.app/flowline
+The public dashboard runs the simulator in your browser on Cloudflare Pages. Open **Live** to watch the queues, then **Simulate** to compare what happens when another checkout opens. The demo works while the live server is offline.
 
 ![Flowline live floor: 3D view, zones, forecast and recommendation](docs/pitch-assets/app-live.png)
 
-## Run it
+## Run a shared session locally
+
+Run the Rust server for a shared floor, staff dispatch, customer QR check-in and the SQLite archive. The local dashboard opens at `http://localhost:8080`.
 
 ```bash
-cd web && npm install && npm run build && cd ..   # build the dashboard once
+npm install --global wasm-pack@0.15.1             # once, to build the browser engine
+rustup target add wasm32-unknown-unknown
+cd web && npm ci && npm run build:engine && npm run build && cd ..
 cargo run --release -p cloud                       # API + dashboard on http://localhost:8080
 cd web && npm run dev                              # optional: dev server (proxies /api to :8080)
 ```
