@@ -10,6 +10,12 @@ The public dashboard runs the simulator in your browser on Cloudflare Pages. Ope
 
 ![Flowline live floor: 3D view, zones, forecast and recommendation](docs/pitch-assets/app-live.png)
 
+## What we learned at AI NXT 2026
+
+We didn’t make the top 10. We also made a rookie mistake with our submission. The link we gave the judges opened a room-code prompt, and we’d forgotten to include the code. They couldn’t get past the join screen to see the floor simulation.
+
+The demo linked above now opens without a code. Next time we’ll open the exact submission link in a fresh browser and try the demo using only what we’ve given the judges.
+
 ## Run a shared session locally
 
 Run the Rust server for a shared floor, staff dispatch, customer QR check-in and the SQLite archive. The local dashboard opens at `http://localhost:8080`.
