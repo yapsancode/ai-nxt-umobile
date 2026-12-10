@@ -83,6 +83,17 @@ pub(super) fn change_label(start: &Sim, t0: f64, timed: &[Timed]) -> Option<Stri
         {
             pieces.push((ch.at_s, mode.label().to_string()));
         }
+        if let Some(r) = ch.rule {
+            if let Some(n) = r.cutoff_until {
+                pieces.push((
+                    ch.at_s,
+                    format!("stop new customers joining until the line is down to {n}"),
+                ));
+            }
+            if let Some(h) = r.hold {
+                pieces.push((ch.at_s, format!("hold the line at {h}")));
+            }
+        }
         for m in &ch.moves {
             pieces.push((ch.at_s, m.label().to_lowercase()));
         }

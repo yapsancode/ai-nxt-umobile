@@ -4,6 +4,7 @@
 #[cfg(test)]
 mod archive_tests;
 mod ask;
+mod checkin;
 mod cli;
 mod common;
 mod eval;
@@ -89,6 +90,16 @@ pub fn router(state: Shared, dist: Option<PathBuf>) -> Router {
         .route("/team/suggest", get(roster::suggest))
         .route("/team/roster", post(roster::set_roster))
         .route("/team/remove", post(roster::remove))
+        .route("/checkin/info", get(checkin::info))
+        .route("/checkin/records", get(checkin::records))
+        .route("/checkin/insights", get(checkin::insights))
+        .route("/checkin/scan", post(checkin::scan))
+        .route("/checkin", post(checkin::post_checkin))
+        .route("/checkin/{token}", get(checkin::get_ticket))
+        .route("/checkin/{token}/enter", post(checkin::enter))
+        .route("/checkin/{token}/leave", post(checkin::leave))
+        .route("/checkin/member/{member_id}/forget", post(checkin::forget))
+        .route("/barrier", get(checkin::get_barrier).post(checkin::post_barrier))
         .route("/join-qr", get(roster::join_qr))
         .route("/ask", post(ask::post_ask))
         .route("/history/profile", get(history::get_profile))

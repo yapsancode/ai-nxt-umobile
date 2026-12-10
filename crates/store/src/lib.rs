@@ -3,6 +3,8 @@
 //! Four tables (`runs`, `events`, `zone_counts`, `grid_frames`); payloads are JSON text. The
 //! schema is embedded and applied when the file is opened, so there is no service to run.
 //! Zone counts and heat grids expire after [`RETENTION_DAYS`]; events are small and stay.
+mod checkin;
+pub use checkin::{CHECKIN_RETENTION_DAYS, CheckinRow, MemberRow, local_offset_s};
 use sim::HistoryEvent;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use std::path::{Path, PathBuf};
@@ -72,7 +74,15 @@ impl Archive {
         sqlx::raw_sql(include_str!("../migrations/001_archive.sql"))
             .execute(&mut *tx)
             .await?;
+        sqlx::raw_sql(include_str!("../migrations/002_checkin.sql"))
+            .execute(&mut *tx)
+            .await?;
         expire(&mut tx).await?;
+        sqlx::query(&format!(
+            "DELETE FROM checkins WHERE created_at < strftime('%Y-%m-%dT%H:%M:%SZ','now','-{CHECKIN_RETENTION_DAYS} days')"
+        ))
+        .execute(&mut *tx)
+        .await?;
         let run = sqlx::query("INSERT INTO runs(local_history) VALUES (?)")
             .bind(local_history)
             .execute(&mut *tx)

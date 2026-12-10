@@ -16,6 +16,8 @@ export interface ScenarioControls {
   speed: number // 1, 2, 5
   paused: boolean
   seed: number
+  /** How people behave (patience, balking ...); the line hold sets `balk_at` here. */
+  behaviour?: Record<string, unknown>
   /** Every checkout on the floor, in display order (staffed first, then self-checkouts). */
   checkouts: CheckoutState[]
 }

@@ -216,4 +216,43 @@ mod tests {
         let (_, v) = call(&app, post_json("/api/plan", stock)).await;
         assert!(v["start"]["clock"].is_string());
     }
+
+    // "Two situations" on Simulate: one panel request per side, the first takes the frozen copy of
+    // the live floor and the second reuses it, so both sides start from the identical moment.
+    fn side_body(customers: u32, recopy: bool) -> Value {
+        json!({"from": "live", "minutes": 5, "customers_per_min": customers, "seed": 42, "checkouts": [], "line": "normal", "recopy": recopy})
+    }
+
+    #[tokio::test]
+    async fn two_situations_same_settings_give_identical_summaries() {
+        let (app, _) = app();
+        let (st, a) = call(&app, post_json("/api/plan", side_body(9, true))).await;
+        assert_eq!(st, StatusCode::OK, "{a}");
+        let (_, b) = call(&app, post_json("/api/plan", side_body(9, false))).await;
+        assert_eq!(a["suggested"]["summary"], b["suggested"]["summary"]);
+        assert_eq!(a["copied_at"], b["copied_at"]);
+    }
+
+    #[tokio::test]
+    async fn two_situations_different_customers_give_different_summaries() {
+        let (app, _) = app();
+        let (_, a) = call(&app, post_json("/api/plan", side_body(6, true))).await;
+        let (_, b) = call(&app, post_json("/api/plan", side_body(24, false))).await;
+        assert_ne!(a["suggested"]["summary"], b["suggested"]["summary"]);
+        assert_eq!(a["copied_at"], b["copied_at"]);
+    }
+
+    #[tokio::test]
+    async fn two_situations_do_not_retake_the_copy_between_the_two_runs() {
+        let (app, state) = app();
+        let (_, a) = call(&app, post_json("/api/plan", side_body(6, true))).await;
+        state.lock().advance(600); // the live floor moves on between side A and side B
+        let (_, b) = call(&app, post_json("/api/plan", side_body(14, false))).await;
+        assert_eq!(a["copied_at"], b["copied_at"], "B must start from A's moment");
+        let (_, c) = call(&app, post_json("/api/plan", side_body(14, true))).await;
+        assert_ne!(
+            a["copied_at"], c["copied_at"],
+            "only an explicit recopy takes a new one"
+        );
+    }
 }

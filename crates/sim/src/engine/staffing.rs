@@ -10,11 +10,28 @@ use serde::{Deserialize, Serialize};
 /// Smoothing for "busy %": an exponential window of about 5 minutes.
 pub const BUSY_TAU_S: f64 = 300.0;
 /// A checkout must have been open this long before it can be called quiet.
-const MIN_OPEN_S: f64 = 300.0;
+pub const MIN_OPEN_S: f64 = 300.0;
 /// The quiet conditions must hold this long before the advice shows.
-const QUIET_HOLD_S: f64 = 120.0;
+pub const QUIET_HOLD_S: f64 = 120.0;
 /// After closing one, the checkouts left open must run at or below this share of their capacity.
 pub const QUIET_MAX_LOAD: f64 = 0.7;
+
+/// The number part of the quiet-time rule, so a plan run can be read with the same rule: two or more
+/// staffed checkouts open, a short line (no more people than checkouts open), and the checkouts left
+/// open after closing one would run at most `QUIET_MAX_LOAD` of their capacity. `walkway_clear` is
+/// "the walkway is at A-B" (the caller's own reading).
+pub fn quiet_to_close(
+    open_staffed: usize,
+    queue: usize,
+    arrivals_per_min: f64,
+    capacity_after_per_min: f64,
+    walkway_clear: bool,
+) -> bool {
+    walkway_clear
+        && open_staffed >= 2
+        && queue <= open_staffed
+        && arrivals_per_min <= QUIET_MAX_LOAD * capacity_after_per_min
+}
 
 /// Per-checkout busy tracking (index = checkout, staffed first).
 #[derive(Clone, Debug, Default)]
@@ -202,7 +219,14 @@ impl Sim {
         }
         let i = self.quietest_open()?;
         let after = self.capacity_per_min() - 60.0 / self.till_service_s(i).max(1.0);
-        (self.forecast.arrivals_per_min <= QUIET_MAX_LOAD * after).then_some((i, after))
+        quiet_to_close(
+            open.len(),
+            self.queue_len(),
+            self.forecast.arrivals_per_min,
+            after,
+            true,
+        )
+        .then_some((i, after))
     }
 
     pub fn staffing_advice(&self) -> Option<&StaffingAdvice> {

@@ -15,6 +15,8 @@ pub enum Kind {
     Layout,
     /// What to DO about the floor now (reduce the crowd, clear the walkway, free a cashier).
     Advise,
+    /// How many customers the floor can take before the line reaches the walkway.
+    Capacity,
     Other,
 }
 
@@ -27,6 +29,7 @@ impl Kind {
             "kiosks" => Kind::Kiosks,
             "layout" => Kind::Layout,
             "advise" => Kind::Advise,
+            "capacity" => Kind::Capacity,
             "other" => Kind::Other,
             _ => return None,
         })
@@ -50,12 +53,14 @@ pub struct Intent {
 
 pub const INTENT_PROMPT: &str = "You turn a shop owner's question into STRICT JSON for a queue-planning tool. \
 Reply with ONE JSON object and nothing else (no markdown, no prose): \
-{\"kind\": one of \"expected_crowd\" (how busy will it be), \"staffing\" (how many checkouts to open), \
+{\"kind\": one of \"expected_crowd\" (how busy will it be on a day: a forecast of people expected), \"staffing\" (how many checkouts to open), \
 \"closing\" (when to stop the line before closing time), \"kiosks\" (self-service kiosks), \"layout\" (floor layout), \
-\"advise\" (what to DO about the floor right now: reduce the crowd, clear the walkway, a line that is too long, a quiet floor, free a cashier, what should I do), \
+\"advise\" (what to DO about the floor right now: any question about how to clear, reduce, shorten, ease, fix, manage or get rid of the crowd, a queue, a line, a wait, congestion or a blocked walkway; a line that is too long; a quiet floor; free a cashier; what should I do), \
+\"capacity\" (how many customers or people the floor can handle before the crowd fills or the line reaches the walkway; what is our capacity or limit; how many one checkout can handle), \
 \"other\"; \"expected_people\": integer or null (people expected in the whole day); \"date\": \"YYYY-MM-DD\" or null; \
 \"weekday\": \"mon\"|\"tue\"|\"wed\"|\"thu\"|\"fri\"|\"sat\"|\"sun\" or null; \"open\": \"HH:MM\" 24-hour or null; \
 \"close\": \"HH:MM\" 24-hour or null; \"target_wait_min\": number or null (the longest acceptable wait)}. \
+A question that gives an expected number of people, a weekday or date, or says expect or tomorrow is a planning question (expected_crowd, staffing or closing), never advise or capacity. \
 Use null for anything the question does not say. Do not guess numbers.";
 
 /// Read the model's reply as an intent. `None` when it is not a valid intent (the caller then uses
@@ -261,6 +266,183 @@ const ADVISE_PHRASES: [&str; 31] = [
     "we are quiet",
 ];
 
+/// Words that act on a crowd (with their usual endings).
+const ACTION_WORDS: &[&str] = &[
+    "clear",
+    "clears",
+    "cleared",
+    "clearing",
+    "reduce",
+    "reduces",
+    "reduced",
+    "reducing",
+    "shorten",
+    "shortens",
+    "shortened",
+    "shortening",
+    "cut",
+    "cuts",
+    "cutting",
+    "ease",
+    "eases",
+    "eased",
+    "easing",
+    "fix",
+    "fixes",
+    "fixed",
+    "fixing",
+    "manage",
+    "manages",
+    "managing",
+    "control",
+    "controls",
+    "controlling",
+    "lower",
+    "lowers",
+    "lowering",
+    "shrink",
+    "shrinks",
+    "shrinking",
+    "thin",
+    "thins",
+    "thinning",
+    "unblock",
+    "unblocks",
+    "unblocking",
+    "free",
+    "frees",
+    "freeing",
+    "move",
+    "tackle",
+    "tackling",
+    "relieve",
+    "relieving",
+    "resolve",
+    "resolving",
+    "solve",
+    "solving",
+    "tame",
+    "disperse",
+    "dispersing",
+    "stop",
+    "stopping",
+    "limit",
+];
+
+/// What a crowd is made of: the things an owner wants cleared (with plurals).
+const THING_WORDS: &[&str] = &[
+    "crowd",
+    "crowds",
+    "queue",
+    "queues",
+    "queueing",
+    "line",
+    "lines",
+    "wait",
+    "waits",
+    "walkway",
+    "walkways",
+    "passage",
+    "passageway",
+    "aisle",
+    "aisles",
+    "entrance",
+    "entrances",
+    "congestion",
+    "jam",
+    "jams",
+    "blockage",
+    "blockages",
+    "backlog",
+    "bottleneck",
+    "bottlenecks",
+];
+
+/// How many words apart an action word and the thing it acts on may be.
+const ACTION_WINDOW: usize = 10;
+
+/// "clear up the crowd", "the crowd is building, how do I fix it", "get this line down", "sort out
+/// the queue", "deal with the jam": an action word and a thing word close together, in either order.
+fn action_on_thing(ws: &[String]) -> bool {
+    let at = |i: usize| ws.get(i).map(String::as_str).unwrap_or("");
+    let things: Vec<usize> = (0..ws.len()).filter(|&i| THING_WORDS.contains(&at(i))).collect();
+    if things.is_empty() {
+        return false;
+    }
+    let near = |i: usize, j: usize| i.abs_diff(j) <= ACTION_WINDOW;
+    let is_action = |i: usize| {
+        let w = at(i);
+        let next = at(i + 1);
+        ACTION_WORDS.contains(&w)
+            || (w == "sort" && next == "out")
+            || (w == "deal" && next == "with")
+            || (w == "get" && next == "rid")
+            || (w == "speed" && next == "up")
+            || (matches!(w, "get" | "bring" | "keep" | "push" | "cut")
+                && ws[i..].iter().take(ACTION_WINDOW).any(|x| x == "down"))
+    };
+    (0..ws.len())
+        .filter(|&i| is_action(i))
+        .any(|i| things.iter().any(|&j| i != j && near(i, j)))
+}
+
+/// "how many customers can I handle before the crowd fills", "what is our capacity", "how busy can we
+/// get before it blocks", "how many can one checkout handle", "what is the limit".
+fn asks_capacity(lower: &str, ws: &[String]) -> bool {
+    let has = |ks: &[&str]| ks.iter().any(|k| lower.contains(k));
+    let word = |ks: &[&str]| ws.iter().any(|w| ks.contains(&w.as_str()));
+    let how = has(&["how many", "how much", "how busy", "how big", "how far"]);
+    let staffing = word(&["open", "should", "need", "needs"]);
+    word(&["capacity", "capacities"])
+        || has(&[
+            "how busy can",
+            "how busy could",
+            "the limit",
+            "our limit",
+            "most people",
+            "most customers",
+        ])
+        || (how
+            && word(&["before"])
+            && word(&[
+                "fill",
+                "fills",
+                "filling",
+                "full",
+                "block",
+                "blocks",
+                "blocked",
+                "blocking",
+                "reach",
+                "reaches",
+                "reaching",
+                "overflow",
+                "overflows",
+                "spill",
+                "spills",
+                "jam",
+                "jams",
+                "clog",
+                "clogs",
+                "choke",
+            ]))
+        || (has(&["how many", "how much"])
+            && word(&["can", "could"])
+            && word(&[
+                "handle",
+                "take",
+                "serve",
+                "cope",
+                "process",
+                "hold",
+                "fit",
+                "support",
+                "accommodate",
+                "manage",
+            ])
+            && !staffing)
+}
+
 /// Keyword parser: numbers before people words, weekday names, times with open/close cues, "N min wait".
 pub fn fallback(question: &str, today: &str) -> Intent {
     let ws = words(question);
@@ -268,6 +450,8 @@ pub fn fallback(question: &str, today: &str) -> Intent {
     let mut people = None;
     let mut weekday: Option<String> = None;
     let mut date: Option<String> = None;
+    // a named day other than today (tomorrow, a weekday, a date): a planning question
+    let mut other_day = false;
     let (mut open, mut close, mut target) = (None, None, None);
     let mut i = 0;
     while i < ws.len() {
@@ -305,12 +489,16 @@ pub fn fallback(question: &str, today: &str) -> Intent {
             date = Some(today.to_string());
         } else if w == "tomorrow" {
             date = add_days(today, 1);
+            other_day = true;
         } else if w == "yesterday" {
             date = add_days(today, -1);
+            other_day = true;
         } else if parse_date(w).is_some() {
             date = Some(w.to_string());
+            other_day = true;
         } else if let Some(d) = weekday_word(w) {
             weekday.get_or_insert_with(|| d.to_string());
+            other_day = true;
         } else if let Some(n) = count_word(w) {
             let after_people = PEOPLE_WORDS.contains(&next);
             let expecting = [
@@ -349,13 +537,14 @@ pub fn fallback(question: &str, today: &str) -> Intent {
         weekday = Some(d.to_string());
     }
     let has = |ks: &[&str]| ks.iter().any(|k| lower.contains(k));
-    let advise = people.is_none()
-        && weekday.is_none()
-        && !has(&["expect", "tomorrow", "yesterday", "how many"])
-        && has(&ADVISE_PHRASES);
+    // a head count, a named day or "expect" makes it a planning question, never advice or capacity
+    let planning = people.is_some() || other_day || has(&["expect", "tomorrow", "yesterday"]);
+    let how_many = has(&["how many"]);
+    let capacity = !planning && asks_capacity(&lower, &ws);
+    let advise = !planning && !how_many && (has(&ADVISE_PHRASES) || action_on_thing(&ws));
     let kind = if has(&["kiosk"]) {
         Kind::Kiosks
-    } else if has(&["layout", "rearrange", "floor plan", "floorplan", "move the"]) {
+    } else if has(&["layout", "rearrange", "floor plan", "floorplan"]) {
         Kind::Layout
     } else if has(&[
         "closing",
@@ -369,8 +558,12 @@ pub fn fallback(question: &str, today: &str) -> Intent {
         "close at",
     ]) {
         Kind::Closing
+    } else if capacity {
+        Kind::Capacity
     } else if advise {
         Kind::Advise
+    } else if has(&["move the"]) {
+        Kind::Layout
     } else if has(&["checkout", "cashier", "staff", "till", "lanes", "counters", "gates"]) {
         Kind::Staffing
     } else if has(&[
@@ -475,6 +668,114 @@ mod tests {
             Kind::Closing
         );
         assert_eq!(fallback("How many checkouts at 12:30?", TODAY).kind, Kind::Staffing);
+    }
+
+    #[test]
+    fn what_to_do_phrasings_reach_advise_by_meaning() {
+        for q in [
+            "how do i clear up the crowd",
+            "how do I clear the crowd?",
+            "How do we reduce the crowd?",
+            "the crowd is building, how do I fix it",
+            "get this line down",
+            "can you help me shorten the queue",
+            "how can I ease the congestion at the entrance",
+            "how do I sort out the queue",
+            "we need to deal with the crowd at the walkway",
+            "how do i get rid of the jam",
+            "how can I speed up the line",
+            "what's the best way to cut the wait",
+            "the walkway is blocked, how can I unblock it",
+            "how do i manage this crowd",
+            "how can we lower the wait",
+            "help me thin out the crowd",
+            "how do I control the queue",
+            "the aisle is packed, how do I free it up",
+            "how do I move the crowd along",
+            "how do I clear up the crowd today?",
+            "the queue is long: how do I fix that",
+            "how do I shrink the line",
+        ] {
+            assert_eq!(fallback(q, TODAY).kind, Kind::Advise, "{q}");
+        }
+    }
+
+    #[test]
+    fn planning_and_other_questions_do_not_become_advise() {
+        for (q, kind) in [
+            ("how busy will the crowd be tomorrow?", Kind::ExpectedCrowd),
+            (
+                "I expect 500 people today, how do I clear the queue?",
+                Kind::ExpectedCrowd,
+            ),
+            ("How busy will it be on Saturday?", Kind::ExpectedCrowd),
+            ("how big will the crowd be?", Kind::ExpectedCrowd),
+            ("how many people are expected today", Kind::ExpectedCrowd),
+            ("When should we close the line tonight?", Kind::Closing),
+            (
+                "how many checkouts should I open to cut the wait to 3 minutes?",
+                Kind::Staffing,
+            ),
+            (
+                "I expect 500 people today, how many checkouts should I open?",
+                Kind::Staffing,
+            ),
+            ("How many checkouts at 12:30?", Kind::Staffing),
+            ("Would two kiosks help the line?", Kind::Kiosks),
+            ("Should I rearrange the layout to clear the walkway?", Kind::Layout),
+            ("tell me a joke", Kind::Other),
+        ] {
+            assert_eq!(fallback(q, TODAY).kind, kind, "{q}");
+        }
+        // an action word alone, or a thing word alone, is not an action question
+        assert_ne!(fallback("the line moves slowly", TODAY).kind, Kind::Advise);
+        assert_ne!(fallback("what is a long wait?", TODAY).kind, Kind::Advise);
+    }
+
+    #[test]
+    fn capacity_phrasings_are_capacity_not_a_forecast() {
+        for q in [
+            "how many customers can I handle before the crowd fills",
+            "at what capacity of people can i handle before the crowd fills",
+            "at what capacity of people can i handle before the crowd fills",
+            "how many customers can we handle before the walkway blocks?",
+            "how many people before the line reaches the walkway",
+            "what is our capacity",
+            "what is our capacity right now?",
+            "how busy can we get before it blocks",
+            "how many can one checkout handle",
+            "what is the limit",
+            "how many people can the floor take before the queue blocks the walkway?",
+            "how many customers can we serve a minute",
+            "how much can we cope with before the line jams the aisle",
+            "what's our limit before the entrance is blocked",
+            "how many customers can this gate handle?",
+            "how many visitors can I handle before the line overflows",
+        ] {
+            assert_eq!(fallback(q, TODAY).kind, Kind::Capacity, "{q}");
+        }
+        // a head count or a day makes it a forecast question again
+        for q in [
+            "how many people can we handle if I expect 500 people today",
+            "how busy will it be tomorrow",
+            "how many checkouts should I open to handle the crowd",
+        ] {
+            assert_ne!(fallback(q, TODAY).kind, Kind::Capacity, "{q}");
+        }
+    }
+
+    #[test]
+    fn a_model_reply_can_name_the_capacity_kind() {
+        let i = from_model_text(r#"{"kind":"capacity","expected_people":null}"#).unwrap();
+        assert_eq!(i.kind, Kind::Capacity);
+        let i = from_model_text(
+            "```json
+{\"kind\": \"Capacity\"}
+```",
+        )
+        .unwrap();
+        assert_eq!(i.kind, Kind::Capacity);
+        assert!(INTENT_PROMPT.contains("capacity") && INTENT_PROMPT.contains("planning question"));
     }
 
     #[test]

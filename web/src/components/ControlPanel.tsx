@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { isSelfService, type LineMode, type PlanEventKind } from '../api/types'
 import { hasBarriers, lineHint, lineWord } from '../barriers'
 import { useApp } from '../util'
@@ -8,6 +8,41 @@ import { AT_CHOICES, EVENT_AT_CHOICES, EVENT_HINT, EVENT_WORD, effectiveCheckout
 const EVENT_ORDER: PlanEventKind[] = ['tour_group', 'lunch_rush', 'cashier_break', 'group_in_walkway']
 const LINES: LineMode[] = ['normal', 'folded', 'into_aisle', 'shared']
 
+
+/** Your own look-ahead, 5 to 30 minutes (what the simulator runs). Applied on Enter or when you leave the box. */
+function MinutesBox({ value, onChange }: { value: number; onChange: (m: number) => void }) {
+  const [text, setText] = useState(String(value))
+  useEffect(() => setText(String(value)), [value])
+  const commit = () => {
+    const n = Math.round(Number(text))
+    if (!Number.isFinite(n) || text.trim() === '') return setText(String(value))
+    const m = Math.min(30, Math.max(5, n))
+    setText(String(m))
+    if (m !== value) onChange(m)
+  }
+  return (
+    <label className="cp-mins" title="Type your own number of minutes, 5 to 30">
+      <input
+        className="cp-num"
+        type="number"
+        inputMode="numeric"
+        min={5}
+        max={30}
+        step={1}
+        value={text}
+        aria-label="Show the next: minutes, 5 to 30"
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === 'Enter' && commit()}
+      />
+      min
+    </label>
+  )
+}
+
+/** The most a typed number may be (people a minute); the simulator accepts up to this. */
+const TYPED_MAX = 500
 
 function Slider({ id, label, unit, value, now, min, max, onChange, showNow }: { id: string; label: string; unit: string; value: number; now: number; min: number; max: number; onChange: (v: number) => void; showNow: boolean }) {
   return (
@@ -20,12 +55,29 @@ function Slider({ id, label, unit, value, now, min, max, onChange, showNow }: { 
         max={max}
         step={1}
         value={value}
-        style={{ ['--pct' as string]: `${((value - min) / (max - min)) * 100}%` }}
+        style={{ ['--pct' as string]: `${Math.min(100, ((value - min) / (max - min)) * 100)}%` }}
         onChange={(e) => onChange(Number(e.target.value))}
         aria-valuetext={`${value} ${unit}`}
       />
       <output>
-        <b>{value}</b> {unit}
+        {/* the slider covers the usual range; type a number to go beyond it */}
+        <input
+          className="cp-num"
+          type="number"
+          inputMode="numeric"
+          min={min}
+          max={TYPED_MAX}
+          step={1}
+          value={value}
+          aria-label={`${label}, ${unit}: type a number`}
+          title={`Slide up to ${max}, or type any number up to ${TYPED_MAX}`}
+          onFocus={(e) => e.target.select()}
+          onChange={(e) => {
+            const n = Math.round(Number(e.target.value))
+            if (Number.isFinite(n)) onChange(Math.min(TYPED_MAX, Math.max(min, n)))
+          }}
+        />{' '}
+        {unit}
         {showNow && <span className="cp-now">now {now}</span>}
       </output>
     </div>
@@ -185,7 +237,21 @@ export function ControlPanel(p: ControlPanelProps) {
           </div>
           {plan && lineChanged && <AtSelect value={edits.lineAt} label="Line change: when" onChange={(v) => p.onLineAt?.(v)} />}
         </div>
-        {plan && edits.lineLimit != null && (
+        {plan && edits.lineHold != null && (
+          <div className="cp-limit" role="status" title="A customer who sees a longer line than this does not join and is asked to come back later">
+            <span>Line held at</span>
+            <b>about {edits.lineHold} people</b>
+            <small className="muted">From the AI's plan: enforced in the After run. People who see a longer line are asked to come back.</small>
+          </div>
+        )}
+        {plan && edits.cutoffUntil != null && (
+          <div className="cp-limit" role="status" title="Nobody joins the line until it is down to this size, then it opens again">
+            <span>Line closed until</span>
+            <b>the line is down to about {edits.cutoffUntil}</b>
+            <small className="muted">From the AI's plan: shown in Simulate only. The After run turns people away until then.</small>
+          </div>
+        )}
+        {plan && edits.lineLimit != null && edits.lineHold == null && (
           <div className="cp-limit" role="status" title="How many people fit in one line before it reaches the walkway">
             <span>Line limit</span>
             <b>about {edits.lineLimit} people per line</b>
@@ -205,6 +271,7 @@ export function ControlPanel(p: ControlPanelProps) {
                 </button>
               ))}
             </div>
+            <MinutesBox value={p.minutes} onChange={(m) => p.onMinutes?.(m)} />
           </div>
         </section>
       )}

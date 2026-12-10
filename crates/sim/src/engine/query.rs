@@ -38,6 +38,11 @@ impl Sim {
     }
 
     /// Staffed checkouts this site has (the most a plan can staff).
+    /// Staffed lanes set open, including one whose cashier is still walking to it.
+    pub fn staffed_set_open(&self) -> u32 {
+        self.tills.iter().filter(|t| t.kind.is_staffed() && t.open).count() as u32
+    }
+
     pub fn max_tills(&self) -> u32 {
         self.layout.n_staffed.max(1) as u32
     }

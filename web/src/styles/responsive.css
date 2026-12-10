@@ -23,6 +23,10 @@
   .chipbtn, .demo-presets .chipbtn { height: 40px; }
   .step button { width: 40px; height: 40px; }
   .step output { min-width: 44px; }
+  /* the lane rows: the wider touch stepper (40 + 44 + 40) needs its own column width, or its + is cut off */
+  .cp-row { grid-template-columns: minmax(0, 1fr) 68px 126px auto; height: auto; min-height: 48px; }
+  .cp-step { height: 40px; }
+  .cp-sw { height: 32px; border-radius: 16px; font-size: 12px; }
   .theme-btn { width: 40px; height: 40px; }
   .linkbtn, .linkbtn.small { min-height: 40px; display: inline-flex; align-items: center; }
   .pill.link-pill { height: 32px; }
@@ -110,7 +114,9 @@
   .livecol > .stage > .stage-view, .simleft > .stage > .stage-view { height: clamp(300px, 40vh, 380px); }
   .ask-chips { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
   .ask-chip { flex: none; max-width: none; }
-  .cp-slider { grid-template-columns: minmax(0, 96px) minmax(0, 1fr) 54px; }
+  /* the label sits on its own line above the slider: beside it, a long label ran over the track */
+  .cp-slider { grid-template-columns: minmax(0, 1fr) 92px; row-gap: 0; padding: 4px 0; }
+  .cp-slider label { grid-column: 1 / -1; white-space: normal; }
   .pb-top { flex-wrap: wrap; }
   .pb-legend { display: none; }
   .panes.two { grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr 1fr; }

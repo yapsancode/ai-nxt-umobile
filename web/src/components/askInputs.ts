@@ -13,6 +13,8 @@ export interface AskLoad {
   proposal?: AskProposal | null
   /** Who worded the answer ('hy4', 'cli', 'template'...), for the banner's label. */
   source?: string | null
+  /** From a capacity answer: Simulate starts from an empty shop with this many customers a minute (one more than the safe rate). */
+  capacity?: { safe_per_min: number } | null
 }
 
 const KEY = 'flowline.ask.inputs'
@@ -27,10 +29,12 @@ function profileValues(a: AskAnswer): number[] {
 export function toLoad(question: string, a: AskAnswer): AskLoad {
   const vals = profileValues(a)
   const d = a.inputs_used?.days_used
+  const cap = a.intent?.kind === 'capacity' ? a.capacity : null
   return {
     question,
-    // the profile is arrivals per 15 min
-    peak_per_min: vals.length > 0 ? Math.max(...vals) / 15 : null,
+    // the profile is arrivals per 15 min; a capacity answer hands over one more than the safe rate, to watch where it starts to fail
+    peak_per_min: cap ? cap.safe_per_min + 1 : vals.length > 0 ? Math.max(...vals) / 15 : null,
+    capacity: cap ? { safe_per_min: cap.safe_per_min } : null,
     days_used: Array.isArray(d) ? d.length : typeof d === 'number' ? d : null,
     synthetic: a.inputs_used?.synthetic !== false,
     expected_people: a.intent?.expected_people ?? null,

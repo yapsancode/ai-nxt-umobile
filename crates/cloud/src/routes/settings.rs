@@ -60,6 +60,8 @@ pub(super) async fn test_telegram(State(s): State<Shared>) -> Json<TelegramTest>
     })
 }
 
+const CHECKIN_KEPT: &str = "Customer check-ins: ticket times and the terms version agreed to; for members who choose to join, a random id, an optional first name and visit times. No phone number, no photo, no face recognition. Members can be forgotten.";
+
 pub(super) async fn data_kept(State(s): State<Shared>) -> Json<DataKept> {
     let archived = s.archive_status().await.enabled;
     Json(DataKept {
@@ -69,11 +71,13 @@ pub(super) async fn data_kept(State(s): State<Shared>) -> Json<DataKept> {
                 "Heat grid values (0.5 m cells) every 10 simulated seconds, same database",
                 "Alerts, dispatches and checks with timestamps (the event list, restored after a restart)",
                 "Daily summaries per site, as files, for the staffing plan",
+                CHECKIN_KEPT,
             ]
         } else {
             vec![
                 "Database off: this session is kept in memory only",
                 "Daily summaries per site, as files, for the staffing plan",
+                CHECKIN_KEPT,
             ]
         },
         never_stored: vec![
@@ -84,6 +88,7 @@ pub(super) async fn data_kept(State(s): State<Shared>) -> Json<DataKept> {
         ],
         retention: vec![
             "Zone counts and heat grids in the database: 30 days, then deleted",
+            "Customer check-ins in the database: 30 days, then deleted; members are kept until they are forgotten",
             "Events in the database: kept until the file is deleted; Reset starts a fresh list but does not delete them",
             "Daily summaries: kept for reports",
             "Snap & suggest photos: face-blurred on the device, sent once to the AI set in Settings, discarded after the answer",

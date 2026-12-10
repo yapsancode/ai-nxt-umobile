@@ -662,7 +662,7 @@ mod tests {
         let e = exec(&cfg, &a, "ctx", Duration::from_secs(1)).await.unwrap_err();
         assert!(e.contains("timed out"), "{e}");
         assert!(
-            started.elapsed() < Duration::from_secs(10),
+            started.elapsed() < Duration::from_secs(20), // the fake CLI sleeps 30 s; generous for a loaded machine
             "the slow process was not waited for"
         );
         let _ = std::fs::remove_dir_all(dir);

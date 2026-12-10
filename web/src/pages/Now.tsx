@@ -124,6 +124,19 @@ function useToday(online: boolean, frame: Frame | null) {
 
 function TaskRow({ t, nowS, onResend, busy }: { t: Task; nowS: number | null; onResend: (t: Task) => void; busy: boolean }) {
   const vw = useVenue()
+  // The supervisor can close a task themselves (it was done in person, or they did it): the floor then
+  // shows the change and the walkway and entrance are checked a minute later, as when staff press Done.
+  const [marking, setMarking] = useState(false)
+  const [markErr, setMarkErr] = useState<string | null>(null)
+  const open = t.status === 'sent' || t.status === 'acknowledged'
+  const markDone = () => {
+    setMarking(true)
+    setMarkErr(null)
+    api
+      .taskAct(t.id, 'done')
+      .catch((e: Error) => setMarkErr(e.message))
+      .finally(() => setMarking(false))
+  }
   const created = secs(t.created)
   const silent = t.status === 'sent' && nowS !== null && created !== null ? nowS - created : 0
   const noReply = silent > 60
@@ -142,11 +155,19 @@ function TaskRow({ t, nowS, onResend, busy }: { t: Task; nowS: number | null; on
         {taskLine(t)}
       </div>
       {t.status === 'done' && t.route_check && <div className="trow-sub mono">{routeCheckLine(t.route_check)}</div>}
-      {noReply && (
-        <button type="button" className="btn small" disabled={busy} onClick={() => onResend(t)}>
-          Resend
-        </button>
+      {open && (
+        <div className="trow-btns">
+          <button type="button" className="btn small" disabled={busy || marking} onClick={markDone} title="It has been done on the floor. Flowline then checks the walkway and the entrance.">
+            {marking ? 'Marking…' : 'Mark done'}
+          </button>
+          {noReply && (
+            <button type="button" className="btn small" disabled={busy} onClick={() => onResend(t)}>
+              Resend
+            </button>
+          )}
+        </div>
       )}
+      {markErr && <div className="err">{markErr}</div>}
     </li>
   )
 }

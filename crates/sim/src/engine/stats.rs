@@ -21,6 +21,12 @@ pub(super) struct Ext {
     pub next_behaviour: f64,
     pub next_moves: f64,
     pub entry_cutoff: Option<f64>,
+    /// Nobody joins a line while this is set (a timed cut-off in a plan run; off by default).
+    pub queue_closed: bool,
+    /// The automated line barrier: nobody joins while the line holds this many (0 = shut). `None` = off.
+    pub gate_hold: Option<u32>,
+    /// People the barrier held back (also counted in `balked`).
+    pub gate_held: u32,
     /// Booked arrivals (sim seconds, till index), sorted.
     pub appointments: Vec<(f64, usize)>,
     pub next_appointment: usize,
@@ -95,6 +101,12 @@ pub struct RunExtras {
     pub jockeyed: u32,
     pub turned_away: u32,
     pub overtime_s: f64,
+    /// Plan runs with a cut-off: seconds the line stayed closed to new joiners, and when it reopened
+    /// (seconds from the start of the run; `None` = still closed at the end).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_closed_s: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_reopened_at_s: Option<f64>,
     /// Staff-minutes of the low-cost moves in this run.
     pub staff_cost_min: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -142,6 +154,8 @@ impl Sim {
             jockeyed: s.jockeyed,
             turned_away: s.turned_away,
             overtime_s: (s.overtime_s * 10.0).round() / 10.0,
+            line_closed_s: None,
+            line_reopened_at_s: None,
             staff_cost_min: (s.staff_cost_min * 10.0).round() / 10.0,
             space_use: if with_space_use { self.space_use() } else { None },
             checkout_busy: self.checkout_busy(),

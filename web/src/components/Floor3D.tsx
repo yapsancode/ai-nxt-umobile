@@ -3,7 +3,7 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState, type Reac
 // panes). The /legacy entry provides a synchronous classic WebGLRenderer, which is what this scene
 // (plain three materials) needs. Both builds share the same store/context module.
 import { Canvas } from '@react-three/fiber/legacy'
-import type { Level, Space } from '../api/types'
+import type { BarrierStatus, Level, Space } from '../api/types'
 import { pointInPoly, zoneCentreXY } from '../geometry'
 import { venueWords } from '../venueWords'
 import { FloorPlan, type Dot, type FloorView } from './FloorPlan'
@@ -11,6 +11,9 @@ import { Scene } from './floor3d/Scene'
 import { NetworkHits3D } from './network/NetworkLayer3D'
 import { NetworkOverlay } from './network/NetworkOverlay'
 import { useNetModel, type NetModel } from './network/netModel'
+import { useLabelsOn } from './labelStore'
+import { BarrierHits3D, BarrierTapCard } from './BarrierGate'
+import { barrierOnFloor, useBarrier } from './barrierStore'
 import { useNetOn, type NetScope } from './network/netStore'
 import { ISO_AZ, ISO_EL, bboxOf, newCtl, type Ctl, type LabelDef, type Rect } from './floor3d/shared'
 
@@ -157,12 +160,16 @@ export function Floor3D(props: Floor3DProps) {
   const [flatFirst, setFlat] = useFlatPreference()
   const netOn = useNetOn(props.netScope ?? 'live')
   const network = useNetModel(space, !!props.netScope && netOn)
-  const flat = <FloorPlan space={space} view={{ ...view, dots: props.dots ?? view.dots, smooth: props.smooth ?? view.smooth }} className={props.className} network={network} />
+  // the line barrier shows on the live floor only (not on the what-if copy)
+  const bs = useBarrier(props.netScope === 'live')
+  const barrier = barrierOnFloor(bs) ? bs : null
+  const flat = <FloorPlan space={space} view={{ ...view, dots: props.dots ?? view.dots, smooth: props.smooth ?? view.smooth }} className={props.className} network={network} barrier={barrier} />
   if (flatFirst || !canRender3D()) {
     return (
       <div className={`f3d-flat ${props.className ?? ''}`}>
         {flat}
         {network && <NetworkOverlay m={network} />}
+        {barrier && <BarrierTapCard b={barrier} />}
         <button
           type="button"
           className="f3d-try"
@@ -176,12 +183,12 @@ export function Floor3D(props: Floor3DProps) {
   }
   return (
     <Boundary fallback={flat}>
-      <Floor3DInner {...props} network={network} onFlat={() => setFlat(true)} />
+      <Floor3DInner {...props} network={network} barrier={barrier} onFlat={() => setFlat(true)} />
     </Boundary>
   )
 }
 
-function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp, className, onFlat, network }: Floor3DProps & { network: NetModel | null }) {
+function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp, className, onFlat, network, barrier }: Floor3DProps & { network: NetModel | null; barrier: (BarrierStatus & { pos: [number, number] }) | null }) {
   const dots = dotsProp ?? view.dots
   const smooth = smoothProp ?? view.smooth ?? false
   const [mode, setMode] = useViewMode()
@@ -190,6 +197,7 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
   ctl.current.mode = mode
 
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const labelsOn = useLabelsOn()
   const defsRef = useRef<LabelDef[]>([])
   const [renderer, setRenderer] = useState('')
 
@@ -205,7 +213,7 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
     const c = ctl.current
     let drag: { x: number; y: number } | null = null
     const down = (e: PointerEvent) => {
-      if ((e.target as HTMLElement).closest('.f3d-ui, .net-pin-pos, .net-card')) return
+      if ((e.target as HTMLElement).closest('.f3d-ui, .net-pin-pos, .net-card, .bar-pin-pos, .bar-card-float')) return
       drag = { x: e.clientX, y: e.clientY }
       el.setPointerCapture(e.pointerId)
       el.classList.add('drag')
@@ -335,7 +343,7 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
     // Uses fiber's /legacy (classic WebGLRenderer) entry — see the import at the top. The main
     // entry is WebGPU-only with an async init() that never resolves in embedded panes. The 3D floor
     // therefore paints everywhere, without waiting on a GPU adapter that may never appear.
-    <div ref={rootRef} className={`f3d ${className ?? ''}`} data-renderer={renderer} data-mode={mode} role="img" aria-label={`3D floor view of ${space.name}`}>
+    <div ref={rootRef} className={`f3d ${labelsOn ? '' : 'no-labels'} ${className ?? ''}`} data-renderer={renderer} data-mode={mode} role="img" aria-label={`3D floor view of ${space.name}`}>
       <Canvas
         orthographic
         frameloop="always"
@@ -346,7 +354,7 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
         camera={{ position: [-30, 40, 40], zoom: 20, near: 1, far: 300 }}
         onCreated={() => setRenderer('webgl2')}
       >
-        <Scene space={space} ctl={ctl.current} dots={dots} smooth={smooth} walkway={view.walkway} entrance={view.entrance} lanesOpen={view.lanesOpen} openById={view.openById} hatch={hatch} defsRef={defsRef} rootRef={rootRef} preview={view.preview} network={network} />
+        <Scene space={space} ctl={ctl.current} dots={dots} smooth={smooth} walkway={view.walkway} entrance={view.entrance} lanesOpen={view.lanesOpen} openById={view.openById} hatch={hatch} defsRef={defsRef} rootRef={rootRef} preview={view.preview} network={network} barrier={barrier} />
       </Canvas>
 
       <div className="f3d-labels" aria-hidden="true">
@@ -361,6 +369,8 @@ function Floor3DInner({ space, view, density, dots: dotsProp, smooth: smoothProp
 
       {network && <NetworkHits3D m={network} />}
       {network && <NetworkOverlay m={network} />}
+      {barrier && <BarrierHits3D b={barrier} labels={labelsOn} />}
+      {barrier && <BarrierTapCard b={barrier} />}
 
       <div className="f3d-ui" data-block>
         <div className="f3d-seg" role="group" aria-label="View">

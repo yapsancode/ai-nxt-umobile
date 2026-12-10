@@ -169,6 +169,11 @@ pub fn iso_ago(ago_s: u64) -> String {
         .map(|d| d.as_secs())
         .unwrap_or(0) as i64
         - ago_s as i64;
+    iso_at(secs)
+}
+
+/// Unix seconds as an ISO-8601 UTC string.
+pub fn iso_at(secs: i64) -> String {
     let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
     // civil-from-days (Howard Hinnant)
     let z = days + 719_468;
@@ -188,7 +193,7 @@ pub fn iso_ago(ago_s: u64) -> String {
     )
 }
 
-fn random_hex(bytes: usize) -> String {
+pub(crate) fn random_hex(bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
     getrandom::fill(&mut buf).expect("operating system random source");
     buf.iter().map(|b| format!("{b:02x}")).collect()
@@ -496,6 +501,12 @@ pub fn clear_cookie(headers: &HeaderMap) -> String {
     format!("{COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure}")
 }
 
+/// The customer check-in endpoints (QR page): `/checkin`, `/checkin/info`, `/checkin/{token}...`.
+pub fn is_customer_path(path: &str) -> bool {
+    // `/checkin/records` is the supervisor's view of the stored rows, not a customer page
+    path == "/checkin" || (path.starts_with("/checkin/") && !matches!(path, "/checkin/records" | "/checkin/insights"))
+}
+
 /// What a staff member may call (path is relative to `/api`).
 fn staff_allowed(method: &Method, path: &str) -> bool {
     if method == Method::GET {
@@ -525,7 +536,8 @@ pub async fn guard(State(s): State<Shared>, mut req: Request, next: Next) -> Res
         .map(|u| u.0.path().to_string())
         .unwrap_or_else(|| req.uri().path().to_string());
     let path = full.strip_prefix("/api").unwrap_or(&full).to_string();
-    if matches!(path.as_str(), "/health" | "/join" | "/me" | "/leave") {
+    // The customer check-in is for people with no session: reachable in room mode too.
+    if matches!(path.as_str(), "/health" | "/join" | "/me" | "/leave") || is_customer_path(&path) {
         return next.run(req).await;
     }
     if s.auth.room.is_none() {
@@ -597,6 +609,36 @@ mod tests {
         assert!(!staff_allowed(&Method::POST, "/spaces/check"));
         assert!(!staff_allowed(&Method::DELETE, "/spaces/custom-1"));
         assert!(!staff_allowed(&Method::GET, "/sites/custom-1/space"));
+    }
+
+    #[test]
+    fn customer_paths_are_only_the_checkin_ones_and_staff_cannot_set_the_barrier() {
+        for p in [
+            "/checkin",
+            "/checkin/info",
+            "/checkin/ab12/enter",
+            "/checkin/member/x/forget",
+        ] {
+            assert!(is_customer_path(p), "{p}");
+        }
+        for p in [
+            "/barrier",
+            "/checkins",
+            "/settings",
+            "/checkin-x",
+            "/checkin/records",
+            "/checkin/insights",
+        ] {
+            assert!(!is_customer_path(p), "{p}");
+        }
+        assert!(!staff_allowed(&Method::POST, "/barrier"));
+        assert!(!staff_allowed(&Method::GET, "/barrier"));
+    }
+
+    #[test]
+    fn iso_at_formats_known_instants() {
+        assert_eq!(iso_at(0), "1970-01-01T00:00:00Z");
+        assert_eq!(iso_at(1_796_864_400), "2026-12-10T01:00:00Z");
     }
 
     #[test]

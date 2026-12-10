@@ -9,7 +9,7 @@ import { AskBox } from '../components/AskBox'
 import { CompareFixes } from '../components/CompareFixes'
 import { VideoStart } from '../components/VideoStart'
 import { ASK_EVENT, takeAskLoad, type AskLoad } from '../components/askInputs'
-import type { AskProposal } from '../api/types'
+import type { AskNext, AskProposal } from '../api/types'
 import { SendTo, type Assignee } from '../components/team/SendTo'
 import { markersFromEdits } from '../components/chart/markers'
 import {
@@ -17,12 +17,15 @@ import {
   editCheckout,
   editsActive,
   fromPlanStart,
-  planCheckouts,
+  panelRequest,
   sendActions,
-  type SendAction,
+  sideSummary,
   startFromLive,
+  type CompareMode,
   type PanelEdits,
   type PanelStart,
+  type Side,
+  type TwoSides,
 } from '../components/panelState'
 import { hasBarriers, moveLabel, moveShort } from '../barriers'
 import { venueText, venueWords } from '../venueWords'
@@ -60,7 +63,21 @@ const blockedWords = (m: number) => (m < 0.05 ? '0 s' : m < 1 ? `${Math.round(m 
 
 /** The AI's plan as short words for the banner: "Open Counter 2, folded line, about 6 people per line". */
 const planWords = (p: AskProposal) =>
-  p.changes.map((c) => (c.control === 'lanes' ? c.label : c.control === 'line' ? c.to : `${c.to} per line`)).join(', ')
+  p.changes
+    .map((c) => (c.control === 'lanes' ? c.label : c.control === 'line' || c.control === 'line_hold' || c.control === 'cutoff' ? c.to : `${c.to} per line`))
+    .join(', ')
+
+/** "About 12:25, when the line is back to about 3 people: close Checkout 2 and free the cashier." */
+const nextWords = (n: AskNext) => `${n.when ? `about ${n.when}, ` : ''}${n.trigger}: ${n.action}`
+
+/** The note on the After side when the plan holds or cuts off the line: "Line held at 5 · Line closed until the line is down to 3". */
+export const lineRuleNote = (e: { lineHold?: number | null; cutoffUntil?: number | null }, closedUntil?: string | null) =>
+  [
+    e.cutoffUntil != null ? (closedUntil ? `Line closed until ${closedUntil}` : `Line closed until it is down to ${e.cutoffUntil}`) : null,
+    e.lineHold != null ? `Line held at ${e.lineHold}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
 /** A plan from the Ask box that is applied to the After side (the question, who worded it, the plan). */
 interface Applied {
@@ -76,6 +93,16 @@ export function Simulate() {
   /** The fresh start came from the measured clip ("Simulate from this clip"). */
   const [viaVideo, setViaVideo] = useState(false)
   const [edits, setEdits] = useState<PanelEdits>(NO_EDITS)
+  // Compare: 'fix' = one change against doing nothing (the default); 'two' = two situations of your own, A and B
+  const [cmp, setCmp] = useState<CompareMode>('fix')
+  const two = cmp === 'two'
+  const [sides, setSides] = useState<TwoSides | null>(null)
+  const [side, setSide] = useState<Side>('A')
+  const [pair, setPair] = useState<Record<Side, PlanResult> | null>(null)
+  /** Each side's last answer by request, so editing one side runs only that side (same frozen copy, same seed). */
+  const pairCache = useRef<Partial<Record<Side, { key: string; res: PlanResult }>>>({})
+  /** The side the panel is editing: A fix edits, or A / B. */
+  const cur: PanelEdits = two && sides ? sides[side] : edits
   const [mins, setMins] = useState(15)
   const [nonce, setNonce] = useState(0)
   // the live floor as it was when this copy was taken (the starting point must not tick along with the clock)
@@ -88,6 +115,10 @@ export function Simulate() {
   const [sent, setSent] = useState(false)
   const [sending, setSending] = useState(false)
   const [sendErr, setSendErr] = useState<string | null>(null)
+  // "Apply to the live floor": the plan from Ask AI set straight on the live controls
+  const [liveBusy, setLiveBusy] = useState(false)
+  const [liveDone, setLiveDone] = useState(false)
+  const [liveErr, setLiveErr] = useState<string | null>(null)
   const [assignee, setAssignee] = useState<Assignee>(null)
 
   // "Open in Simulate" from the Ask box: use the inputs the answer was based on
@@ -104,6 +135,7 @@ export function Simulate() {
         // run on the very copy of the live floor the answer was made from, so the numbers match it
         recopy.current = false
         immediate.current = true
+        setCmp('fix')
         setFrom('live')
         setViaVideo(false)
         setAskLoad(null)
@@ -111,6 +143,14 @@ export function Simulate() {
         return
       }
       setAskLoad(l)
+      setCmp('fix')
+      if (l.capacity) {
+        // a capacity answer was measured from an empty shop: start there, one customer a minute above the safe rate
+        recopy.current = false
+        immediate.current = true
+        setViaVideo(false)
+        setFrom('fresh')
+      }
       if (l.peak_per_min !== null) setEdits((e) => ({ ...e, customers: Math.max(0, Math.min(30, Math.round(l.peak_per_min!))) }))
     }
     apply(takeAskLoad())
@@ -144,13 +184,14 @@ export function Simulate() {
 
   // where the panel starts from: the server's answer when it sends one, else the live floor / site as we know it
   const start: PanelStart | null = useMemo(() => {
-    if (res?.start && resFrom === from) return fromPlanStart(res.start)
+    const sr = two ? (pair?.A ?? res) : res
+    if (sr?.start && resFrom === from) return fromPlanStart(sr.start)
     if (!snap) return null
     const live = startFromLive(snap.c, snap.frame, vw)
     if (from === 'live') return live
     const firstStaffed = live.checkouts.findIndex((c) => !isSelfService(c.kind))
     return { ...live, clock: '12:00', line: 'normal', checkouts: live.checkouts.map((c, i) => (isSelfService(c.kind) ? c : { ...c, open: i === firstStaffed })) }
-  }, [res, resFrom, from, snap])
+  }, [res, pair, two, resFrom, from, snap])
   const startRef = useRef<PanelStart | null>(null)
   startRef.current = start
 
@@ -171,16 +212,22 @@ export function Simulate() {
     const checkouts: PanelEdits['checkouts'] = {}
     let line: LineMode | null = null
     let lineLimit: number | null = null
+    let lineHold: number | null = null
+    let cutoffUntil: number | null = null
     for (const c of l.proposal.changes) {
       if (c.control === 'lanes' && c.lane) checkouts[c.lane] = { open: c.value === 'open', at_s: 0 }
       else if (c.control === 'line') line = c.value as LineMode
       else if (c.control === 'line_limit') lineLimit = Number(c.value)
+      else if (c.control === 'line_hold') lineHold = Number(c.value)
+      else if (c.control === 'cutoff') cutoffUntil = Number(c.value)
     }
     setPendingPlan(null)
     immediate.current = true
-    setEdits({ ...NO_EDITS, checkouts, line, lineAt: 0, lineLimit })
+    setEdits({ ...NO_EDITS, checkouts, line, lineAt: 0, lineLimit, lineHold, cutoffUntil })
     setNonce((n) => n + 1)
     setApplied({ question: l.question, source: l.source ?? null, plan: l.proposal })
+    setLiveDone(false)
+    setLiveErr(null)
     setShowResult(false)
     setAppliedCount((n) => n + 1)
   }, [pendingPlan, start, from])
@@ -193,37 +240,56 @@ export function Simulate() {
 
   // re-run about 400 ms after any change; answers that arrive late are ignored
   useEffect(() => {
-    if (!hasFrame) return
+    if (!hasFrame || (two && !sides)) return
     const id = ++reqId.current
     const delay = immediate.current ? 0 : 400
     immediate.current = false
     setBusy(true)
     const t = window.setTimeout(() => {
       const st = startRef.current
-      const stock = st ? sendActions({ ...edits, checkouts: Object.fromEntries(Object.entries(edits.checkouts).map(([k, v]) => [k, { ...v, at_s: 0 }])) }, st).actions.find((a): a is Exclude<SendAction, 'close_checkout'> => a !== 'close_checkout') : undefined
-      const req: PlanRequest = {
-        from,
-        situation: from === 'live' ? 'as_now' : 'normal',
-        crowd_pct: 0,
-        lanes: from === 'live' ? liveLanes.current : 1,
-        minutes: mins,
-        // an older server only knows one stock change; panel mode ignores these
-        action: stock ?? 'do_nothing',
-        action_at_s: 0,
-        ...(edits.customers !== null ? { customers_per_min: edits.customers } : {}),
-        ...(edits.passers !== null ? { passers_per_min: edits.passers } : {}),
-        ...(edits.events.length > 0 ? { events: edits.events } : {}),
-        checkouts: st ? planCheckouts(edits, st) : [],
-        line: edits.line ?? st?.line ?? 'normal',
-        line_at_s: edits.lineAt,
-        ...(edits.behaviourPreset ? { behaviour_preset: edits.behaviourPreset } : {}),
-        space_use: true,
-        seed: 42,
-      }
+      // the frozen copy is retaken at most once per run, on the first request sent
+      let retake = false
       if (from === 'live' && recopy.current) {
-        req.recopy = true
+        retake = true
         recopy.current = false
+        pairCache.current = {}
       }
+      if (two && sides) {
+        // one request per side, one after the other (the server allows one plan at a time); only the first can retake the copy
+        void (async () => {
+          try {
+            const out: Partial<Record<Side, PlanResult>> = {}
+            for (const k of ['A', 'B'] as const) {
+              const req = panelRequest(sides[k], st, from, mins, liveLanes.current)
+              const key = JSON.stringify(req)
+              const hit = pairCache.current[k]
+              if (hit && hit.key === key) {
+                out[k] = hit.res
+                continue
+              }
+              if (retake) {
+                req.recopy = true
+                retake = false
+              }
+              const r = await api.plan(req)
+              if (id !== reqId.current) return
+              pairCache.current[k] = { key, res: r }
+              out[k] = r
+            }
+            if (id !== reqId.current) return
+            setPair({ A: out.A!, B: out.B! })
+            setResFrom(from)
+            setErr(null)
+          } catch (e) {
+            if (id === reqId.current) setErr(planErrorText(e))
+          } finally {
+            if (id === reqId.current) setBusy(false)
+          }
+        })()
+        return
+      }
+      const req: PlanRequest = panelRequest(edits, st, from, mins, liveLanes.current)
+      if (retake) req.recopy = true
       lastReq.current = req
       api
         .plan(req)
@@ -237,17 +303,33 @@ export function Simulate() {
         .finally(() => id === reqId.current && setBusy(false))
     }, delay)
     return () => window.clearTimeout(t)
-  }, [hasFrame, from, edits, mins, nonce])
+  }, [hasFrame, from, edits, sides, two, mins, nonce])
 
   useEffect(() => {
     setSent(false)
     setSendErr(null)
   }, [edits, from, nonce])
 
+  /** Switch between "From live" (one fix against doing nothing) and "Custom situations" (A and B). A fix's edits stay as they are; A and B are seeded from them the first time. */
+  const switchCompare = (m: CompareMode) => {
+    if (m === cmp) return
+    immediate.current = true
+    if (m === 'two') {
+      setSides((s0) => s0 ?? { A: edits, B: edits })
+      setPair(null)
+    }
+    setCmp(m)
+  }
+  /** Clear every change on the side(s) in use, back to the starting point. */
+  const clearEdits = () => {
+    setEdits(NO_EDITS)
+    setSides((s0) => s0 && { A: NO_EDITS, B: NO_EDITS })
+  }
+
   const restart = (f: 'live' | 'fresh') => {
     immediate.current = true
     setViaVideo(false)
-    setEdits(NO_EDITS)
+    clearEdits()
     setFrom(f)
     if (f === 'live' && frame) {
       recopy.current = true
@@ -259,13 +341,13 @@ export function Simulate() {
     immediate.current = true
     setViaVideo(false)
     recopy.current = true
-    setEdits(NO_EDITS)
+    clearEdits()
     setFrom('live')
     if (frame) takeSnap(frame)
     setNonce((n) => n + 1)
   }
 
-  const set = (f: (e: PanelEdits) => PanelEdits) => setEdits((e) => f(e))
+  const set = (f: (e: PanelEdits) => PanelEdits) => (two ? setSides((s0) => (s0 ? { ...s0, [side]: f(s0[side]) } : s0)) : setEdits((e) => f(e)))
   const toggleEvent = (k: PlanEventKind) =>
     set((e) => ({ ...e, events: e.events.some((x) => x.kind === k) ? e.events.filter((x) => x.kind !== k) : [...e.events, { kind: k, at_s: 120 }] }))
   const setLine = (m: LineMode) => set((e) => ({ ...e, line: start && m === start.line ? null : m }))
@@ -274,7 +356,7 @@ export function Simulate() {
   const tryStock = (a: WhatIfId) => {
     if (!start) return
     if (a === 'open_lane_2') {
-      const next = start.checkouts.find((c) => !isSelfService(c.kind) && !c.open && edits.checkouts[c.id]?.open === undefined)
+      const next = start.checkouts.find((c) => !isSelfService(c.kind) && !c.open && cur.checkouts[c.id]?.open === undefined)
       if (next) set((e) => editCheckout(e, start, next.id, { open: true, at_s: 0 }))
     } else if (a === 'fold_line') setLine('folded')
     else if (a === 'reroute') setLine('into_aisle')
@@ -320,9 +402,13 @@ export function Simulate() {
   const previewKey = shownMode === 'folded' ? 'folded' : shownMode === 'into_aisle' ? 'into_aisle' : shownMode === 'normal' ? 'normal' : null
   const previewPath = previewKey ? (previews?.[previewKey] ?? null) : null
 
+  // "Two situations": the stage and table read A as the left run and B as the right one
+  const twoRes = useMemo<PlanResult | null>(() => (pair ? { ...pair.A, baseline: pair.A.suggested, suggested: pair.B.suggested } : null), [pair])
+
   if (!frame) return <div className="card empty">{online ? 'Waiting for the first update' : 'Server offline. Retrying'}</div>
 
-  const s0 = res?.baseline.samples[0]
+  const startRes = two ? (pair?.A ?? res) : res
+  const s0 = startRes?.baseline.samples[0]
   const openNow = start?.checkouts.filter((c) => c.open).length ?? 0
   const startText = s0
     ? from === 'live'
@@ -332,19 +418,60 @@ export function Simulate() {
       ? 'Copying the live floor…'
       : 'Setting up an empty shop…'
 
-  const end = res?.baseline.samples[res.baseline.samples.length - 1]?.clock ?? ''
+  const end = startRes?.baseline.samples[startRes.baseline.samples.length - 1]?.clock ?? ''
   const mine = res ? clearWords(res.suggested.summary, end, 'clear') : null
   const nothing = res ? clearWords(res.baseline.summary, end, 'plain') : null
   const changed = editsActive(edits)
+  const sideText = (k: Side) => (start && sides ? sideSummary(sides[k], start, vw.lane, vw.lanes) : '')
+  const stageRes = two ? twoRes : res
   const doNothing = !changed
   const closeId = start ? Object.keys(edits.checkouts).find((id) => edits.checkouts[id].open === false) : undefined
   const closeName = start?.checkouts.find((c) => c.id === closeId)?.label ?? `a ${vw.lane}`
   const canSend = from === 'live' && !sendPlan.later && sendPlan.actions.length > 0
+  // a hold or cut-off has no stock response to send: the team's tasks are open / close a lane and the line layout
+  const ruleNote =
+    edits.lineHold != null || edits.cutoffUntil != null
+      ? 'Holding or cutting off the line cannot be sent as a task yet: tell the team directly.'
+      : ''
+  // people asked to come back in the After run (the Before run never has the hold or the cut-off)
+  const askedBack = res ? Math.max(0, (res.suggested.summary.balked ?? 0) - (res.baseline.summary.balked ?? 0)) : 0
+  // when a cut-off reopens, as a clock time on the After run's own samples
+  const reopenAt = res?.suggested.summary.line_reopened_at_s
+  const reopenClock = reopenAt === undefined ? null : (res?.suggested.samples.find((s) => s.t >= reopenAt)?.clock.slice(0, 5) ?? null)
+
+  /** Set the Ask AI plan on the live floor's own controls (lanes open or closed, line layout), then show Live. */
+  const applyLive = () => {
+    if (!applied) return
+    const checkouts = applied.plan.changes.filter((c) => c.control === 'lanes' && c.lane).map((c) => ({ id: c.lane as string, open: c.value === 'open' }))
+    const line = applied.plan.changes.find((c) => c.control === 'line')?.value as LineMode | undefined
+    const hold = applied.plan.changes.find((c) => c.control === 'line_hold')
+    const cutoff = applied.plan.changes.some((c) => c.control === 'cutoff')
+    if (!checkouts.length && !line && !hold) {
+      setLiveErr('Nothing here can be set on the live floor. Send it to the team as a task.')
+      return
+    }
+    setLiveBusy(true)
+    setLiveErr(null)
+    api
+      .setScenario({
+        ...(checkouts.length ? { checkouts } : {}),
+        ...(line ? { line } : {}),
+        // the hold is the floor's own rule: a customer who sees more than N in the shortest line is asked to come back
+        ...(hold ? { behaviour: { ...(snap?.c?.behaviour ?? {}), balk_at: Number(hold.value) } } : {}),
+      })
+      .then(() => {
+        setLiveDone(true)
+        // a cut-off cannot be set on the live floor: stay here so the note about it stays in view
+        if (!cutoff) window.location.hash = '#/live'
+      })
+      .catch((e) => setLiveErr(e instanceof Error ? e.message : 'Could not change the live floor'))
+      .finally(() => setLiveBusy(false))
+  }
 
   const above = (
     <>
       <AskBox />
-      {applied && (
+      {!two && applied && (
         <div className="askload ask-applied" role="status">
           <span>
             <b>Applied from Ask AI:</b> {planWords(applied.plan)} · both sides run on the same customers
@@ -357,9 +484,29 @@ export function Simulate() {
                     : `Walkway blocked ${blockedWords(res.suggested.summary.blocked_min)} instead of ${blockedWords(res.baseline.summary.blocked_min)}`}
                 </b>
                 {` · average wait ${mmss(res.suggested.summary.avg_wait_s)} instead of ${mmss(res.baseline.summary.avg_wait_s)}`}
+                {askedBack > 0 && ` · ${askedBack} ${askedBack === 1 ? 'person' : 'people'} asked to come back later`}
+              </>
+            )}
+            {(applied.plan.next?.length ?? 0) > 0 && (
+              <>
+                {' · '}
+                <b>Next:</b> {applied.plan.next?.map(nextWords).join('. Then ')}
               </>
             )}
           </span>
+          {liveDone ? (
+            <span className="ok small">Set on the live floor</span>
+          ) : (
+            <button type="button" className="btn small" onClick={applyLive} disabled={liveBusy} title="Sets these controls on the live floor now: opens or closes the lanes and changes the line. No task is sent to the team.">
+              Apply to the live floor
+            </button>
+          )}
+          {liveErr && <span className="err small">{liveErr}</span>}
+          {applied.plan.changes.some((c) => c.control === 'cutoff') && (
+            <span className="muted small" role="note">
+              Cut-off is shown in Simulate only; send it to the team as a task
+            </span>
+          )}
           <button type="button" className="linkbtn small" onClick={() => setApplied(null)}>
             Hide
           </button>
@@ -369,7 +516,11 @@ export function Simulate() {
         <div className="askload" role="status">
           <span>
             Loaded from your question: “{askLoad.question}”
-            {askLoad.peak_per_min !== null ? ` · busiest time about ${Math.round(askLoad.peak_per_min)} customers a minute` : ''}
+            {askLoad.capacity
+              ? ` · ${Math.round(askLoad.peak_per_min ?? 0)} customers a minute from an empty shop, one more than the ${askLoad.capacity.safe_per_min} a minute that stayed safe`
+              : askLoad.peak_per_min !== null
+                ? ` · busiest time about ${Math.round(askLoad.peak_per_min)} customers a minute`
+                : ''}
             {askLoad.days_used !== null ? ` · based on ${askLoad.days_used} past ${askLoad.weekday ? `${askLoad.weekday}s` : 'days'}${askLoad.synthetic ? ' (synthetic)' : ''}` : ''}
           </span>
           <button type="button" className="linkbtn small" onClick={() => setAskLoad(null)}>
@@ -382,8 +533,8 @@ export function Simulate() {
 
   return (
     <div className="ctl">
-      {space && res ? (
-        <SimGraphStage res={res} space={space} markers={markersFromEdits(edits, start, res.suggested, hasBarriers(space))} previewPath={previewPath} noDoNothing={doNothing} above={above} sideBySide={appliedCount} />
+      {space && stageRes ? (
+        <SimGraphStage key={cmp} res={stageRes} space={space} markers={two ? [] : markersFromEdits(edits, start, stageRes.suggested, hasBarriers(space))} previewPath={previewPath} noDoNothing={!two && doNothing} above={above} sideBySide={appliedCount} afterNote={two ? undefined : lineRuleNote(edits, reopenClock)} two={two ? { a: sideText('A'), b: sideText('B') } : undefined} />
       ) : (
         <div className="simleft">
           {above}
@@ -399,7 +550,7 @@ export function Simulate() {
             <ControlPanel
               mode="plan"
               start={start}
-              edits={edits}
+              edits={cur}
               onCustomers={(n) => set((e) => ({ ...e, customers: n === start.customers ? null : n }))}
               onPassers={(n) => set((e) => ({ ...e, passers: n === start.passers ? null : n }))}
               behaviourPreset={edits.behaviourPreset}
@@ -417,10 +568,49 @@ export function Simulate() {
               minutes={mins}
               onMinutes={setMins}
               header={
+                <>
+                <section className="cp-sec">
+                  <h4>Compare</h4>
+                  <div className="seg fill" role="group" aria-label="Compare">
+                    <button
+                      type="button"
+                      className={!two && from === 'live' ? 'on' : ''}
+                      title="A copy of the live floor: doing nothing against your change"
+                      onClick={() => {
+                        switchCompare('fix')
+                        if (from !== 'live') restart('live')
+                      }}
+                    >
+                      From live
+                    </button>
+                    <button type="button" className={two ? 'on' : ''} title="Two situations of your own, A and B, each with its own customers and controls" onClick={() => switchCompare('two')}>
+                      Custom situations
+                    </button>
+                  </div>
+                  {two && (
+                    <>
+                      <div className="fr tight">
+                        <div className="seg fill" role="group" aria-label="Which side you are editing">
+                          {(['A', 'B'] as const).map((k) => (
+                            <button key={k} type="button" className={side === k ? 'on' : ''} onClick={() => setSide(k)} title={sideText(k)}>
+                              {k}
+                            </button>
+                          ))}
+                        </div>
+                        <button type="button" className="btn small" onClick={() => sides && setSides({ ...sides, B: sides.A })} disabled={!sides}>
+                          Copy A to B
+                        </button>
+                      </div>
+                      <div className="muted small">Editing {side}: {sideText(side)}. Both start from the same moment; they differ only in what you set.</div>
+                    </>
+                  )}
+                </section>
                 <section className="cp-sec">
                   <h4>Starting point</h4>
                   <div className="startline">{startText}</div>
                   <div className="fr tight">
+                    {/* From live always starts from the live copy; the choice belongs to Custom situations (and to a start from a clip or an Ask answer) */}
+                    {(two || from === 'fresh') && (
                     <div className="seg fill" role="group" aria-label="Start from">
                       <button type="button" className={from === 'live' ? 'on' : ''} onClick={() => from !== 'live' && restart('live')}>
                         Live copy
@@ -429,6 +619,7 @@ export function Simulate() {
                         Empty shop
                       </button>
                     </div>
+                    )}
                     <button type="button" className="btn small" onClick={copyAgain} title="Takes a fresh copy of the live floor and clears your changes.">
                       ↻ Start again from now
                     </button>
@@ -443,10 +634,12 @@ export function Simulate() {
                       let next: PanelEdits = { ...NO_EDITS, customers: n }
                       if (svc !== null) for (const c of start.checkouts) if (!isSelfService(c.kind)) next = editCheckout(next, start, c.id, { service_s: svc })
                       setEdits(next)
+                      setSides((s0) => s0 && { A: next, B: next })
                       setViaVideo(true)
                     }}
                   />
                 </section>
+                </>
               }
             />
           ) : (
@@ -458,8 +651,40 @@ export function Simulate() {
               Result {busy && <i className="spin" role="status" aria-label="Running" />}
             </h4>
             {err && <div className={err.startsWith('Planner is starting') ? 'notice' : 'err'}>{err}</div>}
-            {!res && !err && <div className="muted small">Running the simulation…</div>}
-            {res && mine && nothing && (
+            {!stageRes && !err && <div className="muted small">Running the simulation…</div>}
+            {two && pair && twoRes && (
+              <>
+                {(['A', 'B'] as const).map((k) => {
+                  const c = clearWords(pair[k].suggested.summary, end, 'plain')
+                  return (
+                    <div className="headline" key={k}>
+                      <span className={`zchip ${c.tone}`}><i />{k}</span>
+                      <b>{k} · {sideText(k)}: walkway {c.text}</b>
+                    </div>
+                  )
+                })}
+                <table className="rtbl">
+                  <thead>
+                    <tr>
+                      <th />
+                      <th title={sideText('A')}>A</th>
+                      <th title={sideText('B')}>B</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ROWS.map((r) => (
+                      <tr key={r.label}>
+                        <td>{venueText(r.label, vw)}</td>
+                        <td className="n">{r.f(pair.A.suggested.summary)}</td>
+                        <td className="y">{r.f(pair.B.suggested.summary)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <div className="verdict-s muted">Each side is its own run of the next {mins} min with its own settings (simulated).</div>
+              </>
+            )}
+            {!two && res && mine && nothing && (
               <>
                 {doNothing ? (
                   <div className="headline">
@@ -514,7 +739,12 @@ export function Simulate() {
           </section>
         </div>
 
-        {from === 'live' && changed && (
+        {two && (
+          <footer className="simfoot">
+            <span className="muted small">Switch to From live to send a change to the team.</span>
+          </footer>
+        )}
+        {!two && from === 'live' && changed && (
           <footer className="simfoot">
             {canSend ? (
               <>
@@ -524,10 +754,13 @@ export function Simulate() {
                   {sent ? 'Sent to the team' : sending ? 'Sending…' : sendPlan.actions.length > 1 ? `Send ${sendPlan.actions.length} tasks to the team` : sendPlan.actions[0] === 'close_checkout' ? `Send to team: close ${closeName}` : 'Send to the team'}
                 </button>
                 {sendErr && <span className="err-s">{sendErr}</span>}
+                {ruleNote && <span className="muted small">{ruleNote}</span>}
               </>
             ) : (
               <span className="muted small">
-                {sendPlan.later ? 'Choose "now" for each change to send it to the team.' : `Changing how fast a ${vw.lane} serves is not a task for the team.`}
+                {sendPlan.later
+                  ? 'Choose "now" for each change to send it to the team.'
+                  : ruleNote || `Changing how fast a ${vw.lane} serves is not a task for the team.`}
               </span>
             )}
           </footer>

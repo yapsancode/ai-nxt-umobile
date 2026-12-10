@@ -11,6 +11,7 @@
 
 pub mod advise;
 mod answer;
+mod capacity;
 mod engine;
 mod intent;
 
@@ -91,6 +92,9 @@ pub struct AskResponse {
     /// The supervisor decides; nothing is applied by asking.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proposal: Option<advise::Proposal>,
+    /// The numbers of a `capacity` answer, all from the simulator.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capacity: Option<capacity::CapacityOut>,
 }
 
 const MAX_QUESTION_CHARS: usize = 400;
@@ -114,7 +118,9 @@ pub async fn ask(model: Option<&dyn TextModel>, inp: AskInput<'_>) -> Result<Ask
     // deadline-bound sentence, and the simulator decides the plan either way
     let keywords = intent::fallback(question, inp.today);
     let (intent, intent_source) = match model {
-        _ if keywords.kind == intent::Kind::Advise => (keywords, "fallback".to_string()),
+        _ if matches!(keywords.kind, intent::Kind::Advise | intent::Kind::Capacity) => {
+            (keywords, "fallback".to_string())
+        }
         Some(m) => {
             let today = weekday_of(inp.today).unwrap_or("mon");
             let user = format!("Today is {} ({today}).\nQuestion: {question}", inp.today);
@@ -139,6 +145,10 @@ pub async fn ask(model: Option<&dyn TextModel>, inp: AskInput<'_>) -> Result<Ask
         return advise_answer(model, question, inp.live, intent, intent_source, notes, started).await;
     }
 
+    if intent.kind == intent::Kind::Capacity {
+        return capacity_answer(model, question, &inp, intent, intent_source, notes, started).await;
+    }
+
     // 2. the numbers: no AI, seeded
     let space = inp.space.clone();
     let store = inp.store.cloned();
@@ -159,6 +169,52 @@ pub async fn ask(model: Option<&dyn TextModel>, inp: AskInput<'_>) -> Result<Ask
         notes,
         latency_ms: started.elapsed().as_millis() as u64,
         proposal: None,
+        capacity: None,
+    })
+}
+
+/// "How many customers can I handle?": the simulator finds the safe rate for the live floor's set-up
+/// (an empty floor, same lanes, line and passers); the model (API only, 4 s) words the result.
+async fn capacity_answer(
+    model: Option<&dyn TextModel>,
+    question: &str,
+    inp: &AskInput<'_>,
+    intent: Intent,
+    intent_source: String,
+    mut notes: Vec<String>,
+    started: Instant,
+) -> Result<AskResponse, String> {
+    // with no live floor, the site's own starting set-up is the floor
+    let from_live = inp.live.is_some();
+    let floor = match inp.live {
+        Some(l) => l.clone(),
+        None => sim::Sim::new(inp.space.clone(), sim::Controls::for_space(inp.space)),
+    };
+    let c = tokio::task::spawn_blocking(move || sim::plan::capacity(&floor, capacity::MINUTES))
+        .await
+        .map_err(|e| format!("the simulation failed: {e}"))??;
+    let done = capacity::build(&c, from_live);
+    let (answer, source) = advise::sentence_with(
+        capacity::CAPACITY_PROMPT,
+        capacity::template,
+        model,
+        question,
+        &done.result,
+        capacity::MODEL_DEADLINE,
+        &mut notes,
+    )
+    .await;
+    Ok(AskResponse {
+        intent,
+        inputs_used: done.inputs_used,
+        result: done.result,
+        answer,
+        source,
+        intent_source,
+        notes,
+        latency_ms: started.elapsed().as_millis() as u64,
+        proposal: None,
+        capacity: Some(done.capacity),
     })
 }
 
@@ -195,6 +251,7 @@ async fn advise_answer(
         notes,
         latency_ms: started.elapsed().as_millis() as u64,
         proposal: advised.proposal,
+        capacity: None,
     })
 }
 
@@ -670,6 +727,336 @@ mod tests {
             assert!(a.answer.contains("Gate"), "{}", a.answer);
         }
         assert_eq!(a.result["site"]["lane_noun"], "gate");
+    }
+
+    // ------------------------------------------------------------ capacity (how many can we handle?)
+
+    const CAP_Q: &str = "how many customers can we handle before the walkway blocks?";
+
+    #[tokio::test]
+    async fn capacity_is_answered_from_the_simulator_for_the_set_up_now() {
+        let live = floor_of("demo-concourse", None, 30.0);
+        let sp = live.space.clone();
+        let a = ask(None, advice_input(CAP_Q, &sp, &live)).await.unwrap();
+        assert_eq!(a.intent.kind, intent::Kind::Capacity);
+        assert_eq!((a.source.as_str(), a.intent_source.as_str()), ("template", "fallback"));
+        assert!(a.proposal.is_none() && a.result["kind"] == "capacity");
+        let c = a.capacity.as_ref().expect("the numbers");
+        assert_eq!((c.lanes_open, c.minutes, c.seed), (1, 15, live.controls().seed));
+        assert!(
+            c.safe_per_min >= 1 && f64::from(c.safe_per_min) <= c.service_per_min + 2.0,
+            "{c:?}"
+        );
+        assert_eq!(
+            c.service_per_min,
+            (live.nominal_capacity_per_min() * 10.0).round() / 10.0
+        );
+        assert_eq!(a.result["capacity"]["safe_per_min"], c.safe_per_min);
+        // the same numbers as direct panel runs: clear at the safe rate, failing three above it
+        let at = sim::plan::capacity_run(&live, f64::from(c.safe_per_min), 15.0, false).unwrap();
+        assert!(at.blocked_min < 0.05 && at.peak_queue <= c.people_in_line, "{at:?}");
+        let over = sim::plan::capacity_run(&live, f64::from(c.safe_per_min + 3), 15.0, false).unwrap();
+        assert!(
+            over.blocked_min >= 0.05 || over.peak_queue > c.people_in_line,
+            "{over:?}"
+        );
+        // one more lane takes more, and the sentence says so with numbers from the result
+        let more = c.safe_per_min_one_more.expect("a second lane to open");
+        assert!(more > c.safe_per_min, "{c:?}");
+        assert_eq!(c.one_more_label.as_deref(), Some("Checkout 2"));
+        assert!(
+            a.answer.contains("Opening Checkout 2 raises that to about"),
+            "{}",
+            a.answer
+        );
+        assert!(answer::is_grounded(&a.answer, &a.result), "{}", a.answer);
+        assert!(
+            a.answer.contains("Tested over 15 minutes on the simulated floor."),
+            "{}",
+            a.answer
+        );
+        // same floor, same answer
+        let b = ask(None, advice_input(CAP_Q, &sp, &live)).await.unwrap();
+        assert_eq!((a.result.clone(), a.answer.clone()), (b.result, b.answer));
+        // the live floor is only copied
+        assert_eq!(live.lanes_open(), 1);
+        let v = serde_json::to_value(&a).unwrap();
+        assert_eq!(v["capacity"]["safe_per_min"], c.safe_per_min);
+    }
+
+    #[tokio::test]
+    async fn capacity_in_another_venue_says_gate_and_the_crowd_now_does_not_change_it() {
+        let live = floor_of("event-entry", None, 30.0);
+        let sp = live.space.clone();
+        let a = ask(
+            None,
+            advice_input(
+                "how many people can we handle before the line reaches the walkway",
+                &sp,
+                &live,
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(a.intent.kind, intent::Kind::Capacity);
+        assert_eq!(a.result["site"]["lane_noun"], "gate");
+        assert!(a.answer.contains("gate"), "{}", a.answer);
+        assert!(!a.answer.to_lowercase().contains("checkout"), "{}", a.answer);
+        // a busy floor of the same set-up gives the same safe rate (the answer is about the set-up)
+        let busy = floor_of("demo-concourse", Some(Preset::Spot), 150.0);
+        let calm = floor_of("demo-concourse", None, 30.0);
+        let (b, c) = (
+            ask(None, advice_input(CAP_Q, &busy.space.clone(), &busy))
+                .await
+                .unwrap(),
+            ask(None, advice_input(CAP_Q, &calm.space.clone(), &calm))
+                .await
+                .unwrap(),
+        );
+        assert!(b.capacity.as_ref().unwrap().now_per_min >= c.capacity.as_ref().unwrap().now_per_min);
+        assert!(b.capacity.unwrap().safe_per_min >= 1);
+    }
+
+    #[tokio::test]
+    async fn the_model_words_a_capacity_answer_but_an_invented_number_falls_back() {
+        let live = floor_of("demo-concourse", None, 30.0);
+        let sp = live.space.clone();
+        let none = ask(None, advice_input(CAP_Q, &sp, &live)).await.unwrap();
+        let c = none.capacity.as_ref().unwrap();
+        // keywords read the question; the model is asked once, to word the answer
+        let good = format!(
+            "About {} customers a minute is the most the line can take before it reaches the walkway, and it holds {} people. Tested over {} minutes on the simulated floor.",
+            c.safe_per_min, c.people_in_line, c.minutes
+        );
+        let m = Fake::new(vec![Ok(good.as_str())]);
+        let r = ask(Some(&m), advice_input(CAP_Q, &sp, &live)).await.unwrap();
+        assert_eq!((r.source.as_str(), r.intent_source.as_str()), ("fake", "fallback"));
+        assert_eq!(r.answer, good);
+        assert_eq!(m.asked.lock().unwrap().len(), 1);
+        assert_eq!(r.result, none.result, "the model never changes the numbers");
+        // a number the simulator did not produce: the template, same numbers
+        let m = Fake::new(vec![Ok("You can take 97 customers a minute.")]);
+        let bad = ask(Some(&m), advice_input(CAP_Q, &sp, &live)).await.unwrap();
+        assert_eq!(bad.source, "template");
+        assert!(
+            bad.notes.iter().any(|n| n.contains("not in the result")),
+            "{:?}",
+            bad.notes
+        );
+        assert_eq!(bad.answer, none.answer);
+        // a model that names the kind for a question the keywords miss still gets the same answer
+        let m = Fake::new(vec![
+            Ok(r#"{"kind":"capacity"}"#),
+            Ok("not used because it is not grounded: 97"),
+        ]);
+        let r = ask(Some(&m), advice_input("tell me about the headroom", &sp, &live))
+            .await
+            .unwrap();
+        assert_eq!(
+            (r.intent.kind, r.intent_source.as_str()),
+            (intent::Kind::Capacity, "fake")
+        );
+        assert_eq!(r.result, none.result);
+        assert_eq!(r.answer, none.answer);
+    }
+
+    #[tokio::test]
+    async fn capacity_with_no_live_floor_uses_the_sites_own_set_up() {
+        let (st, dir) = store("capnolive");
+        let sp = Space::demo_concourse();
+        let a = ask(None, input(CAP_Q, &sp, &st)).await.unwrap();
+        assert_eq!(a.intent.kind, intent::Kind::Capacity);
+        assert!(a.capacity.unwrap().safe_per_min >= 1);
+        assert_eq!(a.inputs_used["from"], "the site's starting set-up");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn forecast_and_advise_questions_keep_their_own_answers() {
+        let live = floor_of("demo-concourse", Some(Preset::Spot), 150.0);
+        let sp = live.space.clone();
+        let a = ask(None, advice_input("how do i clear up the crowd", &sp, &live))
+            .await
+            .unwrap();
+        assert_eq!(a.intent.kind, intent::Kind::Advise);
+        assert!(a.capacity.is_none());
+        let v = serde_json::to_value(&a).unwrap();
+        assert!(
+            v.get("capacity").is_none(),
+            "no capacity key unless it is a capacity answer"
+        );
+        let (st, dir) = store("keepkinds");
+        let f = ask(None, input("how busy will the crowd be tomorrow?", &sp, &st))
+            .await
+            .unwrap();
+        assert_eq!(f.intent.kind, intent::Kind::ExpectedCrowd);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // ------------------------------------------------------------ advise: escalate until it finds a way
+
+    /// A floor left to fill at a rate the lanes cannot carry (seed fixed): a big backlog.
+    fn heavy_floor(id: &str) -> Sim {
+        let space = Space::by_id(id).unwrap();
+        let c = Controls {
+            checkout_per_min: 27.0,
+            seed: 5,
+            ..Controls::for_space(&space)
+        };
+        let mut s = Sim::new(space, c);
+        s.heat_enabled = false;
+        for _ in 0..(1800.0 / DT) as usize {
+            s.step(DT);
+        }
+        s
+    }
+
+    #[tokio::test]
+    async fn a_jammed_floor_gets_a_way_out_and_a_next_step() {
+        let live = heavy_floor("demo-concourse");
+        let sp = live.space.clone();
+        let a = ask(None, advice_input("how do i clear up the crowd", &sp, &live))
+            .await
+            .unwrap();
+        assert_eq!(a.intent.kind, intent::Kind::Advise);
+        let p = a.proposal.as_ref().expect("a jammed floor always gets a plan");
+        assert!(!a.answer.starts_with("Nothing to change"), "{}", a.answer);
+        assert!(
+            p.clears && p.after.clears_at.is_some() && p.after.blocked_s < p.before.blocked_s,
+            "{p:?}"
+        );
+        assert!((3..=4).contains(&p.tier) && p.tried >= 8, "{p:?}");
+        // the hold is in the plan as a row, the people asked back come from the run
+        let hold = p.changes.iter().find(|c| c.control == "line_hold").expect("a hold row");
+        assert!(hold.to.starts_with("hold at about "), "{hold:?}");
+        assert!(
+            p.changes.iter().all(|c| c.control != "line_limit"),
+            "the hold replaces the guidance row"
+        );
+        assert!(p.after.asked_back > 0 && p.before.asked_back == 0, "{p:?}");
+        assert_eq!(a.result["hold"]["asked_back"], p.after.asked_back);
+        // what comes next: at most two steps, in plain words
+        assert!(!p.next.is_empty() && p.next.len() <= 2, "{:?}", p.next);
+        assert!(p.next.iter().all(|n| !n.trigger.is_empty() && !n.action.is_empty()));
+        assert!(a.answer.contains("Next: "), "{}", a.answer);
+        assert!(a.answer.contains("would be asked to come back later"), "{}", a.answer);
+        assert!(!a.answer.to_lowercase().contains("balk"), "{}", a.answer);
+        // every number in the sentence is in the result
+        assert!(answer::is_grounded(&a.answer, &a.result), "{}", a.answer);
+        // the same floor, the same plan
+        let b = ask(None, advice_input("how do i clear up the crowd", &sp, &live))
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&a.proposal).unwrap(),
+            serde_json::to_value(&b.proposal).unwrap()
+        );
+        assert_eq!(a.answer, b.answer);
+        let v = serde_json::to_value(&a).unwrap();
+        assert!(v["proposal"]["next"].is_array() && v["proposal"]["after"].get("clears_at").is_some());
+    }
+
+    #[tokio::test]
+    async fn the_next_step_closes_the_extra_lane_when_one_was_opened() {
+        let live = floor_of("demo-concourse", Some(Preset::Spot), 150.0);
+        let sp = live.space.clone();
+        let a = ask(None, advice_input(BUSY_Q, &sp, &live)).await.unwrap();
+        let p = a.proposal.as_ref().unwrap();
+        assert!(
+            p.changes.iter().any(|c| c.control == "lanes" && c.value == "open"),
+            "{p:?}"
+        );
+        let n = p
+            .next
+            .iter()
+            .find(|n| n.action.starts_with("close Checkout 2"))
+            .expect("close it again");
+        assert!(n.trigger.starts_with("when the line is back to about"), "{n:?}");
+        assert!(n.action.ends_with("free the cashier"), "{n:?}");
+        assert!(
+            a.answer.contains("Next: ") && a.answer.contains("close Checkout 2"),
+            "{}",
+            a.answer
+        );
+        assert!(answer::is_grounded(&a.answer, &a.result), "{}", a.answer);
+    }
+
+    #[tokio::test]
+    async fn closing_time_is_mentioned_only_when_it_is_near() {
+        let mut live = floor_of("demo-concourse", Some(Preset::Spot), 150.0);
+        let sp = live.space.clone();
+        let plain = ask(None, advice_input(BUSY_Q, &sp, &live)).await.unwrap();
+        assert!(!plain.answer.contains("To finish by"), "{}", plain.answer);
+        let now = space::parse_clock(&sim::clock_of(live.t())).unwrap();
+        let at = |m: f64| {
+            format!(
+                "{:02}:{:02}",
+                ((now + m * 60.0) / 3600.0) as u32,
+                ((now + m * 60.0) / 60.0) as u32 % 60
+            )
+        };
+        live.set_hours(Some(space::Hours::new("09:00", None, &at(45.0))));
+        let near = ask(None, advice_input(BUSY_Q, &sp, &live)).await.unwrap();
+        assert!(
+            near.answer.contains(&format!(
+                "To finish by {}, stop new customers joining at about ",
+                at(45.0)
+            )),
+            "{}",
+            near.answer
+        );
+        assert!(answer::is_grounded(&near.answer, &near.result), "{}", near.answer);
+        live.set_hours(Some(space::Hours::new("09:00", None, &at(240.0))));
+        let far = ask(None, advice_input(BUSY_Q, &sp, &live)).await.unwrap();
+        assert!(!far.answer.contains("To finish by"), "{}", far.answer);
+    }
+
+    #[tokio::test]
+    async fn another_venue_gets_its_own_words_in_the_way_out_and_the_next_step() {
+        let live = heavy_floor("event-entry");
+        let sp = live.space.clone();
+        let a = ask(None, advice_input("how do i clear up the crowd", &sp, &live))
+            .await
+            .unwrap();
+        let text = a.answer.to_lowercase();
+        assert!(a.proposal.is_some(), "{}", a.answer);
+        assert!(
+            !text.contains("checkout") && !text.contains("cashier") && !text.contains("balk"),
+            "{}",
+            a.answer
+        );
+        assert!(
+            !a.answer.contains("customers"),
+            "a gate talks about people: {}",
+            a.answer
+        );
+        if let Some(c) = a.proposal.unwrap().changes.iter().find(|c| c.control == "lanes") {
+            assert!(c.label.contains("Gate"), "{c:?}");
+        }
+        assert!(answer::is_grounded(&a.answer, &a.result), "{}", a.answer);
+    }
+
+    #[test]
+    fn a_plan_that_does_not_clear_says_it_gets_closest() {
+        let r = serde_json::json!({
+            "kind": "advise", "supported": true, "minutes": 30, "decision": "change", "clears": false, "clears_at": null,
+            "move": "Open Checkout 2 and hold the line at about 5 people", "line_limit": null,
+            "hold": { "people": 5, "asked_back": 41 }, "cutoff": null,
+            "walkway": { "before_s": 1800.0, "after_s": 1500.0, "after_min": 25 },
+            "wait": { "before_s": 100.0, "after_s": 100.0 },
+            "words": { "walkway_before": "30 min", "walkway_after": "25 min", "wait_before": "2 min", "wait_after": "2 min" },
+            "staff": { "before": 1, "after": 2, "extra": 1, "freed": 0 },
+            "next": [], "closing": null,
+        });
+        let t = advise::template(&r);
+        assert!(t.contains("This gets closest: Over the next 30 minutes the walkway would still be blocked for about 25 of the next 30 minutes"), "{t}");
+        assert!(t.contains("About 41 people would be asked to come back later."), "{t}");
+        assert!(!t.contains("Next:") && answer::is_grounded(&t, &r), "{t}");
+        // a jammed floor where no plan beats waiting does not say "nothing to change"
+        let r = serde_json::json!({ "kind": "advise", "supported": true, "minutes": 15, "decision": "wait",
+            "note": "None of the 40 plans tried clears the walkway sooner than waiting, so keep watching the line.",
+            "words": { "walkway_before": "15 min" }, "next": [], "closing": null });
+        assert!(!advise::template(&r).starts_with("Nothing to change"));
     }
 
     #[tokio::test]

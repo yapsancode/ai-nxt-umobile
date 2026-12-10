@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api } from '../api/client'
 import { FloorPlan, viewFromFrame, type FloorView } from '../components/FloorPlan'
+import { BarrierCard } from '../components/BarrierCard'
 import { Roster } from '../components/team/Roster'
 import { TaskCard } from '../components/team/TaskCard'
 import { teamView } from '../components/team/teamView'
@@ -29,6 +30,7 @@ export function Team() {
     <div className="teampage">
       <div className="team-left">
         <Roster />
+        <BarrierCard />
       </div>
       <div className="team-right">
         <section className="card teammap">

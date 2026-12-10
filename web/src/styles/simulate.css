@@ -149,3 +149,8 @@
 .clip-replay .dot.serving { fill: var(--warn, #E8B44A); }
 .clip-replay .dot.staff { fill: var(--text); }
 .clip-replay input[type=range] { flex: 1; min-width: 80px; }
+
+/* Two situations: each caption is a title row, a numbers row and a chips row, so both floors keep the same height */
+.panes.sit .pane-cap { min-height: 64px; align-content: flex-start; }
+.panes.sit .pane-cap b { flex: 1 0 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.panes.sit .pane-cap .strip-chips { margin-left: 0; }

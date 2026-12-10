@@ -70,11 +70,11 @@ function Pane({ title, run, space, pos, preview }: { title: string; run: PlanRun
  * collapsible strip: expanded it shows the simple/detailed chart, collapsed it keeps the floor
  * big and shows one line of numbers. `above` is rendered on top (the Ask box).
  */
-export function SimGraphStage({ res, space, markers, above, noDoNothing, previewPath, sideBySide }: { res: PlanResult; space: Space; markers: ChartMarker[]; above?: ReactNode; noDoNothing?: boolean; previewPath?: [number, number][] | null; sideBySide?: number }) {
+export function SimGraphStage({ res, space, markers, above, noDoNothing, previewPath, sideBySide, two, afterNote }: { res: PlanResult; afterNote?: string; space: Space; markers: ChartMarker[]; above?: ReactNode; noDoNothing?: boolean; previewPath?: [number, number][] | null; sideBySide?: number; /** "Two situations": `res.baseline` is side A and `res.suggested` side B; headings and legend say A / B. */ two?: { a: string; b: string } }) {
   const mine = res.suggested
   const nothing = res.baseline
   const n = Math.max(2, Math.min(mine.samples.length, nothing.samples.length))
-  const [mode, setMode] = useState<Mode>('mine')
+  const [mode, setMode] = useState<Mode>(two ? 'side' : 'mine')
   // the AI's plan was just applied (the counter changes): show Before and After next to each other
   useEffect(() => {
     if (sideBySide) setMode('side')
@@ -168,10 +168,10 @@ export function SimGraphStage({ res, space, markers, above, noDoNothing, preview
           <div className="seg" role="group" aria-label="Floor view">
             {/* before -> after: doing nothing on the left, the change on the right */}
             <button type="button" className={mode === 'nothing' ? 'on' : ''} onClick={() => setMode('nothing')}>
-              Before
+              {two ? 'A' : 'Before'}
             </button>
             <button type="button" className={mode === 'mine' ? 'on' : ''} onClick={() => setMode('mine')}>
-              After
+              {two ? 'B' : 'After'}
             </button>
             <button type="button" className={mode === 'side' ? 'on' : ''} onClick={() => setMode('side')}>
               Side by side
@@ -180,9 +180,9 @@ export function SimGraphStage({ res, space, markers, above, noDoNothing, preview
           <span className="muted small stage-now">Floor at this moment</span>
         </div>
         <div className="stage-view">
-          <div className={`panes ${mode === 'side' ? 'two' : ''}`}>
-            {mode !== 'mine' && <Pane title="Before · do nothing" run={nothing} space={space} pos={pos} preview={previewPath} />}
-            {mode !== 'nothing' && <Pane title="After · your change" run={mine} space={space} pos={pos} preview={previewPath} />}
+          <div className={`panes ${mode === 'side' ? 'two' : ''}${two ? ' sit' : ''}`}>
+            {mode !== 'mine' && <Pane title={two ? `A · ${two.a}` : 'Before · do nothing'} run={nothing} space={space} pos={pos} preview={previewPath} />}
+            {mode !== 'nothing' && <Pane title={two ? `B · ${two.b}` : 'After · your change'} run={mine} space={space} pos={pos} preview={previewPath} />}
           </div>
         </div>
         <div className="stage-foot">
@@ -198,6 +198,11 @@ export function SimGraphStage({ res, space, markers, above, noDoNothing, preview
             <b>Forecast replay · next {Math.round(((mine.samples.length - 1) * 2) / 60)} min</b>
             <span className="muted small">{graphOpen ? 'Collapse' : 'Expand'}</span>
           </button>
+          {afterNote && (
+            <span className="chip mono" role="note" title="Applies to the After side only">
+              After: {afterNote}
+            </span>
+          )}
           {!graphOpen && <span className="muted small cc-summary">{short}</span>}
           <span className="spacer" />
           {graphOpen && (
@@ -218,8 +223,8 @@ export function SimGraphStage({ res, space, markers, above, noDoNothing, preview
               pos={pos * 2}
               onSeek={seekS}
               startClock={startClock}
-              afterName={noDoNothing ? 'Doing nothing' : 'After'}
-              beforeName="Before"
+              afterName={two ? 'B' : noDoNothing ? 'Doing nothing' : 'After'}
+              beforeName={two ? 'A' : 'Before'}
             />
             <div className="muted small cc-hint">Click or drag on the graph to jump the floor to that moment.</div>
           </div>

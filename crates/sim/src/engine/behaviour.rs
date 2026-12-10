@@ -446,6 +446,21 @@ impl Sim {
 
     /// A buyer who is ready to pay sees a long line and leaves (`balk_at`).
     pub(super) fn balks(&mut self, idx: usize) -> bool {
+        // a timed cut-off in a plan run: nobody joins (they are asked to come back later)
+        if self.ext.queue_closed {
+            self.ext.balked += 1;
+            self.agents[idx].goal = Goal::Exit(self.layout.entrance_out);
+            return true;
+        }
+        // the automated line barrier (off unless the server switches it on)
+        if let Some(h) = self.ext.gate_hold
+            && self.queue_len() as u32 >= h
+        {
+            self.ext.balked += 1;
+            self.ext.gate_held += 1;
+            self.agents[idx].goal = Goal::Exit(self.layout.entrance_out);
+            return true;
+        }
         let Some(n) = self.controls.behaviour.balk_at else {
             return false;
         };

@@ -15,13 +15,15 @@ const RESPONSE_S: f64 = 60.0;
 const SAMPLE_S: f64 = 2.0;
 
 mod advise;
+mod capacity;
 mod panel;
 mod request;
 mod run;
 mod situation;
 mod verdict;
 
-pub use advise::{Advice, AdvisedPlan, LaneChange, advise};
+pub use advise::{Advice, AdvisedPlan, ClosingNote, LaneChange, NextKind, NextStep, advise, clears};
+pub use capacity::{CAPACITY_MINUTES, Capacity, OneMore, capacity, capacity_run};
 pub use request::*;
 pub use run::try_plan;
 pub use situation::*;

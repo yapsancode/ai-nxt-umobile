@@ -3,6 +3,8 @@ import { dotColors } from './FloorPlan'
 import { rgbOf } from './floor3d/shared'
 import { useTheme, type Palette } from '../theme'
 import { setNetOn, useNetOn, type NetScope } from './network/netStore'
+import { setLabelsOn, useLabelsOn } from './labelStore'
+import { MODE_WORD, useBarrier } from './barrierStore'
 
 const KEY = 'flowline.legend.open'
 const read = () => {
@@ -55,7 +57,22 @@ export function FloorLegend({ netScope }: { netScope?: NetScope }) {
       Network
     </button>
   )
-  // The two toggles keep their place; opening the key adds a row under them, it never moves them.
+  const labels = useLabelsOn()
+  const lblBtn = (
+    <button type="button" className={`fkey net-toggle ${labels ? 'on' : ''}`} onClick={() => setLabelsOn(!labels)} aria-pressed={labels} title={labels ? 'Hide the labels on the floor' : 'Show the labels on the floor'}>
+      <i className="fk-ico" aria-hidden="true" />
+      Labels
+    </button>
+  )
+  // The toggles keep their place; opening the key adds a row under them, it never moves them.
+  // the line barrier, when it is switched on: a small status chip that leads to its card on the Team page
+  const bar = useBarrier(netScope === 'live')
+  const barChip = netScope === 'live' && bar && bar.mode !== 'off' && (
+    <a className={`fkey bar-chip ${bar.state}`} href="#/team" title="Open the Customer check-in card on the Team page">
+      <i aria-hidden="true" />
+      Barrier: {MODE_WORD[bar.mode]} · {bar.state}
+    </a>
+  )
   const keyBtn = (
     <button type="button" className={`fkey closed ${open ? 'on' : ''}`} onClick={() => set(!open)} aria-expanded={open} title={open ? 'Hide the key' : 'Show what the colours and dots mean'}>
       <i className="fk-ico" aria-hidden="true" />
@@ -67,6 +84,8 @@ export function FloorLegend({ netScope }: { netScope?: NetScope }) {
       <>
         {keyBtn}
         {netBtn}
+        {lblBtn}
+        {barChip}
       </>
     )
   }
@@ -74,6 +93,8 @@ export function FloorLegend({ netScope }: { netScope?: NetScope }) {
     <>
     {keyBtn}
     {netBtn}
+    {lblBtn}
+    {barChip}
     <div className="fkey open" role="group" aria-label="Key">
       <div className="fk-rows">
         <div className="fk-row">

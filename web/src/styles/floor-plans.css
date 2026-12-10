@@ -88,11 +88,13 @@
 .simscroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .cp-sec { padding: 6px 12px 8px; border-bottom: 1px solid var(--line); }
 .cp-sec h4 { margin: 0 0 4px; display: flex; align-items: baseline; gap: 8px; }
-.cp-slider { display: grid; grid-template-columns: 124px minmax(0, 1fr) 74px; align-items: center; gap: 8px; min-height: 30px; }
+.cp-slider { display: grid; grid-template-columns: 124px minmax(0, 1fr) 96px; align-items: center; gap: 8px; min-height: 30px; }
 .cp-slider label { font-size: 12px; color: var(--sub); white-space: nowrap; }
 .cp-slider input[type='range'] { height: 18px; margin: 0; }
 .cp-slider output { font-size: 12px; text-align: right; line-height: 1.15; white-space: nowrap; }
 .cp-slider output b { font-weight: 600; font-size: 14px; }
+.cp-num { width: 50px; height: 26px; padding: 0 4px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--text); font: 600 14px/1 var(--sans); font-variant-numeric: tabular-nums; text-align: right; }
+.cp-num:focus { outline: none; border-color: var(--link); }
 .cp-now { display: block; font-size: 10px; color: var(--dim); }
 .cp-preset { display: grid; grid-template-columns: 124px minmax(0, 1fr); align-items: center; gap: 8px; margin-top: 6px; }
 .cp-preset > span { font-size: 12px; color: var(--sub); }
@@ -140,7 +142,7 @@
 .demo-presets .chipbtn { flex: none; height: 28px; padding: 0 9px; }
 .demo-pop .err { margin: 0 12px 10px; }
 
-.cp-slider { grid-template-columns: 136px minmax(0, 1fr) 62px; }
+.cp-slider { grid-template-columns: 136px minmax(0, 1fr) 96px; }
 .pb-top .seg { flex: none; }
 .pb-top .pb-clock { flex: none; }
 .pb-legend { flex: 1 1 0; min-width: 0; justify-content: flex-end; }
@@ -187,3 +189,5 @@
 .nc-k { flex: none; width: 58px; font: 500 9px/1.7 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); }
 .nc-v { min-width: 0; color: var(--text); }
 .net-linkpanel .link-pop { position: static; width: auto; box-shadow: none; }
+.cp-mins { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 12px; color: var(--sub); }
+.cp-mins .cp-num { width: 44px; }

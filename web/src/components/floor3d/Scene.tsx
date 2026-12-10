@@ -6,6 +6,8 @@ import type { Level, Pt, Space } from '../../api/types'
 import { counterOpenFlags, laneOpenFlags, type Dot } from '../FloorPlan'
 import { People } from './People'
 import { NetworkLayer3D } from '../network/NetworkLayer3D'
+import { BarrierGate3D } from '../BarrierGate'
+import type { BarrierStatus } from '../../api/types'
 import type { NetModel } from '../network/netModel'
 import { useTheme } from '../../theme'
 import {
@@ -693,6 +695,8 @@ export interface SceneProps {
   preview?: [number, number][] | null
   /** The Network layer (devices and links), or null when it is off. */
   network?: NetModel | null
+  /** The line barrier (live floor), drawn when switched on and placed. */
+  barrier?: (BarrierStatus & { pos: [number, number] }) | null
 }
 
 /** The previewed line path: a translucent green band on the floor, one flat strip per segment. */
@@ -720,7 +724,7 @@ function LinePreview({ path }: { path: [number, number][] }) {
   )
 }
 
-export function Scene({ space, ctl, dots, smooth, walkway, entrance, lanesOpen, openById, hatch, defsRef, rootRef, preview, network }: SceneProps) {
+export function Scene({ space, ctl, dots, smooth, walkway, entrance, lanesOpen, openById, hatch, defsRef, rootRef, preview, network, barrier }: SceneProps) {
   const passage = useMemo(() => space.zones.find((z) => z.kind === 'passage')?.poly ?? null, [space])
   const gl = useThree((s) => s.gl)
   const { theme, palette } = useTheme()
@@ -742,6 +746,7 @@ export function Scene({ space, ctl, dots, smooth, walkway, entrance, lanesOpen, 
       <Walls space={space} ctl={ctl} />
       {preview && preview.length > 1 && <LinePreview path={preview} />}
       <People dots={dots} smooth={smooth} passage={passage} ctl={ctl} />
+      {barrier && <BarrierGate3D b={barrier} rootRef={rootRef} />}
       {network && <NetworkLayer3D m={network} rootRef={rootRef} />}
       <Projector defsRef={defsRef} rootRef={rootRef} ctl={ctl} />
     </>

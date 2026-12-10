@@ -196,6 +196,11 @@ impl Status {
 }
 
 impl Handle {
+    /// The open database (the check-in tables live in the same file).
+    pub fn db(&self) -> Arc<store::Archive> {
+        self.db.clone()
+    }
+
     pub async fn status(&self) -> Status {
         let stats = match self.db.stats().await {
             Ok(s) => s,

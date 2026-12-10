@@ -92,3 +92,6 @@ h2 { font: 600 17px/1.3 var(--sans); }
 .lbl.red .lbl-tag { border-color: var(--red); }
 .lbl.red .lbl-line { border-color: var(--red); }
 .lbl.red .lbl-dot { border-color: var(--red); }
+
+/* Labels switched off from the bar under the floor */
+.f3d.no-labels .f3d-labels { display: none; }

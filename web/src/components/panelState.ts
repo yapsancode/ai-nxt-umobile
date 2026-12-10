@@ -1,4 +1,4 @@
-import type { CheckoutPatch, CheckoutPlan, CheckoutState, Frame, LineMode, PlanEvent, PlanEventKind, PlanStart, ScenarioControls } from '../api/types'
+import type { CheckoutPatch, CheckoutPlan, CheckoutState, Frame, LineMode, PlanEvent, PlanEventKind, PlanRequest, PlanStart, ScenarioControls } from '../api/types'
 import type { ScenarioPatch } from '../api/client'
 import { isSelfService } from '../api/types'
 import { CHECKOUT_WORDS, type VenueWords } from '../venueWords'
@@ -21,6 +21,10 @@ export interface PanelEdits {
   behaviourPreset: string | null
   /** Advice from the Ask box: keep each line to about this many people (the layout's own queue capacity). Guidance only; the simulation does not enforce it. */
   lineLimit?: number | null
+  /** From the Ask box's plan: hold the line at this many people (enforced in the After run: people who see a longer line are asked to come back). */
+  lineHold?: number | null
+  /** From the Ask box's plan: no new joiners until the line is down to this many, then it opens again. Simulate only. */
+  cutoffUntil?: number | null
 }
 export const NO_EDITS: PanelEdits = { customers: null, passers: null, checkouts: {}, line: null, lineAt: 0, events: [], behaviourPreset: null }
 
@@ -83,7 +87,7 @@ export function effectiveCheckout(edits: PanelEdits, c: CheckoutState): Checkout
   return { ...c, open: isSelfService(c.kind) ? true : (e?.open ?? c.open), service_s: e?.service_s ?? c.service_s, changed: e?.open !== undefined, at_s: e?.at_s ?? 0 }
 }
 
-export const editsActive = (e: PanelEdits) => Object.keys(e.checkouts).length > 0 || e.line !== null
+export const editsActive = (e: PanelEdits) => Object.keys(e.checkouts).length > 0 || e.line !== null || e.lineHold != null || e.cutoffUntil != null
 
 /** The `checkouts` of a plan request: the wanted state of each changed checkout. */
 export function planCheckouts(edits: PanelEdits, start: PanelStart): CheckoutPlan[] {
@@ -174,4 +178,53 @@ export function liveCheckoutPatch(c: ScenarioControls, rows: CheckoutState[], id
   const staffed = rows.filter((r) => !isSelfService(r.kind))
   const open = staffed.filter((r) => (r.id === id ? patch.open : r.open)).length
   return { tills: Math.max(1, open) }
+}
+
+// ---------------------------------------------------------------- one panel request, and the two-situations mode
+
+/** The one PlanRequest the panel builds from its edits. Both Simulate modes use it, so a side in "Two situations" is run exactly like "A fix". */
+export function panelRequest(edits: PanelEdits, st: PanelStart | null, from: 'live' | 'fresh', minutes: number, liveLanes: number): PlanRequest {
+  // an older server only knows one stock change; panel mode ignores these
+  const stock = st
+    ? sendActions({ ...edits, checkouts: Object.fromEntries(Object.entries(edits.checkouts).map(([k, v]) => [k, { ...v, at_s: 0 }])) }, st).actions.find((a): a is Exclude<SendAction, 'close_checkout'> => a !== 'close_checkout')
+    : undefined
+  return {
+    from,
+    situation: from === 'live' ? 'as_now' : 'normal',
+    crowd_pct: 0,
+    lanes: from === 'live' ? liveLanes : 1,
+    minutes,
+    action: stock ?? 'do_nothing',
+    action_at_s: 0,
+    ...(edits.customers !== null ? { customers_per_min: edits.customers } : {}),
+    ...(edits.passers !== null ? { passers_per_min: edits.passers } : {}),
+    ...(edits.events.length > 0 ? { events: edits.events } : {}),
+    checkouts: st ? planCheckouts(edits, st) : [],
+    line: edits.line ?? st?.line ?? 'normal',
+    line_at_s: edits.lineAt,
+    ...(edits.lineHold != null || edits.cutoffUntil != null
+      ? { line_rule: { ...(edits.lineHold != null ? { hold: edits.lineHold } : {}), ...(edits.cutoffUntil != null ? { cutoff_until: edits.cutoffUntil } : {}) }, line_rule_at_s: 0 }
+      : {}),
+    ...(edits.behaviourPreset ? { behaviour_preset: edits.behaviourPreset } : {}),
+    space_use: true,
+    seed: 42,
+  }
+}
+
+/** "Compare" switch on Simulate: one fix against doing nothing, or two situations of your own side by side. */
+export type CompareMode = 'fix' | 'two'
+export type Side = 'A' | 'B'
+export interface TwoSides {
+  A: PanelEdits
+  B: PanelEdits
+}
+
+/** Short heading for one side, e.g. "6/min · 1 checkout"; only what differs from the starting point is added. */
+export function sideSummary(edits: PanelEdits, start: PanelStart, lane: string, lanes: string): string {
+  const open = start.checkouts.map((c) => effectiveCheckout(edits, c)).filter((c) => !isSelfService(c.kind) && c.open).length
+  const parts = [`${edits.customers ?? start.customers}/min`, `${open} ${open === 1 ? lane : lanes}`]
+  if (edits.passers !== null && edits.passers !== start.passers) parts.push(`${edits.passers} passing/min`)
+  if (edits.events.length > 0) parts.push(edits.events.length === 1 ? EVENT_WORD[edits.events[0].kind].toLowerCase() : `${edits.events.length} events`)
+  if (edits.line !== null && edits.line !== start.line) parts.push(`line ${edits.line === 'into_aisle' ? 'in aisle' : edits.line}`)
+  return parts.join(' · ')
 }
