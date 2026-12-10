@@ -12,7 +12,8 @@ const readSpend = (): number => {
     return 25
   }
 }
-const pct = (a: number, b: number) => (b > 0 ? `${Math.round((a / b) * 100)}%` : '–')
+// a share of the step before; '–' when there is nothing to compare with or the counts do not nest (e.g. check-ins made without a scan)
+const pct = (a: number, b: number) => (b > 0 && a <= b ? `${Math.round((a / b) * 100)}%` : '–')
 const rm = (v: number) => `RM ${Math.round(v).toLocaleString()}`
 const hourWord = (h: number) => `${String(h).padStart(2, '0')}:00 to ${String((h + 1) % 24).padStart(2, '0')}:00`
 
@@ -149,13 +150,13 @@ export function CustomersSection() {
             <div className="cust-funnel">
               <div className="tile"><div className="tile-label">Members</div><div className="tile-value">{d.members.total}</div></div>
               <div className="tile"><div className="tile-label">Returning members</div><div className="tile-value">{d.members.returning}</div></div>
-              <div className="tile"><div className="tile-label">Average visits</div><div className="tile-value">{d.members.avg_visits.toFixed(1)}</div></div>
+              <div className="tile"><div className="tile-label">Average visits</div><div className="tile-value">{(d.members.avg_visits ?? 0).toFixed(1)}</div></div>
               <div className="tile"><div className="tile-label">Returning check-ins</div><div className="tile-value">{pct(t.returning, t.checkins)}<small>of check-ins</small></div></div>
             </div>
             <Bars
               aria={`Check-ins per day for the last ${days} days`}
               unit="x: day of month · y: check-ins per day"
-              items={d.days.map((x) => ({ label: x.date.slice(8), total: x.checkins, part: Math.min(x.returning, x.checkins), title: `${x.date} · ${x.checkins} check-ins · ${x.returning} returning` }))}
+              items={(d.days ?? []).map((x) => ({ label: x.date.slice(8), total: x.checkins, part: Math.min(x.returning, x.checkins), title: `${x.date} · ${x.checkins} check-ins · ${x.returning} returning` }))}
             />
           </div>
 
@@ -164,7 +165,7 @@ export function CustomersSection() {
             <Bars
               aria={`Check-ins by hour of day over the last ${days} days`}
               unit="x: hour of day · y: check-ins in that hour"
-              items={[...d.by_hour].sort((a, b) => a.hour - b.hour).map((x) => ({ label: String(x.hour), total: x.checkins, part: Math.min(x.returning, x.checkins), title: `${x.hour}:00 · ${x.checkins} check-ins · ${x.returning} returning` }))}
+              items={[...(d.by_hour ?? [])].sort((a, b) => a.hour - b.hour).map((x) => ({ label: String(x.hour), total: x.checkins, part: Math.min(x.returning, x.checkins), title: `${x.hour}:00 · ${x.checkins} check-ins · ${x.returning} returning` }))}
             />
             <p style={{ marginBottom: 4 }}>
               {d.busiest_hour === null ? 'No busiest hour yet.' : `Busiest hour: ${hourWord(d.busiest_hour)}.`}
@@ -183,7 +184,7 @@ export function CustomersSection() {
               </span>
             </label>
             <p style={{ margin: '8px 0 4px' }}>
-              <b>Sales kept:</b> {d.kept} customers waited for the barrier and still came in, about {rm(d.kept * spend)} <span className="muted">(estimate)</span>
+              <b>Sales kept:</b> {d.kept ?? 0} customers waited for the barrier and still came in, about {rm((d.kept ?? 0) * spend)} <span className="muted">(estimate)</span>
             </p>
             <p style={{ margin: '0 0 4px' }}>
               <b>Repeat visits:</b> {t.returning} returning check-ins, about {rm(t.returning * spend)} <span className="muted">(estimate)</span>

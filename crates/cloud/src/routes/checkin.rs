@@ -37,9 +37,17 @@ fn client_key(headers: &HeaderMap, peer: Peer) -> String {
             .map(|v| v.split(',').next().unwrap_or("").trim().to_string())
             .filter(|v| !v.is_empty())
     };
-    let addr = h("cf-connecting-ip")
-        .or_else(|| h("x-forwarded-for"))
-        .or_else(|| h("x-real-ip"))
+    // A caller can write any header, so the forwarded address counts only when the request came
+    // from this computer (the tunnel or a local proxy). Anyone else is keyed by their own address.
+    let via_local_proxy = peer.0.is_none_or(|p| p.ip().is_loopback());
+    let forwarded = if via_local_proxy {
+        h("cf-connecting-ip")
+            .or_else(|| h("x-forwarded-for"))
+            .or_else(|| h("x-real-ip"))
+    } else {
+        None
+    };
+    let addr = forwarded
         .or_else(|| peer.0.map(|p| p.ip().to_string()))
         .unwrap_or_else(|| "local".into());
     format!("ip:{addr}")

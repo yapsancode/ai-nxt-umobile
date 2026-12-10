@@ -80,6 +80,8 @@ pub(super) fn simulate_with(
     label: Option<String>,
 ) -> (PlanRun, Option<f64>) {
     let mut s = start.clone();
+    // the line barrier is a live-floor device: a what-if copy runs without its hold
+    s.set_gate_hold(None);
     s.heat_enabled = false;
     let t0 = s.t();
     let ab0 = s.abandoned();

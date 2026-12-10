@@ -541,6 +541,8 @@ fn closing_note(live: &Sim) -> Option<ClosingNote> {
 pub fn advise(live: &Sim, minutes: f64) -> Result<Advice, String> {
     let minutes = minutes.clamp(5.0, MAX_WINDOW_MIN);
     let mut start = live.clone();
+    // the line barrier is a live-floor device: a what-if copy runs without its hold
+    start.set_gate_hold(None);
     let (customers, passers) = (start.controls().checkout_per_min, start.controls().passers_per_min);
     let start_state = start_of(&start, customers, passers);
     let _ = start.take_history();
@@ -733,6 +735,23 @@ mod tests {
         let b = advise(&s, 15.0).unwrap();
         assert_eq!(a.plan.is_some(), b.plan.is_some());
         assert_eq!(a.baseline.avg_wait_s, b.baseline.avg_wait_s);
+    }
+
+    /// The line barrier holds people on the live floor only. A shut barrier must not leak into the
+    /// what-if copies, or every simulated customer would be turned away and the advice would be wrong.
+    #[test]
+    fn a_shut_barrier_on_the_live_floor_does_not_change_the_advice() {
+        let open = busy_floor();
+        let mut shut = busy_floor();
+        shut.set_gate_hold(Some(0));
+        let a = advise(&open, 15.0).unwrap();
+        let b = advise(&shut, 15.0).unwrap();
+        assert_eq!(a.baseline.avg_wait_s, b.baseline.avg_wait_s);
+        assert_eq!(a.baseline.blocked_min, b.baseline.blocked_min);
+        assert_eq!(a.plan.is_some(), b.plan.is_some());
+        let w0 = crate::whatif::whatif(&open, 120.0, &[1]);
+        let w1 = crate::whatif::whatif(&shut, 120.0, &[1]);
+        assert_eq!(w0.options[0].blocked_s, w1.options[0].blocked_s);
     }
 
     #[test]

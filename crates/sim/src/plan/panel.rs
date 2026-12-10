@@ -97,6 +97,8 @@ pub(super) fn plan_panel(
 
     // what the checkouts can serve after the owner's changes, against the demand at its peak
     let mut after = start.clone();
+    // the line barrier is a live-floor device: a what-if copy runs without its hold
+    after.set_gate_hold(None);
     for ch in &timed {
         if let Ok(c) = after.controls_with_patches(&ch.patches) {
             after.set_controls(c);

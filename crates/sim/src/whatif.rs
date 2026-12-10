@@ -22,6 +22,8 @@ pub struct Outcome {
 /// Run one fork: apply `action` after `delay` seconds, simulate `horizon` seconds.
 pub fn run_fork(base: &Sim, action: WhatIfId, horizon: f64, delay: f64, seed: u64) -> Outcome {
     let mut s = base.clone();
+    // the line barrier is a live-floor device: a what-if copy runs without its hold
+    s.set_gate_hold(None);
     s.heat_enabled = false;
     let mut c = s.controls().clone();
     c.seed = seed;

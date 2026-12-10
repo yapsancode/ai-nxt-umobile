@@ -446,6 +446,10 @@ export function Simulate() {
     const line = applied.plan.changes.find((c) => c.control === 'line')?.value as LineMode | undefined
     const hold = applied.plan.changes.find((c) => c.control === 'line_hold')
     const cutoff = applied.plan.changes.some((c) => c.control === 'cutoff')
+    if (!checkouts.length && !line && !hold) {
+      setLiveErr('Nothing here can be set on the live floor. Send it to the team as a task.')
+      return
+    }
     setLiveBusy(true)
     setLiveErr(null)
     api
